@@ -1,7 +1,14 @@
 package com.attendo.ui.components
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,37 +18,53 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.attendo.ui.theme.DarkTopEdgeHighlight
+import com.attendo.ui.theme.LocalIsDarkTheme
+import com.attendo.ui.theme.LocalReducedMotion
 
 /**
  * The app's title bar. [onBack] adds the back arrow, which is the only way off any
  * screen that isn't one of the two tabs.
  *
- * Window insets are deliberately zeroed: the single [androidx.compose.material3.Scaffold]
- * in `AttendoApp` has already inset its content below the status bar, and a top bar that
- * padded itself again would sit a status bar's height too low.
+ * Blends seamlessly into the canvas (`bg.canvas`) with a `0.5dp` scroll hairline when
+ * [showDivider] is true. Window insets are deliberately zeroed: the single root
+ * [androidx.compose.material3.Scaffold] in `AttendoApp` owns status-bar insets.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -50,42 +73,142 @@ fun AttendoTopBar(
     subtitle: String? = null,
     onBack: (() -> Unit)? = null,
     actions: @Composable () -> Unit = {},
+    badge: (@Composable () -> Unit)? = null,
+    showDivider: Boolean = false,
 ) {
-    TopAppBar(
-        title = {
-            Column {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleLarge,
-                    maxLines = 1,
-                )
-                if (subtitle != null) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        TopAppBar(
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        text = title,
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 2,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
+                    if (badge != null) {
+                        badge()
+                    }
                 }
-            }
-        },
-        navigationIcon = {
-            if (onBack != null) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            },
+            navigationIcon = {
+                if (onBack != null) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
                 }
-            }
-        },
-        actions = { actions() },
-        windowInsets = WindowInsets(0.dp, 0.dp, 0.dp, 0.dp),
-        colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-            scrolledContainerColor = MaterialTheme.colorScheme.surface,
-        ),
+            },
+            actions = { actions() },
+            windowInsets = WindowInsets(0.dp, 0.dp, 0.dp, 0.dp),
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = MaterialTheme.colorScheme.background,
+                scrolledContainerColor = MaterialTheme.colorScheme.background,
+                titleContentColor = MaterialTheme.colorScheme.onBackground,
+                navigationIconContentColor = MaterialTheme.colorScheme.onBackground,
+                actionIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            ),
+        )
+        if (subtitle != null) {
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+            )
+        }
+        if (showDivider) {
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant,
+            )
+        }
+    }
+}
+
+/**
+ * Grouped tonal surface island: pure tonal separation from `bg.canvas`, zero outer border,
+ * zero drop shadow, and a subtle `rgba(255,255,255,0.06)` top-edge inner highlight in dark mode.
+ */
+@Composable
+fun GroupedTonalCard(
+    modifier: Modifier = Modifier,
+    containerColor: Color = MaterialTheme.colorScheme.surface,
+    contentColor: Color = MaterialTheme.colorScheme.onSurface,
+    shape: Shape = RoundedCornerShape(14.dp),
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val isDark = LocalIsDarkTheme.current
+    val showDarkTopEdge = isDark && containerColor == MaterialTheme.colorScheme.surface
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = shape,
+        color = containerColor,
+        contentColor = contentColor,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (showDarkTopEdge) {
+                        Modifier.drawWithContent {
+                            drawContent()
+                            drawLine(
+                                color = DarkTopEdgeHighlight,
+                                start = Offset(14.dp.toPx(), 0.5.dp.toPx()),
+                                end = Offset(size.width - 14.dp.toPx(), 0.5.dp.toPx()),
+                                strokeWidth = 1.dp.toPx(),
+                            )
+                        }
+                    } else {
+                        Modifier
+                    }
+                ),
+            content = content,
+        )
+    }
+}
+
+/** Subtle `0.5dp` hairline strictly for separating sibling rows inside a [GroupedTonalCard]. */
+@Composable
+fun InternalRowDivider(
+    modifier: Modifier = Modifier,
+    insetStart: Dp = 16.dp,
+    insetEnd: Dp = 0.dp,
+) {
+    HorizontalDivider(
+        modifier = modifier.padding(start = insetStart, end = insetEnd),
+        thickness = 0.5.dp,
+        color = MaterialTheme.colorScheme.outlineVariant,
     )
 }
 
-/** A small all-caps heading between blocks of a scrolling screen. */
+/**
+ * Subtle `0.97x` tactile press scale (`100ms` ease-out), automatically disabled when
+ * system reduced motion (`ANIMATOR_DURATION_SCALE == 0`) is active.
+ */
+fun Modifier.tactilePressScale(interactionSource: InteractionSource): Modifier = composed {
+    val pressed by interactionSource.collectIsPressedAsState()
+    val reducedMotion = LocalReducedMotion.current
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && !reducedMotion) 0.97f else 1f,
+        animationSpec = if (reducedMotion) snap() else tween(100, easing = FastOutSlowInEasing),
+        label = "tactilePressScale",
+    )
+    graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
+}
+
+/** Calm sentence-case section heading between grouped tonal surfaces. */
 @Composable
 fun SectionLabel(
     text: String,
@@ -97,8 +220,12 @@ fun SectionLabel(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = text.uppercase(),
-            style = MaterialTheme.typography.labelMedium,
+            text = text,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+            ),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f),
         )
@@ -212,25 +339,8 @@ val ScreenPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 
 /**
  * Text-field state owned by the composition, not by a `ViewModel`.
  *
- * Every editable field in this app is written this way, and the reason is worth stating once
- * rather than per screen. A field whose `value` comes back out of a `StateFlow` is not
- * showing what was typed — it is showing what the last emission said, which is a different
- * thing. `MutableStateFlow` and `stateIn` both conflate, `combine` hands its result over a
- * channel, and anything with `flowOn` crosses a dispatcher on the way, so the text arrives a
- * frame or more after the keystroke and with fast typing some values never arrive at all.
- * Compose's own text field then merges that late text with the caret belonging to what is
- * *already* on screen, and the caret jumps — backwards, usually mid-word, and often taking a
- * character with it.
- *
- * Holding [TextFieldValue] here instead makes the keystroke land in the frame it arrives in,
- * caret and all, and makes it impossible for a result further down the screen to move it.
- * The `ViewModel` still receives every edit and is still the source of truth for whatever the
- * edit *drives*; it simply stops being asked what the field says.
- *
- * [initial] seeds the field, which is what restores it across a configuration change — the
- * `ViewModel` survives that, so its value is the one to come back to. Pass [ready] as false
- * while a screen is still reading the record it is about to edit, and the field re-seeds once
- * [initial] is real. It must not flip back: this deliberately discards what was typed.
+ * Holding [TextFieldValue] here makes every keystroke land in the frame it arrives in,
+ * caret and all, preventing conflated StateFlow emissions from jumping the cursor backwards.
  */
 @Composable
 fun rememberEditableText(

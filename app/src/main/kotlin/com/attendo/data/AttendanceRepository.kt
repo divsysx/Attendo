@@ -489,7 +489,7 @@ class AttendanceRepository(
     suspend fun cancel(
         session: ClassSession,
         reason: CancellationReason = CancellationReason.FACULTY_CANCELLED,
-        note: String? = session.note,
+        note: String? = SessionOps.defaultNoteForCancel(session, reason),
     ) = save(SessionOps.cancel(session, reason, now(), note))
 
     /**

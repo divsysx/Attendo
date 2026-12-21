@@ -14,6 +14,7 @@ import com.attendo.core.model.CancellationReason
 import com.attendo.core.model.ClassSession
 import com.attendo.core.model.Course
 import com.attendo.core.model.SessionKind
+import com.attendo.core.model.SessionStatus
 import com.attendo.data.AttendanceRepository
 import com.attendo.data.SemesterRepository
 import com.attendo.data.SettingsStore
@@ -158,10 +159,13 @@ class DayReviewViewModel(
     }
 
     /** Cancels every class on the day — the holiday nobody told you about. */
-    fun cancelAll(reason: CancellationReason) {
+    fun cancelAll(reason: CancellationReason, note: String? = null) {
+        val cleanNote = cleanCancelNote(note)
         viewModelScope.launch {
             state.value.rows.forEach { row ->
-                materialised(row)?.takeUnless { it.isCancelled }?.let { attendance.cancel(it, reason) }
+                materialised(row)?.takeUnless { it.isCancelled }?.let { session ->
+                    attendance.cancel(session, reason, resolvedCancelNote(cleanNote, session))
+                }
             }
         }
     }
@@ -176,7 +180,12 @@ class DayReviewViewModel(
 
     fun markAbsent(row: DayRow) = edit(row) { attendance.markAbsent(it) }
 
-    fun cancel(row: DayRow, reason: CancellationReason) = edit(row) { attendance.cancel(it, reason) }
+    fun cancel(row: DayRow, reason: CancellationReason, note: String? = null) {
+        val cleanNote = cleanCancelNote(note)
+        edit(row) { session ->
+            attendance.cancel(session, reason, resolvedCancelNote(cleanNote, session))
+        }
+    }
 
     fun reopen(row: DayRow) = edit(row) { attendance.reopen(it) }
 
@@ -252,4 +261,14 @@ class DayReviewViewModel(
             }
         }
     }
+}
+
+internal fun cleanCancelNote(raw: String?): String? =
+    raw?.trim()?.takeIf { it.isNotEmpty() }
+
+internal fun resolvedCancelNote(cleanNote: String?, session: ClassSession): String? = when {
+    cleanNote != null -> cleanNote
+    session.status == SessionStatus.CANCELLED &&
+        session.cancellationReason == CancellationReason.OTHER -> null
+    else -> session.note
 }

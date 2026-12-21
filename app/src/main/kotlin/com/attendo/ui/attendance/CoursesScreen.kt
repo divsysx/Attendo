@@ -190,22 +190,20 @@ private fun CourseListRow(
             .clickable(onClick = onClick)
             .padding(vertical = 8.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(text = stats.course.code, style = MaterialTheme.typography.titleSmall)
-                Text(
-                    text = stats.course.name,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stats.course.code,
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.weight(1f),
+            )
             Text(
                 text = stats.percent.display(),
                 style = MaterialTheme.typography.titleMedium,
                 color = if (stats.isBelowTarget && stats.percent != null) {
-                    bands.onAbsent
+                    bands.absentFg
                 } else {
                     MaterialTheme.colorScheme.onSurface
                 },
@@ -239,6 +237,12 @@ private fun CourseListRow(
                 }
             }
         }
+        Text(
+            text = stats.course.name,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+        )
         Spacer(Modifier.height(4.dp))
         AttendanceBar(
             tally = stats.tally,

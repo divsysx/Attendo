@@ -1,11 +1,17 @@
 package com.attendo.ui.attendance
 
+import com.attendo.core.engine.SessionOps
 import com.attendo.core.model.AcademicCalendar
+import com.attendo.core.model.CancellationReason
+import com.attendo.core.model.ClassSession
 import com.attendo.core.model.Course
+import com.attendo.core.model.SessionStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Instant
 import java.time.LocalDate
 
 class DayReviewPostTermTest {
@@ -81,6 +87,88 @@ class DayReviewPostTermTest {
         assertTrue(
             dayReviewEmptyBody(calendar, saturday, termEnd, isTeachingDay = false, isAfterTermEnd = false)
                 .startsWith("Saturday (not a working one)."),
+        )
+    }
+
+    @Test
+    fun `allCaughtUpLabel lowercases relative words but preserves formatted date casing`() {
+        val today = LocalDate.of(2026, 11, 20)
+        assertEquals("All caught up for today", allCaughtUpLabel(today, today))
+        assertEquals("All caught up for yesterday", allCaughtUpLabel(today.minusDays(1), today))
+        assertEquals("All caught up for tomorrow", allCaughtUpLabel(today.plusDays(1), today))
+        assertEquals("All caught up for Tue 17 Nov", allCaughtUpLabel(LocalDate.of(2026, 11, 17), today))
+    }
+
+    @Test
+    fun `cancel with Something else saves trimmed optional note and leaves blank note null`() {
+        val session = ClassSession(
+            id = 42L,
+            courseId = course.id,
+            date = LocalDate.of(2026, 11, 17),
+            startHour = 10,
+            unitsPlanned = 2,
+        )
+        val now = Instant.parse("2026-11-17T06:00:00Z")
+
+        val withReason = SessionOps.cancel(
+            session = session,
+            reason = CancellationReason.OTHER,
+            now = now,
+            note = resolvedCancelNote(cleanCancelNote("  Power outage in block B  "), session),
+        )
+        assertEquals(SessionStatus.CANCELLED, withReason.status)
+        assertEquals(CancellationReason.OTHER, withReason.cancellationReason)
+        assertEquals("Power outage in block B", withReason.note)
+
+        val blankReason = SessionOps.cancel(
+            session = session,
+            reason = CancellationReason.OTHER,
+            now = now,
+            note = resolvedCancelNote(cleanCancelNote("   "), session),
+        )
+        assertEquals(SessionStatus.CANCELLED, blankReason.status)
+        assertEquals(CancellationReason.OTHER, blankReason.cancellationReason)
+        assertNull(blankReason.note)
+
+        // Switching an OTHER-cancelled session to another reason or blank OTHER drops the old reason.
+        assertNull(resolvedCancelNote(cleanNote = null, session = withReason))
+        // Cancelling a non-OTHER session with a personal note keeps the personal note.
+        val personal = session.copy(note = "Bring lab manual")
+        assertEquals("Bring lab manual", resolvedCancelNote(cleanNote = null, session = personal))
+    }
+
+    @Test
+    fun `CancelReasonDialog starts fresh with keyed state on every open`() {
+        val source = generateSequence(java.io.File(System.getProperty("user.dir") ?: ".")) { it.parentFile }
+            .map { java.io.File(it, "app/src/main/kotlin/com/attendo/ui/attendance/DayReviewScreen.kt") }
+            .first(java.io.File::exists)
+            .readText()
+        val hostBlock = source.substringAfter("private fun DayDialogHost")
+            .substringBefore("private fun CancelReasonDialog")
+        val dialogBlock = source.substringAfter("private fun CancelReasonDialog")
+            .substringBefore("private fun ResizeDialog")
+
+        assertTrue(
+            "DayReviewScreen must increment dialogNonce on every openDialog call",
+            source.contains("dialogNonce += 1"),
+        )
+        assertTrue(
+            "DayDialogHost must pass instanceKey to CancelAll CancelReasonDialog",
+            hostBlock.substringAfter("DayDialog.CancelAll").substringBefore("DayDialog.MissedAll")
+                .contains("instanceKey = dialogInstanceKey"),
+        )
+        assertTrue(
+            "DayDialogHost must pass instanceKey to single-class Cancel CancelReasonDialog",
+            hostBlock.substringAfter("is DayDialog.Cancel").substringBefore("is DayDialog.Resize")
+                .contains("instanceKey = dialogInstanceKey"),
+        )
+        assertTrue(
+            "CancelReasonDialog must key otherSelected on instanceKey so reopening starts fresh",
+            dialogBlock.contains("rememberSaveable(instanceKey) { mutableStateOf(false) }"),
+        )
+        assertTrue(
+            "CancelReasonDialog must key otherNote on instanceKey so reopening starts blank",
+            dialogBlock.contains("rememberSaveable(instanceKey) { mutableStateOf(\"\") }"),
         )
     }
 }

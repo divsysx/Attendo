@@ -25,7 +25,7 @@ internal fun shouldShowPostTermCsvDialog(
 ): Boolean = shouldShowPostTermCsvAction(today, termEnd, hasTrackedAttendance) &&
     dismissedKey != promptKey
 
-internal const val POST_TERM_CSV_ACTION_LABEL: String = "Term ended · Export CSV"
+internal const val POST_TERM_CSV_ACTION_LABEL: String = "Export attendance CSV"
 
 internal const val POST_TERM_CSV_DIALOG_TITLE: String = "Semester ended"
 

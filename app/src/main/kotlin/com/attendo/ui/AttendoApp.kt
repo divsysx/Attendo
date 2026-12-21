@@ -5,19 +5,24 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -50,6 +55,7 @@ import com.attendo.ui.settings.SettingsScreen
 import com.attendo.ui.settings.WorkingSaturdaysScreen
 import com.attendo.ui.rollover.RolloverGate
 import com.attendo.ui.rollover.RolloverViewModel
+import com.attendo.ui.theme.LocalReducedMotion
 import java.time.LocalDate
 
 /**
@@ -89,11 +95,15 @@ fun AttendoApp() {
     val removedAccountNoticeViewModel: RemovedAccountNoticeViewModel =
         viewModel(factory = RemovedAccountNoticeViewModel.Factory)
 
+    val reducedMotion = LocalReducedMotion.current
+    val navFadeMs = if (reducedMotion) 0 else 180
+
     // The gate overlays the whole nav graph in a Box so it can cover the Scaffold when a rollover
     // is required, without becoming a route of its own. Rendering nothing while Idle keeps the
     // nav graph fully interactive the rest of the time.
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
             bottomBar = {
                 if (route == Routes.DASHBOARD || route == Routes.ROOMS) {
                     AttendoNavBar(
@@ -113,11 +123,11 @@ fun AttendoApp() {
             // that both screens compose together for most of a second on a cold
             // destination, which reads as a stall. A 180 ms fade hands over in about ten
             // frames: still a visible transition, but the incoming screen is on its own
-            // quickly enough to stay smooth.
-            enterTransition = { fadeIn(tween(180)) },
-            exitTransition = { fadeOut(tween(180)) },
-            popEnterTransition = { fadeIn(tween(180)) },
-            popExitTransition = { fadeOut(tween(180)) },
+            // quickly enough to stay smooth (and snaps cleanly under reduced motion).
+            enterTransition = { fadeIn(tween(navFadeMs)) },
+            exitTransition = { fadeOut(tween(navFadeMs)) },
+            popEnterTransition = { fadeIn(tween(navFadeMs)) },
+            popExitTransition = { fadeOut(tween(navFadeMs)) },
         ) {
             composable(Routes.DASHBOARD) {
                 DashboardScreen(
@@ -292,14 +302,31 @@ private fun AttendoNavBar(
     current: String?,
     onSelect: (String) -> Unit,
 ) {
-    NavigationBar {
-        Tab.entries.forEach { tab ->
-            NavigationBarItem(
-                selected = current == tab.route,
-                onClick = { onSelect(tab.route) },
-                icon = { Icon(tab.icon(), contentDescription = null) },
-                label = { Text(tab.label) },
-            )
+    Column {
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant,
+        )
+        NavigationBar(
+            containerColor = MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.onBackground,
+            tonalElevation = 0.dp,
+        ) {
+            Tab.entries.forEach { tab ->
+                NavigationBarItem(
+                    selected = current == tab.route,
+                    onClick = { onSelect(tab.route) },
+                    icon = { Icon(tab.icon(), contentDescription = null) },
+                    label = { Text(tab.label, style = MaterialTheme.typography.labelMedium) },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ),
+                )
+            }
         }
     }
 }

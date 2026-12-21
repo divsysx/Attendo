@@ -280,6 +280,84 @@ class SessionOpsTest {
         assertNull(reopened.movedToSessionId)
     }
 
+    @Test
+    fun `reopening a session cancelled with OTHER clears the cancellation note`() {
+        val cancelled = SessionOps.cancel(
+            session = generated(units = 2),
+            reason = CancellationReason.OTHER,
+            now = now,
+            note = "Prof on leave",
+        )
+        assertEquals("Prof on leave", cancelled.note)
+
+        val reopened = SessionOps.reopen(cancelled, later)
+
+        assertEquals(SessionStatus.SCHEDULED, reopened.status)
+        assertNull(reopened.cancellationReason)
+        assertNull(reopened.note)
+    }
+
+    @Test
+    fun `re-cancelling an OTHER-cancelled session as FACULTY_CANCELLED or HOLIDAY clears the old note`() {
+        val otherCancelled = SessionOps.cancel(
+            session = generated(units = 2),
+            reason = CancellationReason.OTHER,
+            now = now,
+            note = "Prof on leave",
+        )
+
+        val faculty = SessionOps.cancel(otherCancelled, CancellationReason.FACULTY_CANCELLED, later)
+        assertEquals(CancellationReason.FACULTY_CANCELLED, faculty.cancellationReason)
+        assertNull(faculty.note)
+
+        val holiday = SessionOps.cancel(otherCancelled, CancellationReason.HOLIDAY, later)
+        assertEquals(CancellationReason.HOLIDAY, holiday.cancellationReason)
+        assertNull(holiday.note)
+    }
+
+    @Test
+    fun `marking an OTHER-cancelled session present, absent, or approved clears the old note`() {
+        val otherCancelled = SessionOps.cancel(
+            session = generated(units = 2),
+            reason = CancellationReason.OTHER,
+            now = now,
+            note = "Prof on leave",
+        )
+
+        val present = SessionOps.markPresent(otherCancelled, later)
+        assertEquals(SessionStatus.HELD, present.status)
+        assertNull(present.note)
+
+        val absent = SessionOps.markAbsent(otherCancelled, later)
+        assertEquals(SessionStatus.HELD, absent.status)
+        assertNull(absent.note)
+
+        val approved = SessionOps.approve(otherCancelled, later)
+        assertEquals(SessionStatus.HELD, approved.status)
+        assertNull(approved.note)
+    }
+
+    @Test
+    fun `reopening non-OTHER sessions preserves unrelated personal notes`() {
+        val heldWithNote = SessionOps.markPresent(generated(units = 2), now)
+            .copy(note = "Bring lab manual")
+        assertEquals("Bring lab manual", SessionOps.reopen(heldWithNote, later).note)
+
+        val facultyCancelledWithNote = SessionOps.cancel(
+            session = generated(units = 2).copy(note = "Bring lab manual"),
+            reason = CancellationReason.FACULTY_CANCELLED,
+            now = now,
+        )
+        assertEquals("Bring lab manual", SessionOps.reopen(facultyCancelledWithNote, later).note)
+
+        val holidayCancelledWithNote = SessionOps.cancel(
+            session = generated(units = 2).copy(note = "Bring lab manual"),
+            reason = CancellationReason.HOLIDAY,
+            now = now,
+        )
+        assertEquals("Bring lab manual", SessionOps.reopen(holidayCancelledWithNote, later).note)
+    }
+
     // ---- rescheduling ------------------------------------------------------
 
     @Test

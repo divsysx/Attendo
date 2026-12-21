@@ -23,6 +23,7 @@ private val LOCALE: Locale = Locale.ENGLISH
 
 private val DAY_MONTH = DateTimeFormatter.ofPattern("d MMM", LOCALE)
 private val WEEKDAY_DAY_MONTH = DateTimeFormatter.ofPattern("EEE d MMM", LOCALE)
+private val COMPACT_DAY = DateTimeFormatter.ofPattern("EEE, d MMM", LOCALE)
 private val LONG_DAY = DateTimeFormatter.ofPattern("EEEE, d MMMM", LOCALE)
 private val MONTH_YEAR = DateTimeFormatter.ofPattern("MMMM yyyy", LOCALE)
 private val FULL_DATE = DateTimeFormatter.ofPattern("d MMM yyyy", LOCALE)
@@ -33,6 +34,9 @@ fun LocalDate.dayMonth(): String = format(DAY_MONTH)
 
 /** "Mon 18 Aug" */
 fun LocalDate.shortLabel(): String = format(WEEKDAY_DAY_MONTH)
+
+/** "Mon, 18 Aug" — concise date for full-width top-bar subtitles. */
+fun LocalDate.compactLabel(): String = format(COMPACT_DAY)
 
 /** "Monday, 18 August" */
 fun LocalDate.longLabel(): String = format(LONG_DAY)

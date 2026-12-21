@@ -26,8 +26,8 @@ class TermTargetAdviceCopyTest {
         )
         val text = formatTermTargetAdvice(termAdvice)
 
-        assertTrue("Expected term ended met wording, got: $text", text.contains("Term ended"))
-        assertTrue("Expected met wording, got: $text", text.contains("75% target met"))
+        assertTrue("Expected crisp post-term met wording, got: $text", text == "75% target met")
+        assertFalse("Must not repeat Term ended prefix: $text", text.contains("Term ended", ignoreCase = true))
         assertFalse("Must not say can miss after termEnd: $text", text.contains("can miss", ignoreCase = true))
         assertFalse("Must not say attend after termEnd: $text", text.contains("Attend", ignoreCase = true))
     }
@@ -43,7 +43,8 @@ class TermTargetAdviceCopyTest {
         )
         val text = formatTermTargetAdvice(termAdvice)
 
-        assertTrue("Expected exact post-term missed wording, got: $text", text == "Term ended · 75% target missed")
+        assertTrue("Expected exact post-term missed wording, got: $text", text == "75% target missed")
+        assertFalse("Must not repeat Term ended prefix: $text", text.contains("Term ended", ignoreCase = true))
         assertFalse("Must not mention extra classes after termEnd: $text", text.contains("extra classes", ignoreCase = true))
         assertFalse("Must not say Attend the next after termEnd: $text", text.contains("Attend the next", ignoreCase = true))
         assertFalse("Must not say can miss after termEnd: $text", text.contains("can miss", ignoreCase = true))
@@ -132,5 +133,21 @@ class TermTargetAdviceCopyTest {
 
         assertTrue("Expected 75.5% preserved verbatim, got: $text", text.contains("75.5%"))
         assertFalse("Must not round 75.5% to 76%: $text", text.contains("76%"))
+    }
+
+    @Test
+    fun `overall post-term summary formats ended date and target without repeating Target missed`() {
+        val termAdvice = AttendanceEngine.adviseForTerm(
+            tally = Tally(5999, 8000),
+            target = Percent.ofBasisPoints(8000),
+            remainingScheduledUnits = 0,
+            today = afterTerm,
+            termEnd = termEnd,
+        )
+        val summary = overallPostTermSummary(termEnd, termAdvice)
+
+        assertTrue("Expected Ended date and target, got: $summary", summary == "Ended 20 Nov 2026 · 80% target")
+        assertFalse("Must not repeat Target missed: $summary", summary.contains("missed", ignoreCase = true))
+        assertFalse("Must not mention extra classes: $summary", summary.contains("extra classes", ignoreCase = true))
     }
 }

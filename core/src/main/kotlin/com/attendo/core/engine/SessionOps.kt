@@ -50,6 +50,20 @@ object SessionOps {
     fun setFullyAbsent(session: ClassSession, now: Instant): ClassSession =
         session.copy(unitsMask = UnitMask.NONE, lastEditedAt = now)
 
+    private val ClassSession.isOtherCancellation: Boolean
+        get() = status == SessionStatus.CANCELLED && cancellationReason == CancellationReason.OTHER
+
+    private fun ClassSession.noteAfterLeavingState(): String? =
+        if (isOtherCancellation) null else note
+
+    /**
+     * Default note when transitioning into [reason]: preserves unrelated personal notes,
+     * but drops a previous `CancellationReason.OTHER` explanation when switching to a
+     * different cancellation reason so stale reason copy never sticks.
+     */
+    fun defaultNoteForCancel(session: ClassSession, reason: CancellationReason): String? =
+        if (session.isOtherCancellation && reason != CancellationReason.OTHER) null else session.note
+
     // ---- status transitions -------------------------------------------------
 
     /**
@@ -61,6 +75,7 @@ object SessionOps {
         cancellationReason = null,
         approvedAt = session.approvedAt ?: now,
         lastEditedAt = now,
+        note = session.noteAfterLeavingState(),
     )
 
     /** Records a definite attendance state in one step, for the history screen. */
@@ -74,6 +89,7 @@ object SessionOps {
         cancellationReason = null,
         approvedAt = session.approvedAt ?: now,
         lastEditedAt = now,
+        note = session.noteAfterLeavingState(),
     )
 
     fun markAbsent(session: ClassSession, now: Instant): ClassSession =
@@ -90,7 +106,7 @@ object SessionOps {
         session: ClassSession,
         reason: CancellationReason = CancellationReason.FACULTY_CANCELLED,
         now: Instant,
-        note: String? = session.note,
+        note: String? = defaultNoteForCancel(session, reason),
     ): ClassSession = session.copy(
         status = SessionStatus.CANCELLED,
         cancellationReason = reason,
@@ -114,6 +130,7 @@ object SessionOps {
         approvedAt = null,
         lastEditedAt = now,
         movedToSessionId = null,
+        note = session.noteAfterLeavingState(),
     )
 
     // ---- structural edits ---------------------------------------------------

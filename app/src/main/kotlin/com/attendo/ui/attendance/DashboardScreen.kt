@@ -3,29 +3,33 @@ package com.attendo.ui.attendance
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -33,13 +37,17 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -49,36 +57,42 @@ import com.attendo.core.engine.CourseStats
 import com.attendo.core.engine.DayMark
 import com.attendo.core.engine.DayPlan
 import com.attendo.core.engine.TermTargetAdvice
+import com.attendo.core.engine.TermTargetStatus
 import com.attendo.core.model.CancellationReason
+import com.attendo.core.model.Semester
+import com.attendo.data.update.UpdateState
 import com.attendo.ui.AttendoIcons
 import com.attendo.ui.components.AttendanceBar
 import com.attendo.ui.components.AttendoTopBar
 import com.attendo.ui.components.EmptyState
+import com.attendo.ui.components.GroupedTonalCard
+import com.attendo.ui.components.InternalRowDivider
 import com.attendo.ui.components.KindTag
 import com.attendo.ui.components.LoadingPane
 import com.attendo.ui.components.MarkSwatch
 import com.attendo.ui.components.PercentHeadline
 import com.attendo.ui.components.SectionLabel
 import com.attendo.ui.components.TargetAdviceLine
+import com.attendo.ui.components.TermMarginPill
 import com.attendo.ui.components.UpdateCard
+import com.attendo.ui.components.tactilePressScale
+import com.attendo.ui.compactLabel
 import com.attendo.ui.days
 import com.attendo.ui.display
 import com.attendo.ui.fullLabel
 import com.attendo.ui.hours
-import com.attendo.ui.longLabel
 import com.attendo.ui.shortLabel
+import com.attendo.ui.theme.CodeRailStyle
+import com.attendo.ui.theme.NumericStyle
 import com.attendo.ui.theme.bands
-import com.attendo.data.update.UpdateState
 import java.time.LocalDate
 
 /**
  * The Attendance tab: where you stand, what still needs marking, and today in one tap.
  *
- * The primary action is deliberately "Mark all present" rather than a per-class flow. The
- * common case is that you went to everything, and making that case free is the difference
- * between an app that gets used daily and one that accumulates a backlog. Anything less
- * ordinary — a half-attended block, a cancellation — is one tap further in, on the day
- * screen.
+ * Uses grouped tonal surfaces on Warm Paper / Obsidian Ink with Monochrome Ink
+ * interactive chrome, an optical right-edge percentage spine across Courses, a single-line
+ * post-term CSV strip, and a collapsed post-term history row so Courses rises above the fold.
  */
 @Composable
 fun DashboardScreen(
@@ -93,6 +107,12 @@ fun DashboardScreen(
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val csvExportState by viewModel.csvExportState.collectAsStateWithLifecycle()
     var dialog by remember { mutableStateOf<DashboardDialog?>(null) }
+    val listState = rememberLazyListState()
+    val scrolled by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
+        }
+    }
 
     val saveCsv = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument(AttendanceCsv.MIME_TYPE),
@@ -102,13 +122,19 @@ fun DashboardScreen(
         saveCsv.launch(viewModel.suggestedCsvFileName())
     }
 
+    val topBarSubtitle = remember(state.today, state.semester, state.settings.section) {
+        dashboardTopBarSubtitle(
+            today = state.today,
+            semester = state.semester,
+            section = state.settings.section,
+        )
+    }
+
     Column(Modifier.fillMaxSize()) {
         AttendoTopBar(
-            // The greeting, where the screen's own name would be: the tab below already says
-            // "Attendance", and this is the one screen the app opens on. "Hi" on its own until
-            // a name is set in Settings — no prompt, no empty-looking placeholder.
             title = state.settings.greeting,
-            subtitle = state.today.longLabel(),
+            subtitle = topBarSubtitle,
+            showDivider = scrolled,
             actions = {
                 IconButton(onClick = onOpenCourses) {
                     Icon(AttendoIcons.School, contentDescription = "Courses")
@@ -119,11 +145,6 @@ fun DashboardScreen(
             },
         )
 
-        // The update card, on the screen the app opens on. When the launch-time check —
-        // cached or fresh — has something to say, it is said here, not held until the
-        // student happens to visit Settings. It is the same card and the same state as
-        // the Updates section renders, and it disappears the same way too: dismissed, or
-        // installed.
         if (updateState !is UpdateState.Idle) {
             UpdateCard(
                 state = updateState,
@@ -156,6 +177,7 @@ fun DashboardScreen(
 
             else -> DashboardContent(
                 state = state,
+                listState = listState,
                 onApproveToday = viewModel::approveToday,
                 onOpenDay = onOpenDay,
                 onOpenCourse = onOpenCourse,
@@ -228,6 +250,38 @@ fun DashboardScreen(
     }
 }
 
+internal fun semesterContextLabel(
+    semester: Semester?,
+    section: String?,
+): String? {
+    val cleanSection = section?.trim()?.takeIf { it.isNotEmpty() }
+    val cleanSemester = semester?.let { "${it.type.label} ${it.academicYear}" }
+    return when {
+        cleanSemester != null && cleanSection != null -> "$cleanSemester · $cleanSection"
+        cleanSection != null -> cleanSection
+        cleanSemester != null -> cleanSemester
+        else -> null
+    }
+}
+
+internal fun dashboardTopBarSubtitle(
+    today: LocalDate,
+    semester: Semester?,
+    section: String?,
+): String {
+    val context = semesterContextLabel(semester, section)
+    return if (context != null) "${today.compactLabel()} · $context" else today.compactLabel()
+}
+
+internal fun overallPostTermSummary(
+    termEnd: LocalDate,
+    advice: TermTargetAdvice,
+): String = if (advice.status == TermTargetStatus.NO_TARGET) {
+    "Ended ${termEnd.fullLabel()} · no target"
+} else {
+    "Ended ${termEnd.fullLabel()} · ${advice.advice.target.format(2)}% target"
+}
+
 /** Which backlog dialog is open on the dashboard. */
 private sealed interface DashboardDialog {
     data class MissedBacklog(val dates: List<LocalDate>) : DashboardDialog
@@ -282,10 +336,6 @@ private fun DashboardDialogHost(
     }
 }
 
-/**
- * Why a stretch of classes did not happen. Reused from the day review screen — the
- * reason is what separates a holiday from a stretch the faculty did not turn up for.
- */
 @Composable
 private fun CancelReasonDialog(
     body: String,
@@ -350,40 +400,54 @@ private fun PostTermCsvExportDialog(
     )
 }
 
+/**
+ * Dedicated full-width calm tonal strip for post-term CSV export.
+ * Crisp single-line (`maxLines = 1`, `softWrap = false`) on a quiet tonal surface.
+ */
 @Composable
-private fun PostTermCsvCard(
+private fun PostTermCsvStrip(
     onExportCsv: () -> Unit,
 ) {
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        ),
+    val interactionSource = remember { MutableInteractionSource() }
+    GroupedTonalCard(
+        modifier = Modifier.tactilePressScale(interactionSource),
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onExportCsv)
+                .heightIn(min = 48.dp)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = onExportCsv,
+                )
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
                 text = POST_TERM_CSV_ACTION_LABEL,
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = onExportCsv) {
-                Text(POST_TERM_CSV_DIALOG_EXPORT)
-            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
 }
 
 @Composable
-private fun DashboardContent(
+internal fun DashboardContent(
     state: DashboardUiState,
+    listState: LazyListState,
     onApproveToday: () -> Unit,
     onOpenDay: (LocalDate) -> Unit,
     onOpenCourse: (Long) -> Unit,
@@ -392,7 +456,10 @@ private fun DashboardContent(
     onOpenBulkCancel: () -> Unit,
 ) {
     val overall = state.overall ?: return
+    val collapsePostTermToday = state.today.isAfter(state.termEnd) && state.backlog.isEmpty()
+
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = 16.dp,
@@ -400,23 +467,32 @@ private fun DashboardContent(
             top = 8.dp,
             bottom = 32.dp,
         ),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        // 1. Overall Ledger Card
         item {
-            Card(colors = CardDefaults.cardColors()) {
+            GroupedTonalCard {
                 Column(Modifier.padding(16.dp)) {
                     PercentHeadline(
                         percent = overall.percent,
                         tally = overall.tally,
                         target = state.settings.overallTarget,
                         label = "Overall",
+                        marginPill = state.overallTermAdvice?.let { advice ->
+                            { TermMarginPill(advice) }
+                        },
                     )
-                    Spacer(Modifier.height(8.dp))
-                    state.overallTermAdvice?.let { TargetAdviceLine(it) }
-                        ?: TargetAdviceLine(overall.target)
-                    // Only ever set when the figure covers less than the whole semester — a
-                    // late admission's window, or an install with no semester at all. Saying so
-                    // here is the difference between a number and a number you can trust.
+                    Spacer(Modifier.height(10.dp))
+                    val overallAdvice = state.overallTermAdvice
+                    when {
+                        overallAdvice != null && overallAdvice.termEnded -> Text(
+                            text = overallPostTermSummary(state.termEnd, overallAdvice),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        overallAdvice != null -> TargetAdviceLine(overallAdvice)
+                        else -> TargetAdviceLine(overall.target)
+                    }
                     state.scopeLabel?.let { scope ->
                         Spacer(Modifier.height(6.dp))
                         Text(
@@ -429,18 +505,19 @@ private fun DashboardContent(
             }
         }
 
+        // 2. Calm single-line post-term CSV strip (only when today > termEnd & tracked attendance)
         if (state.showPostTermCsvAction) {
             item {
-                PostTermCsvCard(onExportCsv = onExportCsv)
+                PostTermCsvStrip(onExportCsv = onExportCsv)
             }
         }
 
+        // 3. Backlog Card (only when unmarked backlog days exist)
         if (state.backlog.isNotEmpty()) {
             item {
                 BacklogCard(
                     dates = state.backlog,
                     today = state.today,
-                    // The same date the button's label names — see backlogReviewTarget.
                     onOpen = { backlogReviewTarget(state.backlog)?.let(onOpenDay) },
                     onMarkAllAbsent = onMarkBacklogAbsent,
                     onOpenBulkCancel = onOpenBulkCancel,
@@ -448,40 +525,87 @@ private fun DashboardContent(
             }
         }
 
+        // 4. Today — collapses into a quiet 1-line post-term history row when term ended & backlog is empty
         item {
-            TodayCard(
-                state = state,
-                onApproveToday = onApproveToday,
-                onOpenDay = { onOpenDay(state.today) },
+            if (collapsePostTermToday) {
+                PostTermTodayStrip(
+                    onBrowsePastDays = { onOpenDay(state.termEnd) },
+                )
+            } else {
+                TodayCard(
+                    state = state,
+                    onApproveToday = onApproveToday,
+                    onOpenDay = { onOpenDay(state.today) },
+                )
+            }
+        }
+
+        // 5. Courses grouped surface with optical right-edge percentage spine
+        item {
+            SectionLabel(
+                text = "Courses",
+                modifier = Modifier.padding(top = 4.dp, start = 4.dp),
             )
         }
 
         item {
-            SectionLabel("Courses", modifier = Modifier.padding(top = 4.dp))
-        }
-
-        items(overall.perCourse, key = { it.course.id }) { stats ->
-            CourseStatsRow(
-                stats = stats,
-                termAdvice = state.courseTermAdvice[stats.course.id],
-                onClick = { onOpenCourse(stats.course.id) },
-            )
+            GroupedTonalCard {
+                overall.perCourse.forEachIndexed { index, stats ->
+                    if (index > 0) {
+                        InternalRowDivider(insetStart = 16.dp, insetEnd = 16.dp)
+                    }
+                    CourseStatsRow(
+                        stats = stats,
+                        termAdvice = state.courseTermAdvice[stats.course.id],
+                        onClick = { onOpenCourse(stats.course.id) },
+                    )
+                }
+            }
         }
     }
 }
 
 /**
- * The nudge for days that were never marked.
- *
- * Unreviewed sessions are invisible to the percentage, which is the kind decision but also
- * a silent one — without this card a student could sit at "100%" for a fortnight having
- * marked nothing at all.
- *
- * Beyond the review button there are two bulk ways out, both shown only when the backlog
- * spans more than one day (a single day is what the review button itself handles):
- * mark the lot as missed, or cancel the lot. Deliberately absent is any way to *ignore*
- * the backlog — unmarked hours are not a rounding problem the app can quietly dispose of.
+ * Compact 1-line tonal row shown after `termEnd` when backlog is clear,
+ * letting the Courses ledger rise immediately above the fold on mobile.
  */
+@Composable
+private fun PostTermTodayStrip(
+    onBrowsePastDays: () -> Unit,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    GroupedTonalCard(modifier = Modifier.tactilePressScale(interactionSource)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = onBrowsePastDays,
+                )
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "Browse past days",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = "Browse past days",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BacklogCard(
     dates: List<LocalDate>,
@@ -490,38 +614,51 @@ private fun BacklogCard(
     onMarkAllAbsent: () -> Unit,
     onOpenBulkCancel: () -> Unit,
 ) {
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = bands.pending,
-            contentColor = bands.onPending,
-        ),
+    val reviewInteraction = remember { MutableInteractionSource() }
+    GroupedTonalCard(
+        containerColor = bands.pending,
+        contentColor = bands.onPending,
     ) {
         Column(Modifier.padding(16.dp)) {
             Text(
                 text = "${days(dates.size)} awaiting review",
                 style = MaterialTheme.typography.titleMedium,
+                color = bands.onPending,
             )
+            Spacer(Modifier.height(4.dp))
             Text(
                 text = backlogDescription(dates, today),
                 style = MaterialTheme.typography.bodySmall,
+                color = bands.onPending.copy(alpha = 0.88f),
             )
             Spacer(Modifier.height(12.dp))
-            Row(
+            FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                FilledTonalButton(onClick = onOpen) {
+                Button(
+                    onClick = onOpen,
+                    interactionSource = reviewInteraction,
+                    modifier = Modifier.tactilePressScale(reviewInteraction),
+                    shape = RoundedCornerShape(10.dp),
+                ) {
                     Text(backlogActionLabel(dates, today))
-                    Spacer(Modifier.size(8.dp))
-                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
+                    Spacer(Modifier.size(6.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
                 }
                 if (dates.size > 1) {
-                    TextButton(onClick = onOpenBulkCancel) { Text("More…") }
+                    TextButton(onClick = onOpenBulkCancel) {
+                        Text("Cancel all…", color = bands.onPending)
+                    }
                 }
             }
             if (dates.size > 1) {
                 TextButton(onClick = onMarkAllAbsent) {
-                    Text("I missed all of them")
+                    Text("I missed all of them", color = bands.onPending)
                 }
             }
         }
@@ -535,12 +672,11 @@ private fun TodayCard(
     onOpenDay: () -> Unit,
 ) {
     val plan = state.todayPlan
-    // Merging the day's stored rows with its drafts allocates two lists, concatenates them
-    // and sorts the result. Keyed on the plan so that happens when the day actually changes,
-    // rather than on every recomposition of a card that sits on the screen a tab switch away
-    // from the search box.
     val rows = remember(plan) { plan?.rows().orEmpty() }
-    Card {
+    val haptics = LocalHapticFeedback.current
+    val markAllInteraction = remember { MutableInteractionSource() }
+
+    GroupedTonalCard {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -548,7 +684,9 @@ private fun TodayCard(
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = onOpenDay) { Text("Review") }
+                TextButton(onClick = onOpenDay) {
+                    Text("Review")
+                }
             }
 
             val emptyText = todayCardEmptyText(state.today, state.termEnd, plan)
@@ -559,9 +697,9 @@ private fun TodayCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(2.dp))
                 rows.forEachIndexed { index, row ->
-                    if (index > 0) HorizontalDivider()
+                    if (index > 0) InternalRowDivider(insetStart = 20.dp)
                     TodayRow(
                         row = row,
                         code = state.courseById[row.courseId]?.code ?: "?",
@@ -571,12 +709,42 @@ private fun TodayCard(
                 if (state.unitsPendingToday > 0) {
                     Spacer(Modifier.height(12.dp))
                     Button(
-                        onClick = onApproveToday,
-                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onApproveToday()
+                        },
+                        interactionSource = markAllInteraction,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .tactilePressScale(markAllInteraction),
                     ) {
-                        Icon(AttendoIcons.DoneAll, contentDescription = null)
+                        Icon(
+                            imageVector = AttendoIcons.DoneAll,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
                         Spacer(Modifier.size(8.dp))
                         Text("Mark all present · ${hours(state.unitsPendingToday)}")
+                    }
+                } else if (rows.isNotEmpty() && state.backlog.isEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = null,
+                            tint = bands.fullFg,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "All caught up for today",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }
@@ -590,6 +758,7 @@ private fun TodayRow(
     code: String,
     onClick: () -> Unit,
 ) {
+    val mark = row.mark()
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -598,34 +767,45 @@ private fun TodayRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        MarkSwatch(row.mark())
+        MarkSwatch(mark)
         Column(Modifier.weight(1f)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(text = code, style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    text = code,
+                    style = CodeRailStyle.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
                 KindTag(row.kind)
             }
             Text(
                 text = listOfNotNull(row.slotLabel, row.room).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
             )
         }
         Text(
             text = row.statusLabel(),
             style = MaterialTheme.typography.labelMedium,
-            color = if (row.mark() == DayMark.AWAITING_REVIEW) {
+            color = if (mark == DayMark.AWAITING_REVIEW) {
                 MaterialTheme.colorScheme.onSurfaceVariant
             } else {
-                bands.contentFor(row.mark())
+                bands.fgOnSurfaceFor(mark)
             },
+            maxLines = 1,
         )
     }
 }
 
-/** One subject in the dashboard list: where it stands, and how much slack is left. */
+/**
+ * One subject inside the grouped Courses surface:
+ * - Row 1: monospace course code + pending status (left) and right-aligned tabular percentage.
+ * - Row 2: full-width course name (up to 2 lines, zero single-line ellipsis).
+ * - Row 3: full-width `5dp` Target Margin Gauge + wrapped advice line.
+ */
 @Composable
 private fun CourseStatsRow(
     stats: CourseStats,
@@ -636,64 +816,70 @@ private fun CourseStatsRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            Column(Modifier.weight(1f)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 Text(
                     text = stats.course.code,
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                Text(
-                    text = stats.course.name,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = CodeRailStyle.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
+                if (stats.sessionsAwaitingReview > 0) {
+                    Text(
+                        text = "· ${stats.sessionsAwaitingReview} to mark",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = bands.pendingFg,
+                        maxLines = 1,
+                    )
+                }
             }
             Text(
                 text = stats.percent.display(),
-                style = MaterialTheme.typography.titleMedium,
+                style = NumericStyle,
                 color = if (stats.isBelowTarget && stats.percent != null) {
-                    bands.onAbsent
+                    bands.absentFg
                 } else {
                     MaterialTheme.colorScheme.onSurface
                 },
+                textAlign = TextAlign.End,
+                maxLines = 1,
+                softWrap = false,
             )
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(3.dp))
+        Text(
+            text = stats.course.name,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+        )
+        Spacer(Modifier.height(8.dp))
         AttendanceBar(
             tally = stats.tally,
             target = stats.course.targetPercent,
-            height = 6.dp,
+            height = 5.dp,
         )
-        Spacer(Modifier.height(4.dp))
-        Row {
-            if (termAdvice != null) {
-                TargetAdviceLine(termAdvice, modifier = Modifier.weight(1f))
-            } else {
-                TargetAdviceLine(stats.target, modifier = Modifier.weight(1f))
-            }
-            if (stats.sessionsAwaitingReview > 0) {
-                Text(
-                    text = "${stats.sessionsAwaitingReview} to mark",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = bands.onPending,
-                )
-            }
+        Spacer(Modifier.height(6.dp))
+        if (termAdvice != null) {
+            TargetAdviceLine(termAdvice)
+        } else {
+            TargetAdviceLine(stats.target)
         }
     }
 }
 
 /**
  * Pure presentation formatting for the backlog card's headline description.
- *
- * Case 1: [today] alone -> "Today's classes are awaiting review."
- * Case 2: exactly one past date -> "Classes from Fri 18 Sep are awaiting review."
- * Case 3: multiple past dates -> "Classes from Mon 14 Sep to Fri 18 Sep are awaiting review."
- * Case 4: past dates through today -> "Classes from Fri 18 Sep to today are awaiting review."
- * Case 5: empty -> empty string (card is not shown).
  */
 internal fun backlogDescription(dates: List<LocalDate>, today: LocalDate): String {
     if (dates.isEmpty()) return ""
@@ -709,29 +895,13 @@ internal fun backlogDescription(dates: List<LocalDate>, today: LocalDate): Strin
         "side of the fraction until you review them."
 }
 
-/**
- * The date the backlog card's button opens: the oldest day still waiting for review.
- *
- * Its own function because two places need the same answer — the button's *label* names a
- * date and the button's *navigation* opens one, and a label promising one day while the tap
- * opens another is a bug that reads correctly in both places. Both now ask this.
- */
 internal fun backlogReviewTarget(dates: List<LocalDate>): LocalDate? = dates.firstOrNull()
 
-/**
- * Action button label on the backlog card.
- *
- * Names the date [backlogReviewTarget] returns, clearly distinguishing "Review today" from
- * "Review <Date>".
- */
 internal fun backlogActionLabel(dates: List<LocalDate>, today: LocalDate): String {
     val target = backlogReviewTarget(dates) ?: return ""
     return if (target == today) "Review today" else "Review ${target.shortLabel()}"
 }
 
-/**
- * Phrasing helper for dialogs describing the range of backlog classes being acted upon.
- */
 internal fun todayCardEmptyText(
     today: LocalDate,
     termEnd: LocalDate,
@@ -752,4 +922,3 @@ internal fun backlogRangeDialogPhrase(dates: List<LocalDate>, today: LocalDate):
         else -> "from ${dates.first().shortLabel()} to ${dates.last().shortLabel()}"
     }
 }
-

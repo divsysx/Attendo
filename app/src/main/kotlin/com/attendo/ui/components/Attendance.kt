@@ -1,28 +1,44 @@
 package com.attendo.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,11 +47,17 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
 import com.attendo.core.engine.DayMark
 import com.attendo.core.engine.MonthGrid
 import com.attendo.core.engine.TargetAdvice
@@ -47,15 +69,18 @@ import com.attendo.core.model.SessionKind
 import com.attendo.ui.display
 import com.attendo.ui.hours
 import com.attendo.ui.initial
+import com.attendo.ui.theme.LocalReducedMotion
 import com.attendo.ui.theme.bands
 import java.time.LocalDate
 
 /**
- * The big figure at the top of the dashboard and of each course.
+ * The hero figure at the top of the dashboard and of each course.
  *
- * Prints the tally underneath the percentage on purpose: "73.5%" alone invites the
- * question this app exists to answer, and "49 of 66 hours" answers it.
+ * Prints the tally beside the percentage on purpose: "78.8%" alone invites the question
+ * this app exists to answer, and "52 of 66 hours" answers it. Uses a smooth `180ms`
+ * numeric roll and `240ms` animated Target Margin Gauge (both gated by [LocalReducedMotion]).
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PercentHeadline(
     percent: Percent?,
@@ -63,58 +88,191 @@ fun PercentHeadline(
     target: Percent,
     modifier: Modifier = Modifier,
     label: String? = null,
+    marginPill: (@Composable () -> Unit)? = null,
+    animateRoll: Boolean = true,
 ) {
+    val reducedMotion = LocalReducedMotion.current
+    val displayText = percent.display()
+    val slideOffsetPx = with(LocalDensity.current) { 8.dp.roundToPx() }
+
     Column(modifier = modifier.fillMaxWidth()) {
-        if (label != null) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        if (label != null || marginPill != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (label != null) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                marginPill?.invoke()
+            }
+            Spacer(Modifier.height(6.dp))
         }
-        Row(verticalAlignment = Alignment.Bottom) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            if (animateRoll && !reducedMotion) {
+                AnimatedContent(
+                    targetState = displayText,
+                    transitionSpec = {
+                        (slideInVertically(
+                            animationSpec = tween(180, easing = FastOutSlowInEasing),
+                            initialOffsetY = { slideOffsetPx },
+                        ) + fadeIn(tween(180))) togetherWith
+                            (slideOutVertically(
+                                animationSpec = tween(140, easing = FastOutSlowInEasing),
+                                targetOffsetY = { -slideOffsetPx },
+                            ) + fadeOut(tween(120)))
+                    },
+                    label = "percentNumericRoll",
+                ) { text ->
+                    Text(
+                        text = text,
+                        style = MaterialTheme.typography.displaySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                    )
+                }
+            } else {
+                Text(
+                    text = displayText,
+                    style = MaterialTheme.typography.displaySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                )
+            }
             Text(
-                text = percent.display(),
-                style = MaterialTheme.typography.displaySmall,
-            )
-            Text(
-                text = if (tally.isEmpty) "  nothing held yet" else "  ${tally.unitsAttended} of ${hours(tally.unitsHeld)}",
+                text = if (tally.isEmpty) "Nothing held yet" else "${tally.unitsAttended} of ${hours(tally.unitsHeld)}",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 4.dp),
+                maxLines = 2,
+                modifier = Modifier
+                    .align(Alignment.Bottom)
+                    .padding(bottom = 5.dp),
             )
         }
+        Spacer(Modifier.height(10.dp))
         AttendanceBar(
             tally = tally,
             target = target,
-            modifier = Modifier.padding(top = 8.dp),
+            height = 8.dp,
         )
     }
 }
 
 /**
- * A progress bar with a notch at the target.
+ * Calm sentence-case margin pill for the Overall Ledger Card (e.g. `+4h safe`, `Need 3h`,
+ * `Target met`, `Target missed`). Never shouts in `ALL CAPS` and preserves exact fractional targets.
+ */
+@Composable
+fun TermMarginPill(
+    advice: TermTargetAdvice,
+    modifier: Modifier = Modifier,
+) {
+    val (label, container, content) = when (advice.status) {
+        TermTargetStatus.NO_TARGET -> Triple(
+            "No target",
+            MaterialTheme.colorScheme.surfaceVariant,
+            MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        TermTargetStatus.NO_CLASSES_HELD -> Triple(
+            if (advice.termEnded) "Term ended" else "Target ${advice.advice.target.format(2)}%",
+            MaterialTheme.colorScheme.surfaceVariant,
+            MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        TermTargetStatus.TERM_ENDED_MET -> Triple(
+            "Target met",
+            bands.full,
+            bands.onFull,
+        )
+
+        TermTargetStatus.TERM_ENDED_MISSED,
+        TermTargetStatus.UNREACHABLE_IN_SCHEDULED_CLASSES,
+        -> Triple(
+            "Target missed",
+            bands.absent,
+            bands.onAbsent,
+        )
+
+        TermTargetStatus.ON_TRACK -> {
+            val text = when {
+                advice.remainingScheduledUnits == 0 -> "Target met"
+                advice.effectiveUnitsCanSkip == 0 -> "On edge · 0h"
+                else -> "+${advice.effectiveUnitsCanSkip}h safe"
+            }
+            Triple(text, bands.full, bands.onFull)
+        }
+
+        TermTargetStatus.CATCH_UP_POSSIBLE -> Triple(
+            "Need ${advice.advice.unitsMustAttend}h",
+            bands.absent,
+            bands.onAbsent,
+        )
+    }
+
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(999.dp),
+        color = container,
+        contentColor = content,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+    }
+}
+
+/**
+ * Target Margin Gauge — a threshold meter with a crisp notch at the exact target.
  *
- * The notch is why this is drawn by hand rather than being a `LinearProgressIndicator`:
- * the useful question is not "how full is the bar" but "which side of 75% am I on", and
- * that needs the threshold drawn in the same coordinate space as the fill.
+ * Uses exact integer basis-point arithmetic (`a * 10000 >= t * h`) rather than rounded
+ * display percentages, so `5999/8000` (displays `75.0%`) strictly renders crimson below `75%`.
+ * Fill animates smoothly over `240ms` (instant under [LocalReducedMotion]).
  */
 @Composable
 fun AttendanceBar(
     tally: Tally,
     target: Percent,
     modifier: Modifier = Modifier,
-    height: androidx.compose.ui.unit.Dp = 10.dp,
+    height: Dp = 8.dp,
 ) {
-    val percent = tally.percent
-    val meets = percent != null && percent >= target
+    val reducedMotion = LocalReducedMotion.current
+    val hasHeld = tally.unitsHeld > 0
+    val meets = hasHeld &&
+        tally.unitsAttended.toLong() * 10_000L >= target.basisPoints.toLong() * tally.unitsHeld.toLong()
+    val rawFraction = if (hasHeld) {
+        (tally.unitsAttended.toFloat() / tally.unitsHeld.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val animatedFraction by animateFloatAsState(
+        targetValue = rawFraction,
+        animationSpec = if (reducedMotion) snap() else tween(240, easing = FastOutSlowInEasing),
+        label = "targetMarginGaugeFill",
+    )
     val fill = when {
-        percent == null -> MaterialTheme.colorScheme.outlineVariant
-        meets -> bands.onFull
-        else -> bands.onAbsent
+        !hasHeld -> MaterialTheme.colorScheme.outlineVariant
+        meets -> bands.fullFg
+        else -> bands.absentFg
     }
     val track = MaterialTheme.colorScheme.surfaceVariant
-    val notch = MaterialTheme.colorScheme.onSurfaceVariant
+    val notch = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
 
     Canvas(
         modifier = modifier
@@ -123,15 +281,16 @@ fun AttendanceBar(
     ) {
         val radius = CornerRadius(size.height / 2f)
         drawRoundRect(color = track, cornerRadius = radius)
-        val fraction = percent?.asFraction ?: 0f
-        if (fraction > 0f) {
+        if (animatedFraction > 0f) {
             drawRoundRect(
                 color = fill,
-                size = Size(size.width * fraction.coerceIn(0f, 1f), size.height),
+                size = Size(size.width * animatedFraction.coerceIn(0f, 1f), size.height),
                 cornerRadius = radius,
             )
         }
-        drawTargetNotch(target.asFraction, notch)
+        if (target.basisPoints > 0) {
+            drawTargetNotch(target.asFraction, notch)
+        }
     }
 }
 
@@ -139,7 +298,12 @@ private fun DrawScope.drawTargetNotch(fraction: Float, color: Color) {
     val width = 2.dp.toPx()
     val x = (size.width * fraction.coerceIn(0f, 1f) - width / 2f)
         .coerceIn(0f, size.width - width)
-    drawRect(color = color, topLeft = Offset(x, 0f), size = Size(width, size.height))
+    drawRoundRect(
+        color = color,
+        topLeft = Offset(x, 0f),
+        size = Size(width, size.height),
+        cornerRadius = CornerRadius(width / 2f),
+    )
 }
 
 /**
@@ -151,16 +315,16 @@ internal fun formatTermTargetAdvice(termAdvice: TermTargetAdvice): String {
     val targetText = advice.target.format(2)
     return when (termAdvice.status) {
         TermTargetStatus.NO_CLASSES_HELD -> if (termAdvice.termEnded) {
-            "Term ended · no classes held"
+            "No classes held"
         } else {
             "Target $targetText%. Nothing held yet"
         }
 
         TermTargetStatus.NO_TARGET -> "No target set"
 
-        TermTargetStatus.TERM_ENDED_MET -> "Term ended · $targetText% target met"
+        TermTargetStatus.TERM_ENDED_MET -> "$targetText% target met"
 
-        TermTargetStatus.TERM_ENDED_MISSED -> "Term ended · $targetText% target missed"
+        TermTargetStatus.TERM_ENDED_MISSED -> "$targetText% target missed"
 
         TermTargetStatus.ON_TRACK -> if (termAdvice.remainingScheduledUnits == 0) {
             "Target $targetText% met · no scheduled classes left"
@@ -186,9 +350,6 @@ internal fun formatTermTargetAdvice(termAdvice: TermTargetAdvice): String {
 /**
  * The one line of guidance under a percentage: term-bounded reachability, how much can still
  * be missed, or how much must be attended to climb back.
- *
- * Both numbers are in hours, because that is the unit the rest of the app counts in — "you
- * can miss 4 more hours" is actionable in a way that "you can miss 2.7 classes" is not.
  */
 @Composable
 fun TargetAdviceLine(
@@ -199,7 +360,7 @@ fun TargetAdviceLine(
         TermTargetStatus.TERM_ENDED_MISSED,
         TermTargetStatus.CATCH_UP_POSSIBLE,
         TermTargetStatus.UNREACHABLE_IN_SCHEDULED_CLASSES,
-        -> bands.onAbsent
+        -> bands.absentFg
 
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
@@ -207,6 +368,7 @@ fun TargetAdviceLine(
         text = formatTermTargetAdvice(advice),
         style = MaterialTheme.typography.bodySmall,
         color = color,
+        maxLines = 2,
         modifier = modifier,
     )
 }
@@ -235,13 +397,17 @@ fun TargetAdviceLine(
         color = if (advice.meetsTarget || advice.current == null) {
             MaterialTheme.colorScheme.onSurfaceVariant
         } else {
-            bands.onAbsent
+            bands.absentFg
         },
+        maxLines = 2,
         modifier = modifier,
     )
 }
 
-/** The per-hour toggles — the app's most important control. */
+/**
+ * Tactile per-hour toggle pills — `>= 44dp` touch height, `0.97x` press scale, crisp haptic
+ * tap feedback, and clear checkmark + fill semantics so colour is never the sole signifier.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun UnitToggles(
@@ -250,7 +416,9 @@ fun UnitToggles(
     onToggle: (Int) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    disabledContainerColor: Color = MaterialTheme.colorScheme.surfaceVariant,
 ) {
+    val haptics = LocalHapticFeedback.current
     FlowRow(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -258,28 +426,62 @@ fun UnitToggles(
     ) {
         labels.forEachIndexed { index, label ->
             val attended = isAttended(index)
-            FilterChip(
-                selected = attended,
-                onClick = { onToggle(index) },
-                enabled = enabled,
-                label = { Text(label) },
-                leadingIcon = if (attended) {
-                    {
+            val interactionSource = remember { MutableInteractionSource() }
+            val container = when {
+                !enabled && attended -> bands.full.copy(alpha = 0.55f)
+                !enabled -> disabledContainerColor
+                attended -> bands.full
+                else -> MaterialTheme.colorScheme.surfaceVariant
+            }
+            val content = when {
+                !enabled && attended -> bands.onFull.copy(alpha = 0.65f)
+                !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                attended -> bands.onFull
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            Surface(
+                modifier = Modifier
+                    .heightIn(min = 44.dp)
+                    .tactilePressScale(interactionSource)
+                    .semantics {
+                        role = Role.Checkbox
+                        selected = attended
+                    }
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(
+                        enabled = enabled,
+                        interactionSource = interactionSource,
+                        indication = null,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggle(index)
+                        },
+                    ),
+                shape = RoundedCornerShape(8.dp),
+                color = container,
+                contentColor = content,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (attended) {
                         Icon(
                             imageVector = Icons.Filled.Check,
                             contentDescription = null,
-                            modifier = Modifier.size(FilterChipDefaults.IconSize),
+                            modifier = Modifier.size(16.dp),
                         )
                     }
-                } else {
-                    null
-                },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = bands.full,
-                    selectedLabelColor = bands.onFull,
-                    selectedLeadingIconColor = bands.onFull,
-                ),
-            )
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = if (attended) FontWeight.SemiBold else FontWeight.Medium,
+                        ),
+                        maxLines = 1,
+                    )
+                }
+            }
         }
     }
 }
@@ -289,13 +491,13 @@ fun UnitToggles(
 fun MarkSwatch(
     mark: DayMark,
     modifier: Modifier = Modifier,
-    size: androidx.compose.ui.unit.Dp = 10.dp,
+    size: Dp = 10.dp,
 ) {
     Box(
         modifier = modifier
             .size(size)
             .clip(CircleShape)
-            .background(if (mark == DayMark.NO_CLASS) Color.Transparent else bands.contentFor(mark))
+            .background(if (mark == DayMark.NO_CLASS) Color.Transparent else bands.fgOnSurfaceFor(mark))
             .then(
                 if (mark == DayMark.NO_CLASS) {
                     Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
@@ -319,9 +521,6 @@ fun BandLegend(
         DayMark.ABSENT to "Missed",
         DayMark.AWAITING_REVIEW to "To mark",
         DayMark.ALL_CANCELLED to "Cancelled",
-        // Only ever present when the student's attendance starts after the term did, or when
-        // an archived semester's month is on screen. Named plainly, because a grey day the
-        // legend does not explain reads as a bug in the app rather than as a date they set.
         DayMark.NOT_COUNTED to "Not counted",
     ).filter { (mark, _) -> grid.countOf(mark) > 0 }
 
@@ -346,13 +545,7 @@ fun BandLegend(
     }
 }
 
-/**
- * The colour-coded month grid.
- *
- * Each cell is filled with its [DayMark] band and carries a small dot when the day still
- * holds unreviewed classes, so a day that is *partly* recorded reads differently from one
- * that is finished.
- */
+/** The colour-coded month grid. */
 @Composable
 fun MonthCalendar(
     grid: MonthGrid,
@@ -422,19 +615,19 @@ private fun DayCell(
     Box(
         modifier = modifier
             .aspectRatio(1f)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(6.dp))
             .background(container)
             .then(
                 when {
                     isSelected -> Modifier.border(
                         2.dp,
                         MaterialTheme.colorScheme.primary,
-                        RoundedCornerShape(8.dp),
+                        RoundedCornerShape(6.dp),
                     )
                     isToday -> Modifier.border(
-                        1.dp,
-                        MaterialTheme.colorScheme.outline,
-                        RoundedCornerShape(8.dp),
+                        1.5.dp,
+                        MaterialTheme.colorScheme.onSurface,
+                        RoundedCornerShape(6.dp),
                     )
                     else -> Modifier
                 }
@@ -455,7 +648,7 @@ private fun DayCell(
                     .padding(bottom = 2.dp)
                     .size(4.dp)
                     .clip(CircleShape)
-                    .background(bands.onPending),
+                    .background(bands.pendingFg),
             )
         }
     }
@@ -470,8 +663,8 @@ fun KindTag(kind: SessionKind, modifier: Modifier = Modifier) {
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = modifier
-            .clip(RoundedCornerShape(4.dp))
+            .clip(RoundedCornerShape(6.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(horizontal = 4.dp, vertical = 1.dp),
+            .padding(horizontal = 5.dp, vertical = 1.dp),
     )
 }

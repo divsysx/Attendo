@@ -1,47 +1,75 @@
 package com.attendo.ui.attendance
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -52,15 +80,17 @@ import com.attendo.core.model.Course
 import com.attendo.core.model.SessionKind
 import com.attendo.core.model.TimeGrid
 import com.attendo.ui.AttendoIcons
+import com.attendo.ui.classes
 import com.attendo.ui.components.AttendoDatePickerDialog
 import com.attendo.ui.components.AttendoTopBar
 import com.attendo.ui.components.ChipChoice
 import com.attendo.ui.components.EmptyState
+import com.attendo.ui.components.GroupedTonalCard
 import com.attendo.ui.components.KindTag
 import com.attendo.ui.components.LoadingPane
 import com.attendo.ui.components.MarkSwatch
 import com.attendo.ui.components.UnitToggles
-import com.attendo.ui.classes
+import com.attendo.ui.components.tactilePressScale
 import com.attendo.ui.fullLabel
 import com.attendo.ui.hours
 import com.attendo.ui.label
@@ -69,20 +99,17 @@ import com.attendo.ui.notTeachingReason
 import com.attendo.ui.originLabel
 import com.attendo.ui.relativeLabel
 import com.attendo.ui.shortLabel
+import com.attendo.ui.theme.CodeRailStyle
+import com.attendo.ui.theme.LocalReducedMotion
 import com.attendo.ui.theme.bands
 import java.time.LocalDate
 
 /**
  * One day, marked.
  *
- * This is where the app's central idea lives: every class is a strip of one-hour chips, and
- * a two-hour lab you left halfway through is two taps away from being recorded as exactly
- * that. The dashboard's one-tap path handles the common day; this screen handles every
- * other one — a class cancelled, a lab shortened, a lecture moved to Saturday.
- *
- * Toggling a chip does not commit the day. Attendance and status are separate in
- * [com.attendo.core.engine.SessionOps] precisely so a student can set the whole day up and
- * then approve it, rather than each tap being a decision that counts immediately.
+ * Decluttered proportional session cards: clean metadata + monospace time rail + one calm
+ * segmented primary control (`Present` / `Absent` / `Cancel`), with multi-hour split pills
+ * revealed cleanly via `"Split"` (and kept visible + disabled on cancelled classes).
  */
 @Composable
 fun DayReviewScreen(
@@ -94,19 +121,31 @@ fun DayReviewScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var dialog by remember { mutableStateOf<DayDialog?>(null) }
+    var dialogNonce by rememberSaveable { mutableIntStateOf(0) }
+    val openDialog: (DayDialog) -> Unit = { next ->
+        dialogNonce += 1
+        dialog = next
+    }
+    val listState = rememberLazyListState()
+    val scrolled by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
+        }
+    }
 
     Column(Modifier.fillMaxSize()) {
         AttendoTopBar(
             title = state.date.relativeLabel(state.today),
             subtitle = state.date.longLabel(),
             onBack = onBack,
+            showDivider = scrolled,
             actions = {
                 if (state.date != state.today) {
                     IconButton(onClick = viewModel::goToToday) {
                         Icon(AttendoIcons.Today, contentDescription = "Jump to today")
                     }
                 }
-                IconButton(onClick = { dialog = DayDialog.PickDate }) {
+                IconButton(onClick = { openDialog(DayDialog.PickDate) }) {
                     Icon(AttendoIcons.CalendarMonth, contentDescription = "Pick a date")
                 }
             },
@@ -123,14 +162,16 @@ fun DayReviewScreen(
         } else {
             DayContent(
                 state = state,
+                listState = listState,
                 viewModel = viewModel,
-                onDialog = { dialog = it },
+                onDialog = openDialog,
             )
         }
     }
 
     DayDialogHost(
         dialog = dialog,
+        dialogInstanceKey = dialogNonce,
         state = state,
         viewModel = viewModel,
         onDismiss = { dialog = null },
@@ -140,10 +181,12 @@ fun DayReviewScreen(
 @Composable
 private fun DayContent(
     state: DayReviewUiState,
+    listState: LazyListState,
     viewModel: DayReviewViewModel,
     onDialog: (DayDialog) -> Unit,
 ) {
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -159,19 +202,16 @@ private fun DayContent(
             }
         }
 
-        // Possible timetable changes and day polls are gone by design: the community
-        // feature lives in the Rooms tab (rooms and their questions), and the day
-        // view stays purely the student's own record. A community report was advice
-        // about the world; it never marked, cancelled or moved anything here.
-
         items(state.rows, key = { it.key }) { row ->
             SessionCard(
                 row = row,
                 code = state.codeOf(row.courseId),
                 name = state.nameOf(row.courseId),
+                isFuture = state.isFuture,
                 onToggleUnit = { index -> viewModel.toggleUnit(row, index) },
                 onApprove = { viewModel.approve(row) },
                 onAbsent = { viewModel.markAbsent(row) },
+                onCancel = { onDialog(DayDialog.Cancel(row)) },
                 onReopen = { viewModel.reopen(row) },
                 onDialog = onDialog,
                 onDelete = { viewModel.delete(row) },
@@ -180,20 +220,22 @@ private fun DayContent(
 
         if (state.rows.isEmpty()) {
             item {
-                EmptyState(
-                    icon = AttendoIcons.CalendarMonth,
-                    title = dayReviewEmptyTitle(
-                        isTeachingDay = state.isTeachingDay,
-                        isAfterTermEnd = state.isAfterTermEnd,
-                    ),
-                    body = dayReviewEmptyBody(
-                        calendar = state.calendar,
-                        date = state.date,
-                        termEnd = state.termEnd,
-                        isTeachingDay = state.isTeachingDay,
-                        isAfterTermEnd = state.isAfterTermEnd,
-                    ),
-                )
+                GroupedTonalCard {
+                    EmptyState(
+                        icon = AttendoIcons.CalendarMonth,
+                        title = dayReviewEmptyTitle(
+                            isTeachingDay = state.isTeachingDay,
+                            isAfterTermEnd = state.isAfterTermEnd,
+                        ),
+                        body = dayReviewEmptyBody(
+                            calendar = state.calendar,
+                            date = state.date,
+                            termEnd = state.termEnd,
+                            isTeachingDay = state.isTeachingDay,
+                            isAfterTermEnd = state.isAfterTermEnd,
+                        ),
+                    )
+                }
             }
         }
 
@@ -201,10 +243,13 @@ private fun DayContent(
             item {
                 OutlinedButton(
                     onClick = { onDialog(DayDialog.AddExtra) },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(10.dp),
                     enabled = state.canAddExtraClass,
                 ) {
-                    Icon(Icons.Filled.Add, contentDescription = null)
+                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.size(8.dp))
                     Text("Add an extra class")
                 }
@@ -237,6 +282,16 @@ internal fun dayReviewEmptyBody(
         "${calendar.notTeachingReason(date)}. The timetable is not applied, so nothing counts here."
 }
 
+internal fun allCaughtUpLabel(date: LocalDate, today: LocalDate): String {
+    val label = date.relativeLabel(today)
+    val cased = if (date == today || date == today.minusDays(1) || date == today.plusDays(1)) {
+        label.lowercase()
+    } else {
+        label
+    }
+    return "All caught up for $cased"
+}
+
 /** Yesterday / tomorrow without a trip through the back stack. */
 @Composable
 private fun DayStepper(
@@ -247,7 +302,7 @@ private fun DayStepper(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp),
+            .padding(horizontal = 8.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onPrevious) {
@@ -267,27 +322,27 @@ private fun DayStepper(
 }
 
 /**
- * The day in one line, plus the two bulk actions.
- *
- * "Mark all present" is the same action the dashboard offers, repeated here because this is
- * where a student lands from the backlog card and the whole point is that a normal day
- * takes one tap even when it is a week old.
+ * The day in one line, plus bulk actions and a calm "All caught up" state when 0 pending.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DaySummaryCard(
+internal fun DaySummaryCard(
     state: DayReviewUiState,
     onApproveAll: () -> Unit,
     onMarkAllAbsent: () -> Unit,
     onCancelAll: () -> Unit,
 ) {
     val day = state.day
+    val haptics = LocalHapticFeedback.current
+    val approveAllInteraction = remember { MutableInteractionSource() }
     val summary = when {
         day != null && !day.tally.isEmpty ->
             "${day.tally.unitsAttended} of ${hours(day.tally.unitsHeld)} attended"
         !state.isFuture && state.unitsPending > 0 -> "${hours(state.unitsPending)} to mark"
         else -> "Nothing counted"
     }
-    Card {
+
+    GroupedTonalCard {
         Column(Modifier.padding(16.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -308,8 +363,6 @@ private fun DaySummaryCard(
                 }
             }
 
-            // A future day has nothing to confirm yet — its classes have not happened, and
-            // approving them would put attendance on the record before the fact.
             if (state.isFuture) {
                 Spacer(Modifier.height(8.dp))
                 Text(
@@ -320,35 +373,100 @@ private fun DaySummaryCard(
             } else {
                 if (state.unitsPending > 0) {
                     Spacer(Modifier.height(12.dp))
-                    Button(onClick = onApproveAll, modifier = Modifier.fillMaxWidth()) {
-                        Icon(AttendoIcons.DoneAll, contentDescription = null)
+                    Button(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onApproveAll()
+                        },
+                        interactionSource = approveAllInteraction,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .tactilePressScale(approveAllInteraction),
+                    ) {
+                        Icon(
+                            imageVector = AttendoIcons.DoneAll,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
                         Spacer(Modifier.size(8.dp))
                         Text("Mark all present · ${hours(state.unitsPending)}")
                     }
-                    TextButton(onClick = onMarkAllAbsent, modifier = Modifier.fillMaxWidth()) {
-                        Text("I missed this whole day")
+                    Spacer(Modifier.height(4.dp))
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        TextButton(onClick = onMarkAllAbsent) {
+                            Text("Missed day", maxLines = 1, softWrap = false)
+                        }
+                        TextButton(onClick = onCancelAll) {
+                            Text("Cancel day", maxLines = 1, softWrap = false)
+                        }
+                    }
+                } else {
+                    val nothingCounted = day == null ||
+                        day.mark == DayMark.ALL_CANCELLED ||
+                        day.tally.isEmpty
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = null,
+                            tint = if (nothingCounted) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                bands.fullFg
+                            },
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = allCaughtUpLabel(state.date, state.today),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (day?.mark != DayMark.ALL_CANCELLED) {
+                            TextButton(
+                                onClick = onCancelAll,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            ) {
+                                Text("Cancel day", maxLines = 1, softWrap = false)
+                            }
+                        }
                     }
                 }
-                TextButton(onClick = onCancelAll) { Text("Cancel the whole day") }
             }
         }
     }
 }
 
 /**
- * One class: its hours as chips, its status, and everything unusual behind the overflow.
- *
- * A cancelled class keeps its chips visible but disabled — seeing that it *was* a two-hour
- * lab is the difference between "cancelled" and "vanished".
+ * Decluttered proportional session card:
+ * - Left monospace time rail (`09:00` -> `11:00`) with a subtle duration spine.
+ * - Clean metadata header + calm status label + `⋯` overflow menu.
+ * - One calm segmented primary control (`Present` / `Absent` / `Cancel`) when awaiting review.
+ * - Multi-hour sessions (`unitsPlanned > 1`) reveal inline hour-split pills via `"Split"`,
+ *   auto-expanded when already partially attended; cancelled sessions keep hour pills
+ *   visible and disabled so the student always sees what was cancelled.
  */
 @Composable
-private fun SessionCard(
+internal fun SessionCard(
     row: DayRow,
     code: String,
     name: String,
+    isFuture: Boolean,
     onToggleUnit: (Int) -> Unit,
     onApprove: () -> Unit,
     onAbsent: () -> Unit,
+    onCancel: () -> Unit,
     onReopen: () -> Unit,
     onDialog: (DayDialog) -> Unit,
     onDelete: () -> Unit,
@@ -357,104 +475,393 @@ private fun SessionCard(
     val stored = (row as? DayRow.Stored)?.session
     val cancelled = stored?.isCancelled == true
     val awaiting = mark == DayMark.AWAITING_REVIEW
+    val reducedMotion = LocalReducedMotion.current
+    val haptics = LocalHapticFeedback.current
     var menuOpen by remember { mutableStateOf(false) }
 
-    Card(
-        colors = if (cancelled) {
-            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    val attendedCount = (0 until row.unitsPlanned).count { row.isUnitAttended(it) }
+    val isPartialSelection = row.unitsPlanned > 1 && attendedCount in 1 until row.unitsPlanned
+    var splitExpanded by rememberSaveable(row.key) { mutableStateOf(isPartialSelection) }
+    val showUnitPills = cancelled || (row.unitsPlanned > 1 && (splitExpanded || isPartialSelection))
+
+    val presentLabel = when {
+        isPartialSelection -> "Save $attendedCount of ${row.unitsPlanned}h"
+        else -> "Present"
+    }
+
+    GroupedTonalCard(
+        containerColor = if (cancelled) {
+            MaterialTheme.colorScheme.surfaceVariant
         } else {
-            CardDefaults.cardColors()
+            MaterialTheme.colorScheme.surface
         },
     ) {
-        Column(Modifier.padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                MarkSwatch(mark, modifier = Modifier.padding(end = 10.dp))
-                Column(Modifier.weight(1f)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+        ) {
+            // Top block: proportional time rail + 2-row header + metadata/note
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                SessionTimeRail(
+                    startHour = row.startHour,
+                    unitsPlanned = row.unitsPlanned,
+                    spineColor = if (cancelled) {
+                        MaterialTheme.colorScheme.outlineVariant
+                    } else {
+                        bands.fgOnSurfaceFor(mark).copy(alpha = 0.55f)
+                    },
+                )
+
+                Column(modifier = Modifier.weight(1f)) {
+                    // Row 1: monospace code + KindTag + status pill + overflow menu
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Text(text = code, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = code,
+                            style = CodeRailStyle.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                        )
                         KindTag(row.kind)
+                        Spacer(Modifier.weight(1f))
+                        StatusPill(mark = mark, label = row.statusLabel())
+                        Box {
+                            IconButton(
+                                onClick = { menuOpen = true },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.MoreVert,
+                                    contentDescription = "More actions for $code",
+                                )
+                            }
+                            SessionMenu(
+                                expanded = menuOpen,
+                                row = row,
+                                cancelled = cancelled,
+                                onDismiss = { menuOpen = false },
+                                onDialog = onDialog,
+                                onReopen = onReopen,
+                                onDelete = onDelete,
+                            )
+                        }
                     }
+
+                    // Row 2: full course name spanning full available width (up to 3 lines, no clip)
                     Text(
                         text = name,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 3,
                     )
-                }
-                Box {
-                    IconButton(onClick = { menuOpen = true }) {
-                        Icon(Icons.Filled.MoreVert, contentDescription = "More")
+
+                    Spacer(Modifier.height(4.dp))
+
+                    // Row 3: duration / room / origin + inline Split trigger
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val meta = listOfNotNull(
+                            hours(row.unitsPlanned),
+                            row.room,
+                            stored?.originLabel(),
+                        ).joinToString(" · ")
+                        Text(
+                            text = meta,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (row.unitsPlanned > 1 && !cancelled && !isFuture) {
+                            Surface(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { splitExpanded = !splitExpanded },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (splitExpanded) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                contentColor = if (splitExpanded) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = "Split",
+                                        style = MaterialTheme.typography.labelMedium,
+                                    )
+                                    Icon(
+                                        imageVector = if (splitExpanded) {
+                                            Icons.Filled.KeyboardArrowUp
+                                        } else {
+                                            Icons.Filled.KeyboardArrowDown
+                                        },
+                                        contentDescription = if (splitExpanded) "Hide hour split" else "Split hours",
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        }
                     }
-                    SessionMenu(
-                        expanded = menuOpen,
-                        row = row,
-                        cancelled = cancelled,
-                        onDismiss = { menuOpen = false },
-                        onDialog = onDialog,
-                        onReopen = onReopen,
-                        onDelete = onDelete,
-                    )
+
+                    stored?.note?.takeIf { it.isNotBlank() }?.let { note ->
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = note,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
 
-            Text(
-                text = listOfNotNull(
-                    row.slotLabel,
-                    row.room,
-                    stored?.originLabel(),
-                ).joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 2.dp, end = 12.dp),
-            )
-
-            stored?.note?.let { note ->
-                Text(
-                    text = note,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(top = 6.dp, end = 12.dp),
-                )
+            // Progressive hour-split pills (always visible as recessed pills when cancelled)
+            AnimatedVisibility(
+                visible = showUnitPills,
+                enter = if (reducedMotion) {
+                    fadeIn(snap())
+                } else {
+                    expandVertically(tween(180, easing = FastOutSlowInEasing)) + fadeIn(tween(180))
+                },
+                exit = if (reducedMotion) {
+                    fadeOut(snap())
+                } else {
+                    shrinkVertically(tween(150, easing = FastOutSlowInEasing)) + fadeOut(tween(140))
+                },
+            ) {
+                Column {
+                    Spacer(Modifier.height(10.dp))
+                    UnitToggles(
+                        labels = row.unitLabels,
+                        isAttended = { index -> row.isUnitAttended(index) },
+                        onToggle = onToggleUnit,
+                        enabled = !cancelled && !isFuture,
+                        disabledContainerColor = if (cancelled) {
+                            MaterialTheme.colorScheme.surface
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                    )
+                }
             }
 
             Spacer(Modifier.height(10.dp))
-            UnitToggles(
-                labels = row.unitLabels,
-                isAttended = { index -> row.isUnitAttended(index) },
-                onToggle = onToggleUnit,
-                enabled = !cancelled,
-                modifier = Modifier.padding(end = 12.dp),
-            )
 
-            Spacer(Modifier.height(4.dp))
-            HorizontalDivider(Modifier.padding(vertical = 6.dp))
+            // Full-width bottom control bar — spans full card width so labels never truncate
+            when {
+                isFuture -> {
+                    Text(
+                        text = "Still to come. Mark it once the day is over.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = row.statusLabel(),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (awaiting) {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    } else {
-                        bands.contentFor(mark)
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-                when {
-                    cancelled -> TextButton(onClick = onReopen) { Text("Reopen") }
-                    awaiting -> {
-                        TextButton(onClick = onAbsent) { Text("Missed it") }
-                        Button(onClick = onApprove) { Text("Confirm") }
+                cancelled -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(onClick = onReopen) {
+                            Text("Reopen", maxLines = 1, softWrap = false)
+                        }
                     }
-                    else -> TextButton(onClick = onReopen) { Text("Unmark") }
+                }
+
+                awaiting -> {
+                    SegmentedSessionBar(
+                        presentLabel = presentLabel,
+                        onPresent = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onApprove()
+                        },
+                        onAbsent = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onAbsent()
+                        },
+                        onCancel = onCancel,
+                    )
+                }
+
+                else -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(onClick = onReopen) {
+                            Text("Unmark", maxLines = 1, softWrap = false)
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SessionTimeRail(
+    startHour: Int,
+    unitsPlanned: Int,
+    spineColor: Color,
+) {
+    val endHour = startHour + unitsPlanned
+    Column(
+        modifier = Modifier
+            .widthIn(min = 52.dp)
+            .fillMaxHeight()
+            .padding(vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = "%02d:00".format(startHour),
+            style = CodeRailStyle,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .padding(vertical = 4.dp)
+                .width(2.dp)
+                .clip(RoundedCornerShape(1.dp))
+                .background(spineColor),
+        )
+        Text(
+            text = "%02d:00".format(endHour),
+            style = CodeRailStyle,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun StatusPill(
+    mark: DayMark,
+    label: String,
+) {
+    val (bg, fg) = if (mark == DayMark.AWAITING_REVIEW) {
+        MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
+    } else {
+        bands.containerFor(mark) to bands.contentFor(mark)
+    }
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = bg,
+        contentColor = fg,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+        )
+    }
+}
+
+/**
+ * Single calm segmented primary control (`Present` / `Absent` / `Cancel`) inside a recessed
+ * `surfaceVariant` trough with `>= 44dp` touch targets and `0.97x` tactile press scale.
+ */
+@Composable
+private fun SegmentedSessionBar(
+    presentLabel: String,
+    onPresent: () -> Unit,
+    onAbsent: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            SegmentedActionButton(
+                label = presentLabel,
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                onClick = onPresent,
+                modifier = Modifier.weight(1.1f),
+            )
+            SegmentedActionButton(
+                label = "Absent",
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                onClick = onAbsent,
+                modifier = Modifier.weight(1f),
+            )
+            SegmentedActionButton(
+                label = "Cancel",
+                containerColor = Color.Transparent,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                onClick = onCancel,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SegmentedActionButton(
+    label: String,
+    containerColor: Color,
+    contentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    Surface(
+        modifier = modifier
+            .heightIn(min = 44.dp)
+            .tactilePressScale(interactionSource)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            ),
+        shape = RoundedCornerShape(8.dp),
+        color = containerColor,
+        contentColor = contentColor,
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+            )
         }
     }
 }
@@ -487,7 +894,6 @@ private fun SessionMenu(
     }
 }
 
-/** A menu row that closes the menu before acting, so the dialog it opens is not covered. */
 @Composable
 private fun MenuItem(
     label: String,
@@ -505,15 +911,7 @@ private fun MenuItem(
 
 // ---- dialogs ---------------------------------------------------------------
 
-/**
- * Which dialog is open.
- *
- * The row is captured by value rather than looked up again by key. A dialog is modal and
- * short-lived, and every action it can take goes through
- * [DayReviewViewModel.materialised], which re-reads the stored row before writing — so a
- * snapshot here cannot commit a stale mask.
- */
-private sealed interface DayDialog {
+internal sealed interface DayDialog {
     data object PickDate : DayDialog
     data object AddExtra : DayDialog
     data object CancelAll : DayDialog
@@ -528,6 +926,7 @@ private sealed interface DayDialog {
 @Composable
 private fun DayDialogHost(
     dialog: DayDialog?,
+    dialogInstanceKey: Int,
     state: DayReviewUiState,
     viewModel: DayReviewViewModel,
     onDismiss: () -> Unit,
@@ -542,11 +941,14 @@ private fun DayDialogHost(
         )
 
         DayDialog.CancelAll -> CancelReasonDialog(
+            instanceKey = dialogInstanceKey,
             title = "Cancel every class",
             body = "All ${classes(state.rows.size)} on ${state.date.shortLabel()} stop " +
                 "counting, on both sides of the fraction.",
-            onPick = { reason ->
-                viewModel.cancelAll(reason)
+            dismissLabel = "Keep classes",
+            confirmOtherLabel = "Cancel classes",
+            onPick = { reason, note ->
+                viewModel.cancelAll(reason, note)
                 onDismiss()
             },
             onDismiss = onDismiss,
@@ -577,10 +979,13 @@ private fun DayDialogHost(
         )
 
         is DayDialog.Cancel -> CancelReasonDialog(
+            instanceKey = dialogInstanceKey,
             title = "Cancel this class",
             body = "It stops counting on both sides of the fraction. Neither attended nor missed.",
-            onPick = { reason ->
-                viewModel.cancel(dialog.row, reason)
+            dismissLabel = "Keep class",
+            confirmOtherLabel = "Cancel class",
+            onPick = { reason, note ->
+                viewModel.cancel(dialog.row, reason, note)
                 onDismiss()
             },
             onDismiss = onDismiss,
@@ -635,47 +1040,105 @@ private fun DayDialogHost(
     }
 }
 
-/**
- * Why a class did not happen.
- *
- * The reason is asked for rather than assumed because it is the only thing that
- * distinguishes a holiday from a lecturer who did not turn up, and a student comparing
- * their record against the department's will want to know which.
- */
 @Composable
 private fun CancelReasonDialog(
+    instanceKey: Int,
     title: String,
     body: String,
-    onPick: (CancellationReason) -> Unit,
+    dismissLabel: String,
+    confirmOtherLabel: String,
+    onPick: (CancellationReason, String?) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    var otherSelected by rememberSaveable(instanceKey) { mutableStateOf(false) }
+    var otherNote by rememberSaveable(instanceKey) { mutableStateOf("") }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Column {
-                Text(body, style = MaterialTheme.typography.bodyMedium)
-                Spacer(Modifier.height(16.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = body,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(4.dp))
                 listOf(
                     CancellationReason.FACULTY_CANCELLED to "Faculty cancelled it",
                     CancellationReason.HOLIDAY to "Holiday",
                     CancellationReason.OTHER to "Something else",
                 ).forEach { (reason, label) ->
-                    TextButton(
-                        onClick = { onPick(reason) },
-                        modifier = Modifier.fillMaxWidth(),
+                    val selected = reason == CancellationReason.OTHER && otherSelected
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                if (reason == CancellationReason.OTHER) {
+                                    otherSelected = true
+                                } else {
+                                    onPick(reason, null)
+                                }
+                            },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                        contentColor = if (selected) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
                     ) {
-                        Text(label, modifier = Modifier.fillMaxWidth())
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                ),
+                            )
+                        }
                     }
+                }
+                if (otherSelected) {
+                    Spacer(Modifier.height(2.dp))
+                    OutlinedTextField(
+                        value = otherNote,
+                        onValueChange = { otherNote = it },
+                        label = { Text("Reason (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
         },
-        confirmButton = {},
+        confirmButton = {
+            if (otherSelected) {
+                Button(
+                    onClick = { onPick(CancellationReason.OTHER, otherNote) },
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Text(confirmOtherLabel)
+                }
+            }
+        },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) {
+                Text(dismissLabel)
+            }
         },
     )
-}/** A two-hour lab that ran for one. Re-clamps the mask in `:core`, so hours cannot be lost. */
+}
+
 @Composable
 private fun ResizeDialog(
     row: DayRow,
@@ -711,7 +1174,6 @@ private fun ResizeDialog(
     )
 }
 
-/** Same day, different hour — the "it moved to the afternoon" case. */
 @Composable
 private fun MoveHourDialog(
     row: DayRow,
@@ -752,13 +1214,6 @@ private fun MoveHourDialog(
     )
 }
 
-/**
- * A class moved to another day.
- *
- * This leaves two rows behind — the original cancelled as `RESCHEDULED` and a replacement
- * on the new date — because a class that moved is two facts about the term, not an edit to
- * one. The dialog says so, since "move" otherwise suggests the original disappears.
- */
 @Composable
 private fun RescheduleDialog(
     row: DayRow,
@@ -861,12 +1316,6 @@ private fun NoteDialog(
     )
 }
 
-/**
- * A class nobody timetabled: a makeup lecture, an extra lab.
- *
- * Ad-hoc rows carry no `patternId`, so they are never regenerated and are the only rows the
- * review screen offers to delete.
- */
 @Composable
 private fun AddExtraDialog(
     courses: List<Course>,
