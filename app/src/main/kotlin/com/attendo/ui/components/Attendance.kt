@@ -39,6 +39,8 @@ import androidx.compose.foundation.clickable
 import com.attendo.core.engine.DayMark
 import com.attendo.core.engine.MonthGrid
 import com.attendo.core.engine.TargetAdvice
+import com.attendo.core.engine.TermTargetAdvice
+import com.attendo.core.engine.TermTargetStatus
 import com.attendo.core.engine.Tally
 import com.attendo.core.model.Percent
 import com.attendo.core.model.SessionKind
@@ -141,28 +143,96 @@ private fun DrawScope.drawTargetNotch(fraction: Float, color: Color) {
 }
 
 /**
- * The one line of guidance under a percentage: how much can still be missed, or how much
- * must be attended to climb back.
+ * Formats term-bounded target guidance while preserving exact fractional targets (basis points)
+ * and never suggesting future classes after `termEnd` or beyond remaining scheduled units.
+ */
+internal fun formatTermTargetAdvice(termAdvice: TermTargetAdvice): String {
+    val advice = termAdvice.advice
+    val targetText = advice.target.format(2)
+    return when (termAdvice.status) {
+        TermTargetStatus.NO_CLASSES_HELD -> if (termAdvice.termEnded) {
+            "Term ended · no classes held"
+        } else {
+            "Target $targetText%. Nothing held yet"
+        }
+
+        TermTargetStatus.NO_TARGET -> "No target set"
+
+        TermTargetStatus.TERM_ENDED_MET -> "Term ended · $targetText% target met"
+
+        TermTargetStatus.TERM_ENDED_MISSED -> if (!advice.targetReachable) {
+            "Term ended · $targetText% target missed"
+        } else {
+            "Term ended · $targetText% target missed (unless extra classes are scheduled)"
+        }
+
+        TermTargetStatus.ON_TRACK -> if (termAdvice.remainingScheduledUnits == 0) {
+            "Target $targetText% met · no scheduled classes left"
+        } else {
+            "You can miss ${hours(termAdvice.effectiveUnitsCanSkip)} more and stay above $targetText%"
+        }
+
+        TermTargetStatus.CATCH_UP_POSSIBLE ->
+            "Attend the next ${hours(advice.unitsMustAttend)} to reach $targetText%"
+
+        TermTargetStatus.UNREACHABLE_IN_SCHEDULED_CLASSES -> when {
+            !advice.targetReachable ->
+                "A $targetText% target can no longer be reached"
+            termAdvice.remainingScheduledUnits == 0 ->
+                "Cannot reach $targetText% — no scheduled classes left before term end unless extra classes are scheduled"
+            else ->
+                "Cannot reach $targetText% in the ${hours(termAdvice.remainingScheduledUnits)} left " +
+                    "(need ${hours(advice.unitsMustAttend)}, short by ${hours(termAdvice.shortfallUnits)}) " +
+                    "unless extra classes are scheduled"
+        }
+    }
+}
+
+/**
+ * The one line of guidance under a percentage: term-bounded reachability, how much can still
+ * be missed, or how much must be attended to climb back.
  *
  * Both numbers are in hours, because that is the unit the rest of the app counts in — "you
  * can miss 4 more hours" is actionable in a way that "you can miss 2.7 classes" is not.
  */
 @Composable
 fun TargetAdviceLine(
+    advice: TermTargetAdvice,
+    modifier: Modifier = Modifier,
+) {
+    val color = when (advice.status) {
+        TermTargetStatus.TERM_ENDED_MISSED,
+        TermTargetStatus.CATCH_UP_POSSIBLE,
+        TermTargetStatus.UNREACHABLE_IN_SCHEDULED_CLASSES,
+        -> bands.onAbsent
+
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Text(
+        text = formatTermTargetAdvice(advice),
+        style = MaterialTheme.typography.bodySmall,
+        color = color,
+        modifier = modifier,
+    )
+}
+
+@Composable
+fun TargetAdviceLine(
     advice: TargetAdvice,
     modifier: Modifier = Modifier,
 ) {
+    val targetText = advice.target.format(2)
     val text = when {
         advice.current == null ->
-            "Target ${advice.target.format(0)}%. Nothing held yet"
+            "Target $targetText%. Nothing held yet"
         !advice.targetReachable ->
-            "A ${advice.target.format(0)}% target can no longer be reached"
+            "A $targetText% target can no longer be reached"
         advice.meetsTarget && advice.unitsCanSkip == Int.MAX_VALUE ->
             "No target set"
         advice.meetsTarget ->
-            "You can miss ${hours(advice.unitsCanSkip)} more and stay above ${advice.target.format(0)}%"
+            "You can miss ${hours(advice.unitsCanSkip)} more and stay above $targetText%"
         else ->
-            "Attend the next ${hours(advice.unitsMustAttend)} to reach ${advice.target.format(0)}%"
+            "Attend the next ${hours(advice.unitsMustAttend)} to reach $targetText%"
     }
     Text(
         text = text,

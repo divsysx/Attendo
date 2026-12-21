@@ -7,11 +7,15 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.attendo.core.engine.AttendanceEngine
 import com.attendo.core.engine.CourseStats
+import com.attendo.core.engine.TermTargetAdvice
+import com.attendo.core.model.AcademicCalendar
 import com.attendo.core.model.AttendanceStart
 import com.attendo.core.model.ClassSession
 import com.attendo.core.model.Course
 import com.attendo.core.model.Percent
+import com.attendo.core.model.RecurringSaturdays
 import com.attendo.core.model.Semester
+import com.attendo.core.model.SessionPattern
 import com.attendo.data.AttendanceRepository
 import com.attendo.data.SemesterRepository
 import com.attendo.data.SettingsStore
@@ -38,6 +42,7 @@ data class SemesterGroup(
     val courses: List<CourseStats>,
     val overall: Percent?,
     val isCurrent: Boolean,
+    val courseTermAdvice: Map<Long, TermTargetAdvice> = emptyMap(),
 ) {
     /** "Odd semester 2026–27", or the words for a course with no term. */
     val label: String get() = semester?.label ?: "Not in a semester"
@@ -86,10 +91,11 @@ class CoursesViewModel(
 
     val state: StateFlow<CoursesUiState> = combine(
         attendance.courses,
+        attendance.patterns,
         attendance.sessions,
         semesters.current,
         settings.settings,
-    ) { courses, sessions, current, appSettings ->
+    ) { courses, patterns, sessions, current, appSettings ->
         val (archived, live) = courses.partition { it.archived }
         val start = appSettings.attendanceStart
         // Read once per emission rather than per group: the rows carry an unmarked count, and
@@ -105,7 +111,18 @@ class CoursesViewModel(
 
         CoursesUiState(
             loaded = true,
-            current = group(current, currentCourses, sessions, start, appSettings.overallTarget, today, true),
+            current = group(
+                semester = current,
+                courses = currentCourses,
+                patterns = patterns,
+                sessions = sessions,
+                start = start,
+                overallTarget = appSettings.overallTarget,
+                calendar = appSettings.effectiveCalendar,
+                recurringSaturdays = RecurringSaturdays.appliesTo(appSettings.section),
+                today = today,
+                isCurrent = true,
+            ),
             archived = archived,
         )
     }
@@ -125,24 +142,49 @@ class CoursesViewModel(
     private fun group(
         semester: Semester?,
         courses: List<Course>,
+        patterns: List<SessionPattern>,
         sessions: List<ClassSession>,
         start: AttendanceStart,
         overallTarget: Percent,
+        calendar: AcademicCalendar,
+        recurringSaturdays: Boolean,
         today: LocalDate,
         isCurrent: Boolean,
     ): SemesterGroup {
+        val window = start.windowIn(semester)
         val stats = AttendanceEngine.overallStats(
             courses = courses,
             sessions = sessions,
             overallTarget = overallTarget,
-            window = start.windowIn(semester),
+            window = window,
             today = today,
         )
+        val termEnd = AttendanceEngine.effectiveTermEnd(calendar, semester)
+        val termEnded = today.isAfter(termEnd)
+        val patternsByCourse = patterns.groupBy { it.courseId }
+        val sessionsByCourse = sessions.groupBy { it.courseId }
+        val adviceByCourse = stats.perCourse.associate { courseStats ->
+            val remaining = AttendanceEngine.remainingScheduledUnits(
+                patterns = patternsByCourse[courseStats.course.id].orEmpty(),
+                sessions = sessionsByCourse[courseStats.course.id].orEmpty(),
+                today = today,
+                calendar = calendar,
+                semester = semester,
+                window = window,
+                recurringSaturdays = recurringSaturdays,
+            )
+            courseStats.course.id to AttendanceEngine.adviseForTerm(
+                advice = courseStats.target,
+                remainingScheduledUnits = remaining,
+                termEnded = termEnded,
+            )
+        }
         return SemesterGroup(
             semester = semester,
             courses = stats.perCourse,
             overall = stats.percent,
             isCurrent = isCurrent,
+            courseTermAdvice = adviceByCourse,
         )
     }
 

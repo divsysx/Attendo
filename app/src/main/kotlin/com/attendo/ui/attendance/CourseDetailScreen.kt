@@ -170,7 +170,7 @@ private fun CourseDetailContent(
                         target = course.targetPercent,
                     )
                     Spacer(Modifier.height(8.dp))
-                    TargetAdviceLine(stats.target)
+                    state.termAdvice?.let { TargetAdviceLine(it) } ?: TargetAdviceLine(stats.target)
                     // Set only when the figure is not simply "the whole of this course" —
                     // a finished semester, or a term joined partway through. The row that
                     // led here shows the same number, and this says what it covers.
@@ -308,7 +308,7 @@ private fun TargetRow(
             )
         }
         Text(
-            text = "${target.format(0)}%",
+            text = "${target.format(2)}%",
             style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.primary,
         )

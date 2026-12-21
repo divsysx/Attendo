@@ -11,9 +11,11 @@ import com.attendo.core.engine.CourseHistory
 import com.attendo.core.engine.CourseStats
 import com.attendo.core.engine.HistoryMonth
 import com.attendo.core.engine.MonthGrid
+import com.attendo.core.engine.TermTargetAdvice
 import com.attendo.core.model.AttendanceWindow
 import com.attendo.core.model.Course
 import com.attendo.core.model.Percent
+import com.attendo.core.model.RecurringSaturdays
 import com.attendo.core.model.Semester
 import com.attendo.core.model.SessionPattern
 import com.attendo.data.AttendanceRepository
@@ -48,6 +50,7 @@ data class CourseDetailUiState(
     val ifAllAttended: Percent? = null,
     val ifAllMissed: Percent? = null,
     val remainingUnits: Int = 0,
+    val termAdvice: TermTargetAdvice? = null,
 ) {
     /** True once the course has been deleted from under us — the screen should pop. */
     val missing: Boolean get() = loaded && course == null
@@ -117,8 +120,24 @@ class CourseDetailViewModel(
         // classes still need marking, and a future one they tried a what-if on is not among
         // them. Every figure on the screen is otherwise unchanged by it.
         val stats = AttendanceEngine.courseStats(course, sessions, window, today)
-        // Classes still to come: whatever the term has left, using the weekly patterns.
-        val remaining = remainingUnits(patterns, today, appSettings.calendar.termEnd)
+        val effectiveCalendar = appSettings.effectiveCalendar
+        val recurringSaturdays = RecurringSaturdays.appliesTo(appSettings.section)
+        val termEnd = AttendanceEngine.effectiveTermEnd(effectiveCalendar, semester)
+        // Remaining unreviewed/future scheduled hours through min(semester.endDate, calendar.termEnd).
+        val remaining = AttendanceEngine.remainingScheduledUnits(
+            patterns = patterns,
+            sessions = sessions,
+            today = today,
+            calendar = effectiveCalendar,
+            semester = semester,
+            window = window,
+            recurringSaturdays = recurringSaturdays,
+        )
+        val termAdvice = AttendanceEngine.adviseForTerm(
+            advice = stats.target,
+            remainingScheduledUnits = remaining,
+            termEnded = today.isAfter(termEnd),
+        )
 
         CourseDetailUiState(
             loaded = true,
@@ -139,6 +158,7 @@ class CourseDetailViewModel(
             ifAllAttended = AttendanceEngine.projectIfAllAttended(stats.tally, remaining),
             ifAllMissed = AttendanceEngine.projectIfAllMissed(stats.tally, remaining),
             remainingUnits = remaining,
+            termAdvice = termAdvice,
         )
     }
         .flowOn(Dispatchers.Default)
@@ -166,31 +186,6 @@ class CourseDetailViewModel(
     fun setArchived(archived: Boolean) {
         val course = state.value.course ?: return
         viewModelScope.launch { attendance.setArchived(course, archived) }
-    }
-
-    /**
-     * Hours the patterns still imply between tomorrow and the end of term.
-     *
-     * Counted from the patterns rather than from generated rows because generation stops
-     * at today — the future deliberately has no sessions in the table.
-     */
-    private fun remainingUnits(
-        patterns: List<SessionPattern>,
-        today: LocalDate,
-        termEnd: LocalDate,
-    ): Int {
-        val calendar = settings.current.effectiveCalendar
-        var date = today.plusDays(1)
-        var units = 0
-        while (!date.isAfter(termEnd)) {
-            if (calendar.isTeachingDay(date)) {
-                units += patterns
-                    .filter { it.dayOfWeek == date.dayOfWeek && it.isEffectiveOn(date) }
-                    .sumOf { it.units }
-            }
-            date = date.plusDays(1)
-        }
-        return units
     }
 
     companion object {

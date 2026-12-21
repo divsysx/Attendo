@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.attendo.core.engine.CourseStats
+import com.attendo.core.engine.TermTargetAdvice
 import com.attendo.core.model.Course
 import com.attendo.ui.AttendoIcons
 import com.attendo.ui.components.AttendanceBar
@@ -46,6 +47,7 @@ import com.attendo.ui.components.ConfirmDialog
 import com.attendo.ui.components.EmptyState
 import com.attendo.ui.components.LoadingPane
 import com.attendo.ui.components.SectionLabel
+import com.attendo.ui.components.TargetAdviceLine
 import com.attendo.ui.display
 import com.attendo.ui.hours
 import com.attendo.ui.theme.bands
@@ -122,6 +124,7 @@ fun CoursesScreen(
                     items(state.active, key = { it.course.id }) { stats ->
                         CourseListRow(
                             stats = stats,
+                            termAdvice = state.current?.courseTermAdvice?.get(stats.course.id),
                             onClick = { onOpenCourse(stats.course.id) },
                             onEdit = { onEditCourse(stats.course.id) },
                             onArchive = { viewModel.setArchived(stats.course, true) },
@@ -173,6 +176,7 @@ fun CoursesScreen(
 @Composable
 private fun CourseListRow(
     stats: CourseStats,
+    termAdvice: TermTargetAdvice?,
     onClick: () -> Unit,
     onEdit: () -> Unit,
     onArchive: () -> Unit,
@@ -244,7 +248,7 @@ private fun CourseListRow(
         Spacer(Modifier.height(4.dp))
         Text(
             text = buildString {
-                append("target ${stats.course.targetPercent.format(0)}%")
+                append("target ${stats.course.targetPercent.format(2)}%")
                 if (!stats.tally.isEmpty) {
                     append(" · ${stats.tally.unitsAttended} of ${hours(stats.tally.unitsHeld)}")
                 }
@@ -255,6 +259,10 @@ private fun CourseListRow(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (termAdvice != null) {
+            Spacer(Modifier.height(2.dp))
+            TargetAdviceLine(termAdvice)
+        }
     }
 }
 

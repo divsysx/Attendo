@@ -1,11 +1,13 @@
 package com.attendo.core.engine
 
+import com.attendo.core.model.AcademicCalendar
 import com.attendo.core.model.AttendanceStart
 import com.attendo.core.model.AttendanceWindow
 import com.attendo.core.model.ClassSession
 import com.attendo.core.model.Course
 import com.attendo.core.model.Percent
 import com.attendo.core.model.Semester
+import com.attendo.core.model.SessionPattern
 import com.attendo.core.model.SessionStatus
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -64,6 +66,69 @@ data class TargetAdvice(
      */
     val targetReachable: Boolean,
 )
+
+/**
+ * Term-bounded reachability verdict combining [TargetAdvice] with remaining scheduled units
+ * and whether the teaching term has ended.
+ */
+enum class TermTargetStatus {
+    /** No classes held yet (undefined percentage). */
+    NO_CLASSES_HELD,
+
+    /** 0% target — unmissable. */
+    NO_TARGET,
+
+    /** `today > termEnd` and the target is met. */
+    TERM_ENDED_MET,
+
+    /** `today > termEnd` and the target is missed. */
+    TERM_ENDED_MISSED,
+
+    /** `today <= termEnd` and currently meeting the target. */
+    ON_TRACK,
+
+    /** `today <= termEnd`, below target, and `unitsMustAttend <= remainingScheduledUnits`. */
+    CATCH_UP_POSSIBLE,
+
+    /**
+     * `today <= termEnd`, below target, and either mathematically unreachable (100% target
+     * with a miss) or `unitsMustAttend > remainingScheduledUnits` (requires extra classes).
+     */
+    UNREACHABLE_IN_SCHEDULED_CLASSES,
+}
+
+/**
+ * Target advice bounded by the active term's end date and remaining scheduled units.
+ *
+ * Keeps [advice] intact for exact basis-point integer figures while adding term-bounded
+ * reachability so UI surfaces never suggest attending or skipping non-existent classes after
+ * `termEnd` or when fewer scheduled units remain than required.
+ */
+data class TermTargetAdvice(
+    val advice: TargetAdvice,
+    val remainingScheduledUnits: Int,
+    val termEnded: Boolean,
+    val status: TermTargetStatus,
+    /**
+     * Extra units needed beyond [remainingScheduledUnits] to reach the target while in-term
+     * (`unitsMustAttend - remainingScheduledUnits`), or 0 otherwise.
+     */
+    val shortfallUnits: Int,
+    /**
+     * Units that can safely be skipped within the remaining scheduled classes before `termEnd`.
+     * Always 0 when [termEnded] or below target; `Int.MAX_VALUE` when target is 0%.
+     */
+    val effectiveUnitsCanSkip: Int,
+) {
+    init {
+        require(remainingScheduledUnits >= 0) {
+            "remainingScheduledUnits cannot be negative: $remainingScheduledUnits"
+        }
+        require(shortfallUnits >= 0) {
+            "shortfallUnits cannot be negative: $shortfallUnits"
+        }
+    }
+}
 
 /** Per-subject rollup, backing the subject list and the per-course detail screen. */
 data class CourseStats(
@@ -335,6 +400,145 @@ object AttendanceEngine {
     /** Where the percentage lands if every one of [upcomingUnits] is missed. */
     fun projectIfAllMissed(tally: Tally, upcomingUnits: Int): Percent? =
         Percent.ofRatio(tally.unitsAttended, tally.unitsHeld + upcomingUnits)
+
+    /**
+     * Effective final teaching date for the active term: the earlier of [semester]'s `endDate`
+     * (when present) and [calendar]'s `termEnd`.
+     */
+    fun effectiveTermEnd(
+        calendar: AcademicCalendar,
+        semester: Semester? = null,
+    ): LocalDate = if (semester != null) minOf(semester.endDate, calendar.termEnd) else calendar.termEnd
+
+    /**
+     * Unreviewed and future scheduled units from [today] through
+     * `min(semester.endDate, calendar.termEnd)` (further bounded by [window]).
+     *
+     * Respects:
+     * - [recurringSaturdays]: promotes all non-holiday Saturdays in [calendar] to working days
+     *   for sections taught every Saturday, while non-recurring sections only count explicit
+     *   [AcademicCalendar.workingSaturdays].
+     * - [AcademicCalendar.holidays] (holidays override both weekdays and Saturdays).
+     * - [window] bounds (`from` and `to`).
+     * - [sessions] already stored on [today] or later:
+     *   - Already `HELD` or `CANCELLED` rows block their generating `(patternId, date)` slot
+     *     from being counted again.
+     *   - Existing `SCHEDULED` rows (both generated and `ADHOC` extra classes) contribute their
+     *     `unitsPlanned` once and block their generating `(patternId, date)` from double-counting.
+     */
+    fun remainingScheduledUnits(
+        patterns: List<SessionPattern>,
+        sessions: Iterable<ClassSession>,
+        today: LocalDate,
+        calendar: AcademicCalendar,
+        semester: Semester? = null,
+        window: AttendanceWindow = AttendanceWindow.OPEN,
+        recurringSaturdays: Boolean = false,
+    ): Int {
+        val effectiveCalendar = if (recurringSaturdays) {
+            calendar.withEverySaturdayWorking()
+        } else {
+            calendar
+        }
+        val termEnd = effectiveTermEnd(effectiveCalendar, semester)
+        val end = window.to?.let { minOf(termEnd, it) } ?: termEnd
+        val start = window.from?.let { maxOf(today, it) } ?: today
+        if (start.isAfter(end)) return 0
+
+        val occupied = mutableSetOf<Pair<Long, LocalDate>>()
+        var units = 0
+        for (session in sessions) {
+            session.patternId?.let { patternId ->
+                occupied += patternId to session.date
+            }
+            if (session.status == SessionStatus.SCHEDULED &&
+                !session.date.isBefore(start) &&
+                !session.date.isAfter(end)
+            ) {
+                units += session.unitsPlanned
+            }
+        }
+
+        if (patterns.isNotEmpty()) {
+            val patternsByDay = patterns.groupBy { it.dayOfWeek }
+            for (date in effectiveCalendar.teachingDaysBetween(start, end)) {
+                for (pattern in patternsByDay[date.dayOfWeek].orEmpty()) {
+                    if (!pattern.isEffectiveOn(date)) continue
+                    if ((pattern.id to date) in occupied) continue
+                    units += pattern.units
+                }
+            }
+        }
+
+        return units
+    }
+
+    /**
+     * Combines date-blind [advice] with [remainingScheduledUnits] and [termEnded] (`today > termEnd`)
+     * into a term-bounded verdict.
+     */
+    fun adviseForTerm(
+        advice: TargetAdvice,
+        remainingScheduledUnits: Int,
+        termEnded: Boolean,
+    ): TermTargetAdvice {
+        require(remainingScheduledUnits >= 0) {
+            "remainingScheduledUnits cannot be negative: $remainingScheduledUnits"
+        }
+        val status = when {
+            advice.current == null -> TermTargetStatus.NO_CLASSES_HELD
+            advice.target == Percent.ZERO -> TermTargetStatus.NO_TARGET
+            termEnded -> if (advice.meetsTarget) {
+                TermTargetStatus.TERM_ENDED_MET
+            } else {
+                TermTargetStatus.TERM_ENDED_MISSED
+            }
+            advice.meetsTarget -> TermTargetStatus.ON_TRACK
+            !advice.targetReachable -> TermTargetStatus.UNREACHABLE_IN_SCHEDULED_CLASSES
+            advice.unitsMustAttend <= remainingScheduledUnits -> TermTargetStatus.CATCH_UP_POSSIBLE
+            else -> TermTargetStatus.UNREACHABLE_IN_SCHEDULED_CLASSES
+        }
+
+        val shortfallUnits = if (
+            !termEnded &&
+            !advice.meetsTarget &&
+            advice.targetReachable &&
+            advice.unitsMustAttend > remainingScheduledUnits
+        ) {
+            advice.unitsMustAttend - remainingScheduledUnits
+        } else {
+            0
+        }
+
+        val effectiveCanSkip = when {
+            advice.current == null -> 0
+            advice.unitsCanSkip == Int.MAX_VALUE -> Int.MAX_VALUE
+            termEnded || !advice.meetsTarget -> 0
+            else -> minOf(advice.unitsCanSkip, remainingScheduledUnits)
+        }
+
+        return TermTargetAdvice(
+            advice = advice,
+            remainingScheduledUnits = remainingScheduledUnits,
+            termEnded = termEnded,
+            status = status,
+            shortfallUnits = shortfallUnits,
+            effectiveUnitsCanSkip = effectiveCanSkip,
+        )
+    }
+
+    /** Convenience overload computing [advise] and [termEnded] from [tally], [target], [today], [termEnd]. */
+    fun adviseForTerm(
+        tally: Tally,
+        target: Percent,
+        remainingScheduledUnits: Int,
+        today: LocalDate,
+        termEnd: LocalDate,
+    ): TermTargetAdvice = adviseForTerm(
+        advice = advise(tally, target),
+        remainingScheduledUnits = remainingScheduledUnits,
+        termEnded = today.isAfter(termEnd),
+    )
 
     /**
      * Collapses one date into a calendar cell. [sessions] may be the full set; only

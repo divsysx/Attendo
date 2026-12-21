@@ -1,5 +1,7 @@
 package com.attendo.ui.attendance
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -11,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -20,6 +23,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -39,8 +43,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.attendo.core.backup.AttendanceCsv
 import com.attendo.core.engine.CourseStats
 import com.attendo.core.engine.DayMark
+import com.attendo.core.engine.TermTargetAdvice
 import com.attendo.core.model.CancellationReason
 import com.attendo.ui.AttendoIcons
 import com.attendo.ui.components.AttendanceBar
@@ -82,7 +88,16 @@ fun DashboardScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    val csvExportState by viewModel.csvExportState.collectAsStateWithLifecycle()
     var dialog by remember { mutableStateOf<DashboardDialog?>(null) }
+
+    val saveCsv = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(AttendanceCsv.MIME_TYPE),
+    ) { target -> if (target != null) viewModel.exportCsv(target) }
+
+    val launchCsvExport = {
+        saveCsv.launch(viewModel.suggestedCsvFileName())
+    }
 
     Column(Modifier.fillMaxSize()) {
         AttendoTopBar(
@@ -141,6 +156,7 @@ fun DashboardScreen(
                 onApproveToday = viewModel::approveToday,
                 onOpenDay = onOpenDay,
                 onOpenCourse = onOpenCourse,
+                onExportCsv = launchCsvExport,
                 onMarkBacklogAbsent = {
                     dialog = DashboardDialog.MissedBacklog(
                         dates = state.backlog,
@@ -162,6 +178,51 @@ fun DashboardScreen(
         onMarkBacklogAbsent = viewModel::markBacklogAbsent,
         onCancelBacklog = viewModel::cancelBacklog,
     )
+
+    if (dialog == null && csvExportState is DashboardCsvExportState.Idle && state.showPostTermCsvDialog) {
+        PostTermCsvExportDialog(
+            semesterLabel = state.semester?.label,
+            termEnd = state.termEnd,
+            onExportCsv = {
+                viewModel.dismissPostTermCsvPrompt()
+                launchCsvExport()
+            },
+            onDismiss = viewModel::dismissPostTermCsvPrompt,
+        )
+    }
+
+    when (val exportState = csvExportState) {
+        DashboardCsvExportState.Idle -> Unit
+
+        DashboardCsvExportState.Exporting -> AlertDialog(
+            onDismissRequest = {},
+            text = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(20.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        text = "Writing the spreadsheet…",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            },
+            confirmButton = {},
+        )
+
+        is DashboardCsvExportState.Notice -> AlertDialog(
+            onDismissRequest = viewModel::dismissCsvNotice,
+            title = { Text(if (exportState.ok) "Done" else "That did not work") },
+            text = {
+                Text(
+                    text = exportState.message,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = viewModel::dismissCsvNotice) { Text("OK") }
+            },
+        )
+    }
 }
 
 /** Which backlog dialog is open on the dashboard. */
@@ -257,11 +318,72 @@ private fun CancelReasonDialog(
 }
 
 @Composable
+private fun PostTermCsvExportDialog(
+    semesterLabel: String?,
+    termEnd: LocalDate,
+    onExportCsv: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(POST_TERM_CSV_DIALOG_TITLE) },
+        text = {
+            Text(
+                text = postTermCsvDialogBody(semesterLabel, termEnd),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onExportCsv) {
+                Text(POST_TERM_CSV_DIALOG_EXPORT)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(POST_TERM_CSV_DIALOG_DISMISS)
+            }
+        },
+    )
+}
+
+@Composable
+private fun PostTermCsvCard(
+    onExportCsv: () -> Unit,
+) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onExportCsv)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = POST_TERM_CSV_ACTION_LABEL,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onExportCsv) {
+                Text(POST_TERM_CSV_DIALOG_EXPORT)
+            }
+        }
+    }
+}
+
+@Composable
 private fun DashboardContent(
     state: DashboardUiState,
     onApproveToday: () -> Unit,
     onOpenDay: (LocalDate) -> Unit,
     onOpenCourse: (Long) -> Unit,
+    onExportCsv: () -> Unit,
     onMarkBacklogAbsent: () -> Unit,
     onOpenBulkCancel: () -> Unit,
 ) {
@@ -286,7 +408,8 @@ private fun DashboardContent(
                         label = "Overall",
                     )
                     Spacer(Modifier.height(8.dp))
-                    TargetAdviceLine(overall.target)
+                    state.overallTermAdvice?.let { TargetAdviceLine(it) }
+                        ?: TargetAdviceLine(overall.target)
                     // Only ever set when the figure covers less than the whole semester — a
                     // late admission's window, or an install with no semester at all. Saying so
                     // here is the difference between a number and a number you can trust.
@@ -299,6 +422,12 @@ private fun DashboardContent(
                         )
                     }
                 }
+            }
+        }
+
+        if (state.showPostTermCsvAction) {
+            item {
+                PostTermCsvCard(onExportCsv = onExportCsv)
             }
         }
 
@@ -328,7 +457,11 @@ private fun DashboardContent(
         }
 
         items(overall.perCourse, key = { it.course.id }) { stats ->
-            CourseStatsRow(stats = stats, onClick = { onOpenCourse(stats.course.id) })
+            CourseStatsRow(
+                stats = stats,
+                termAdvice = state.courseTermAdvice[stats.course.id],
+                onClick = { onOpenCourse(stats.course.id) },
+            )
         }
     }
 }
@@ -499,6 +632,7 @@ private fun TodayRow(
 @Composable
 private fun CourseStatsRow(
     stats: CourseStats,
+    termAdvice: TermTargetAdvice?,
     onClick: () -> Unit,
 ) {
     Column(
@@ -539,7 +673,11 @@ private fun CourseStatsRow(
         )
         Spacer(Modifier.height(4.dp))
         Row {
-            TargetAdviceLine(stats.target, modifier = Modifier.weight(1f))
+            if (termAdvice != null) {
+                TargetAdviceLine(termAdvice, modifier = Modifier.weight(1f))
+            } else {
+                TargetAdviceLine(stats.target, modifier = Modifier.weight(1f))
+            }
             if (stats.sessionsAwaitingReview > 0) {
                 Text(
                     text = "${stats.sessionsAwaitingReview} to mark",

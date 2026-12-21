@@ -1,22 +1,29 @@
 package com.attendo.ui.attendance
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.attendo.core.backup.AttendanceCsv
 import com.attendo.core.engine.AttendanceEngine
 import com.attendo.core.engine.DayPlan
 import com.attendo.core.engine.OverallStats
 import com.attendo.core.engine.SessionGenerator
+import com.attendo.core.engine.TermTargetAdvice
+import com.attendo.core.model.AcademicCalendar
 import com.attendo.core.model.AttendanceBasis
 import com.attendo.core.model.AttendanceWindow
 import com.attendo.core.model.CancellationReason
 import com.attendo.core.model.Course
+import com.attendo.core.model.RecurringSaturdays
 import com.attendo.core.model.Semester
 import com.attendo.core.update.UpdateManifest
 import com.attendo.data.AppSettings
 import com.attendo.data.AttendanceRepository
+import com.attendo.data.BackupRepository
+import com.attendo.data.DocumentStore
 import com.attendo.data.SemesterRepository
 import com.attendo.data.SettingsStore
 import com.attendo.data.update.UpdateManager
@@ -34,12 +41,27 @@ import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalDateTime
 
+sealed interface DashboardCsvExportState {
+    data object Idle : DashboardCsvExportState
+    data object Exporting : DashboardCsvExportState
+    data class Notice(val message: String, val ok: Boolean) : DashboardCsvExportState
+}
+
 data class DashboardUiState(
     val today: LocalDate = LocalDate.now(),
     /** False only for the instant before the first database emission. */
     val loaded: Boolean = false,
     val settings: AppSettings = AppSettings(),
     val overall: OverallStats? = null,
+    val overallTermAdvice: TermTargetAdvice? = null,
+    val courseTermAdvice: Map<Long, TermTargetAdvice> = emptyMap(),
+    /** Effective end date of the active term (`min(semester.endDate, calendar.termEnd)`). */
+    val termEnd: LocalDate = AcademicCalendar.DEFAULT_2026_27.termEnd,
+    /** Calm quick action shown on the Dashboard while `today > termEnd` with tracked attendance. */
+    val showPostTermCsvAction: Boolean = false,
+    /** One-time dismissible dialog shown once per `(semesterId, termEnd)` after `termEnd`. */
+    val showPostTermCsvDialog: Boolean = false,
+    val postTermPromptKey: String? = null,
     /** The semester the figure above is for, or null on an install with none. */
     val semester: Semester? = null,
     /** The dates [overall] counts. Worth showing when it is not the whole semester. */
@@ -97,6 +119,8 @@ class DashboardViewModel(
     // A null manager is a Play-installed build: its state flow never leaves Idle, so no
     // card shows and every action below is a no-op.
     private val updates: UpdateManager? = null,
+    private val backup: BackupRepository? = null,
+    private val documents: DocumentStore? = null,
     // A moment, not a date: today's classes join the backlog only after their scheduled
     // end time, so the eligibility question needs the time of day as well.
     private val clock: () -> LocalDateTime = LocalDateTime::now,
@@ -111,13 +135,23 @@ class DashboardViewModel(
     val updateState: StateFlow<UpdateState> =
         updates?.state ?: MutableStateFlow(UpdateState.Idle).asStateFlow()
 
+    private val _csvExportState = MutableStateFlow<DashboardCsvExportState>(DashboardCsvExportState.Idle)
+    val csvExportState: StateFlow<DashboardCsvExportState> = _csvExportState.asStateFlow()
+
+    private val settingsAndPrompt = combine(
+        settings.settings,
+        settings.postTermCsvPromptDismissedKey,
+    ) { appSettings, dismissedPromptKey ->
+        appSettings to dismissedPromptKey
+    }
+
     val state: StateFlow<DashboardUiState> = combine(
         attendance.courses,
         attendance.patterns,
         attendance.sessions,
-        settings.settings,
+        settingsAndPrompt,
         semesters.current,
-    ) { courses, patterns, sessions, appSettings, semester ->
+    ) { courses, patterns, sessions, (appSettings, dismissedPromptKey), semester ->
         val now = clock()
         val today = now.toLocalDate()
         // Orphans — courses with no semester — are counted with the live one. They are the
@@ -127,23 +161,85 @@ class DashboardViewModel(
         val active = courses.filterNot { it.archived }
             .filter { semester == null || it.semesterId == null || it.isIn(semester) }
         val activeIds = active.mapTo(mutableSetOf()) { it.id }
+        val activePatterns = patterns.filter { it.courseId in activeIds }
         val ownSessions = sessions.filter { it.courseId in activeIds }
         val window = appSettings.attendanceStart.windowIn(semester)
+        val effectiveCalendar = appSettings.effectiveCalendar
+        val recurringSaturdays = RecurringSaturdays.appliesTo(appSettings.section)
+        val termEnd = AttendanceEngine.effectiveTermEnd(effectiveCalendar, semester)
+        val termEnded = today.isAfter(termEnd)
+
+        val overall = AttendanceEngine.overallStats(
+            courses = active,
+            sessions = ownSessions,
+            overallTarget = appSettings.overallTarget,
+            window = window,
+            // Bounds the "N to mark" counts under each course to classes that have
+            // actually happened. A future session the student marked in a what-if and then
+            // unmarked is still sitting there SCHEDULED, and it is not review work.
+            today = today,
+        )
+
+        val overallRemaining = AttendanceEngine.remainingScheduledUnits(
+            patterns = activePatterns,
+            sessions = ownSessions,
+            today = today,
+            calendar = effectiveCalendar,
+            semester = semester,
+            window = window,
+            recurringSaturdays = recurringSaturdays,
+        )
+        val overallTermAdvice = AttendanceEngine.adviseForTerm(
+            advice = overall.target,
+            remainingScheduledUnits = overallRemaining,
+            termEnded = termEnded,
+        )
+
+        val patternsByCourse = activePatterns.groupBy { it.courseId }
+        val sessionsByCourse = ownSessions.groupBy { it.courseId }
+        val courseTermAdvice = overall.perCourse.associate { courseStats ->
+            val remaining = AttendanceEngine.remainingScheduledUnits(
+                patterns = patternsByCourse[courseStats.course.id].orEmpty(),
+                sessions = sessionsByCourse[courseStats.course.id].orEmpty(),
+                today = today,
+                calendar = effectiveCalendar,
+                semester = semester,
+                window = window,
+                recurringSaturdays = recurringSaturdays,
+            )
+            courseStats.course.id to AttendanceEngine.adviseForTerm(
+                advice = courseStats.target,
+                remainingScheduledUnits = remaining,
+                termEnded = termEnded,
+            )
+        }
+
+        val hasTrackedAttendance = overall.tally.unitsHeld > 0
+        val promptKey = postTermPromptKey(semester, termEnd)
+        val showPostTermCsvAction = shouldShowPostTermCsvAction(
+            today = today,
+            termEnd = termEnd,
+            hasTrackedAttendance = hasTrackedAttendance,
+        )
+        val showPostTermCsvDialog = shouldShowPostTermCsvDialog(
+            today = today,
+            termEnd = termEnd,
+            hasTrackedAttendance = hasTrackedAttendance,
+            promptKey = promptKey,
+            dismissedKey = dismissedPromptKey,
+        )
 
         DashboardUiState(
             today = today,
             loaded = true,
             settings = appSettings,
-            overall = AttendanceEngine.overallStats(
-                courses = active,
-                sessions = ownSessions,
-                overallTarget = appSettings.overallTarget,
-                window = window,
-                // Bounds the "N to mark" counts under each course to classes that have
-                // actually happened. A future session the student marked in a what-if and then
-                // unmarked is still sitting there SCHEDULED, and it is not review work.
-                today = today,
-            ),
+            overall = overall,
+            overallTermAdvice = overallTermAdvice,
+            courseTermAdvice = courseTermAdvice,
+            termEnd = termEnd,
+            showPostTermCsvAction = showPostTermCsvAction,
+            showPostTermCsvDialog = showPostTermCsvDialog,
+            postTermPromptKey = promptKey,
             semester = semester,
             window = window,
             // Windowed as well, because the backlog is a list of things to do. Classes held
@@ -152,9 +248,9 @@ class DashboardViewModel(
             backlog = AttendanceEngine.daysAwaitingReview(ownSessions, now, window),
             todayPlan = SessionGenerator.dayPlan(
                 date = today,
-                patterns = patterns.filter { it.courseId in activeIds },
+                patterns = activePatterns,
                 existing = ownSessions,
-                calendar = appSettings.effectiveCalendar,
+                calendar = effectiveCalendar,
             ),
             anyCourses = courses.isNotEmpty(),
             courseById = courses.associateBy { it.id },
@@ -220,16 +316,61 @@ class DashboardViewModel(
     /** "Not now": remembered against this version, so it is not re-offered unprompted. */
     fun dismissUpdate() = updates?.dismiss()
 
+    /** Persists dismissal of the one-time post-semester CSV export prompt for the active term. */
+    fun dismissPostTermCsvPrompt() {
+        val key = state.value.postTermPromptKey ?: return
+        settings.dismissPostTermCsvPrompt(key)
+    }
+
+    fun suggestedCsvFileName(): String =
+        backup?.suggestedCsvFileName() ?: AttendanceCsv.suggestedFileName(clock().toLocalDate())
+
+    fun exportCsv(target: Uri) {
+        val backupRepo = backup ?: return
+        val documentStore = documents ?: return
+        if (_csvExportState.value is DashboardCsvExportState.Exporting) return
+        _csvExportState.value = DashboardCsvExportState.Exporting
+        viewModelScope.launch {
+            val result = runCatching {
+                val csv = backupRepo.exportAttendanceCsv()
+                documentStore.write(target, csv)
+                documentStore.displayName(target)
+            }
+            _csvExportState.value = result.fold(
+                onSuccess = { name ->
+                    DashboardCsvExportState.Notice(
+                        message = "Saved to ${name ?: "the file you chose"}.",
+                        ok = true,
+                    )
+                },
+                onFailure = { failure ->
+                    val detail = failure.message?.trim()?.ifBlank { null }
+                        ?: (failure::class.simpleName ?: "")
+                    DashboardCsvExportState.Notice(
+                        message = "That file could not be written. $detail",
+                        ok = false,
+                    )
+                },
+            )
+        }
+    }
+
+    fun dismissCsvNotice() {
+        _csvExportState.value = DashboardCsvExportState.Idle
+    }
+
     companion object {
         private const val STOP_TIMEOUT_MS = 5_000L
 
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 DashboardViewModel(
-                    container.attendance,
-                    container.semesters,
-                    container.settings,
-                    container.updates,
+                    attendance = container.attendance,
+                    semesters = container.semesters,
+                    settings = container.settings,
+                    updates = container.updates,
+                    backup = container.backup,
+                    documents = container.documents,
                 )
             }
         }

@@ -91,6 +91,24 @@ class SettingsStore(context: Context) {
 
     val current: AppSettings get() = _settings.value
 
+    private val _postTermCsvPromptDismissedKey = MutableStateFlow(readDismissedPromptKey())
+
+    /**
+     * Device-local marker for the one-time post-semester CSV export prompt.
+     *
+     * Kept outside [AppSettings] so backups, sync payloads, and rollover equality checks remain
+     * untouched, while living inside `attendo-settings` so [replaceAll] and [AppReset] clear it
+     * automatically.
+     */
+    val postTermCsvPromptDismissedKey: StateFlow<String?> =
+        _postTermCsvPromptDismissedKey.asStateFlow()
+
+    fun dismissPostTermCsvPrompt(key: String) {
+        val trimmed = key.trim().ifEmpty { return }
+        prefs.edit().putString(KEY_POST_TERM_CSV_PROMPT_DISMISSED_KEY, trimmed).apply()
+        _postTermCsvPromptDismissedKey.value = readDismissedPromptKey()
+    }
+
     fun setOverallTarget(target: Percent) = edit { putInt(KEY_OVERALL_TARGET, target.basisPoints) }
 
     fun setCourseTarget(target: Percent) = edit { putInt(KEY_COURSE_TARGET, target.basisPoints) }
@@ -178,6 +196,7 @@ class SettingsStore(context: Context) {
      */
     fun reload() {
         _settings.value = read()
+        _postTermCsvPromptDismissedKey.value = readDismissedPromptKey()
     }
 
     private inline fun edit(block: SharedPreferences.Editor.() -> Unit) {
@@ -185,7 +204,11 @@ class SettingsStore(context: Context) {
         // Re-read rather than patching the cached copy, so the flow can never drift from
         // what is actually stored.
         _settings.value = read()
+        _postTermCsvPromptDismissedKey.value = readDismissedPromptKey()
     }
+
+    private fun readDismissedPromptKey(): String? =
+        prefs.getString(KEY_POST_TERM_CSV_PROMPT_DISMISSED_KEY, null)?.ifBlank { null }
 
     private fun read(): AppSettings {
         val default = AcademicCalendar.DEFAULT_2026_27
@@ -244,5 +267,7 @@ class SettingsStore(context: Context) {
         private const val KEY_DISPLAY_NAME = "display_name"
         private const val KEY_ATTENDANCE_BASIS = "attendance_basis"
         private const val KEY_JOINED_ON = "joined_on"
+        private const val KEY_POST_TERM_CSV_PROMPT_DISMISSED_KEY =
+            "post_term_csv_prompt_dismissed_key"
     }
 }
