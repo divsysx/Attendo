@@ -61,6 +61,7 @@ import com.attendo.ui.components.LoadingPane
 import com.attendo.ui.components.MarkSwatch
 import com.attendo.ui.components.UnitToggles
 import com.attendo.ui.classes
+import com.attendo.ui.fullLabel
 import com.attendo.ui.hours
 import com.attendo.ui.label
 import com.attendo.ui.longLabel
@@ -181,29 +182,59 @@ private fun DayContent(
             item {
                 EmptyState(
                     icon = AttendoIcons.CalendarMonth,
-                    title = if (state.isTeachingDay) "Nothing timetabled" else "Not a teaching day",
-                    body = if (state.isTeachingDay) {
-                        "No classes on this day. You can still add an extra one."
-                    } else {
-                        state.calendar.notTeachingReason(state.date) +
-                            ". The timetable is not applied, so nothing counts here."
-                    },
+                    title = dayReviewEmptyTitle(
+                        isTeachingDay = state.isTeachingDay,
+                        isAfterTermEnd = state.isAfterTermEnd,
+                    ),
+                    body = dayReviewEmptyBody(
+                        calendar = state.calendar,
+                        date = state.date,
+                        termEnd = state.termEnd,
+                        isTeachingDay = state.isTeachingDay,
+                        isAfterTermEnd = state.isAfterTermEnd,
+                    ),
                 )
             }
         }
 
-        item {
-            OutlinedButton(
-                onClick = { onDialog(DayDialog.AddExtra) },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = state.addableCourses.isNotEmpty(),
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = null)
-                Spacer(Modifier.size(8.dp))
-                Text("Add an extra class")
+        if (!state.isAfterTermEnd) {
+            item {
+                OutlinedButton(
+                    onClick = { onDialog(DayDialog.AddExtra) },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = state.canAddExtraClass,
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null)
+                    Spacer(Modifier.size(8.dp))
+                    Text("Add an extra class")
+                }
             }
         }
     }
+}
+
+internal fun dayReviewEmptyTitle(
+    isTeachingDay: Boolean,
+    isAfterTermEnd: Boolean,
+): String = when {
+    isAfterTermEnd -> "Term ended"
+    isTeachingDay -> "Nothing timetabled"
+    else -> "Not a teaching day"
+}
+
+internal fun dayReviewEmptyBody(
+    calendar: AcademicCalendar,
+    date: LocalDate,
+    termEnd: LocalDate,
+    isTeachingDay: Boolean,
+    isAfterTermEnd: Boolean,
+): String = when {
+    isAfterTermEnd ->
+        "Term ended on ${termEnd.fullLabel()}. No classes happen after term end."
+    isTeachingDay ->
+        "No classes on this day. You can still add an extra one."
+    else ->
+        "${calendar.notTeachingReason(date)}. The timetable is not applied, so nothing counts here."
 }
 
 /** Yesterday / tomorrow without a trip through the back stack. */

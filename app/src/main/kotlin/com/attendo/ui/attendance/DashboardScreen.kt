@@ -41,11 +41,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.attendo.core.backup.AttendanceCsv
 import com.attendo.core.engine.CourseStats
 import com.attendo.core.engine.DayMark
+import com.attendo.core.engine.DayPlan
 import com.attendo.core.engine.TermTargetAdvice
 import com.attendo.core.model.CancellationReason
 import com.attendo.ui.AttendoIcons
@@ -61,6 +63,7 @@ import com.attendo.ui.components.TargetAdviceLine
 import com.attendo.ui.components.UpdateCard
 import com.attendo.ui.days
 import com.attendo.ui.display
+import com.attendo.ui.fullLabel
 import com.attendo.ui.hours
 import com.attendo.ui.longLabel
 import com.attendo.ui.shortLabel
@@ -325,7 +328,8 @@ private fun PostTermCsvExportDialog(
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {},
+        properties = DialogProperties(dismissOnClickOutside = false),
         title = { Text(POST_TERM_CSV_DIALOG_TITLE) },
         text = {
             Text(
@@ -547,39 +551,32 @@ private fun TodayCard(
                 TextButton(onClick = onOpenDay) { Text("Review") }
             }
 
-            when {
-                plan == null || !plan.isTeachingDay -> Text(
-                    text = "Not a teaching day.",
+            val emptyText = todayCardEmptyText(state.today, state.termEnd, plan)
+            if (emptyText != null) {
+                Text(
+                    text = emptyText,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-
-                !plan.hasAnything -> Text(
-                    text = "Nothing timetabled.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-
-                else -> {
-                    Spacer(Modifier.height(4.dp))
-                    rows.forEachIndexed { index, row ->
-                        if (index > 0) HorizontalDivider()
-                        TodayRow(
-                            row = row,
-                            code = state.courseById[row.courseId]?.code ?: "?",
-                            onClick = onOpenDay,
-                        )
-                    }
-                    if (state.unitsPendingToday > 0) {
-                        Spacer(Modifier.height(12.dp))
-                        Button(
-                            onClick = onApproveToday,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Icon(AttendoIcons.DoneAll, contentDescription = null)
-                            Spacer(Modifier.size(8.dp))
-                            Text("Mark all present · ${hours(state.unitsPendingToday)}")
-                        }
+            } else {
+                Spacer(Modifier.height(4.dp))
+                rows.forEachIndexed { index, row ->
+                    if (index > 0) HorizontalDivider()
+                    TodayRow(
+                        row = row,
+                        code = state.courseById[row.courseId]?.code ?: "?",
+                        onClick = onOpenDay,
+                    )
+                }
+                if (state.unitsPendingToday > 0) {
+                    Spacer(Modifier.height(12.dp))
+                    Button(
+                        onClick = onApproveToday,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(AttendoIcons.DoneAll, contentDescription = null)
+                        Spacer(Modifier.size(8.dp))
+                        Text("Mark all present · ${hours(state.unitsPendingToday)}")
                     }
                 }
             }
@@ -735,6 +732,17 @@ internal fun backlogActionLabel(dates: List<LocalDate>, today: LocalDate): Strin
 /**
  * Phrasing helper for dialogs describing the range of backlog classes being acted upon.
  */
+internal fun todayCardEmptyText(
+    today: LocalDate,
+    termEnd: LocalDate,
+    plan: DayPlan?,
+): String? = when {
+    today.isAfter(termEnd) -> "Term ended on ${termEnd.fullLabel()}."
+    plan == null || !plan.isTeachingDay -> "Not a teaching day."
+    !plan.hasAnything -> "Nothing timetabled."
+    else -> null
+}
+
 internal fun backlogRangeDialogPhrase(dates: List<LocalDate>, today: LocalDate): String {
     if (dates.isEmpty()) return ""
     return when {

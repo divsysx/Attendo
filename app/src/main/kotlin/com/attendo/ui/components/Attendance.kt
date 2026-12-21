@@ -160,11 +160,7 @@ internal fun formatTermTargetAdvice(termAdvice: TermTargetAdvice): String {
 
         TermTargetStatus.TERM_ENDED_MET -> "Term ended · $targetText% target met"
 
-        TermTargetStatus.TERM_ENDED_MISSED -> if (!advice.targetReachable) {
-            "Term ended · $targetText% target missed"
-        } else {
-            "Term ended · $targetText% target missed (unless extra classes are scheduled)"
-        }
+        TermTargetStatus.TERM_ENDED_MISSED -> "Term ended · $targetText% target missed"
 
         TermTargetStatus.ON_TRACK -> if (termAdvice.remainingScheduledUnits == 0) {
             "Target $targetText% met · no scheduled classes left"
@@ -177,13 +173,12 @@ internal fun formatTermTargetAdvice(termAdvice: TermTargetAdvice): String {
 
         TermTargetStatus.UNREACHABLE_IN_SCHEDULED_CLASSES -> when {
             !advice.targetReachable ->
-                "A $targetText% target can no longer be reached"
+                "$targetText% target missed"
             termAdvice.remainingScheduledUnits == 0 ->
-                "Cannot reach $targetText% — no scheduled classes left before term end unless extra classes are scheduled"
+                "$targetText% target missed · no classes left"
             else ->
-                "Cannot reach $targetText% in the ${hours(termAdvice.remainingScheduledUnits)} left " +
-                    "(need ${hours(advice.unitsMustAttend)}, short by ${hours(termAdvice.shortfallUnits)}) " +
-                    "unless extra classes are scheduled"
+                "$targetText% target missed · need ${hours(advice.unitsMustAttend)} " +
+                    "(${hours(termAdvice.remainingScheduledUnits)} left)"
         }
     }
 }

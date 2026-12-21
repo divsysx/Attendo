@@ -344,4 +344,73 @@ class TermTargetReachabilityTest {
         assertFalse(advice.advice.targetReachable)
         assertEquals(0, advice.shortfallUnits)
     }
+
+    @Test
+    fun `manually adding scheduled adhoc extra class or pattern before termEnd flips UNREACHABLE back to CATCH_UP_POSSIBLE`() {
+        // 5/8 = 62.5%; need 4 consecutive units to reach 75%.
+        val tally = Tally(5, 8)
+        val termCalendar = baseCalendar.copy(termEnd = fri)
+        val existingPatterns = listOf(
+            pattern(id = 1L, day = DayOfWeek.FRIDAY, units = 2),
+        )
+
+        val beforeRemaining = AttendanceEngine.remainingScheduledUnits(
+            patterns = existingPatterns,
+            sessions = emptyList(),
+            today = wed,
+            calendar = termCalendar,
+        )
+        assertEquals(2, beforeRemaining)
+        val beforeAdvice = AttendanceEngine.adviseForTerm(
+            tally = tally,
+            target = Percent.DEFAULT_TARGET,
+            remainingScheduledUnits = beforeRemaining,
+            today = wed,
+            termEnd = fri,
+        )
+        assertEquals(TermTargetStatus.UNREACHABLE_IN_SCHEDULED_CLASSES, beforeAdvice.status)
+
+        // 1) Student schedules a 2-hour ad-hoc extra class on Thursday before termEnd.
+        val extraClass = session(
+            patternId = null,
+            date = thu,
+            startHour = 14,
+            units = 2,
+            status = SessionStatus.SCHEDULED,
+        )
+        val afterAdhocRemaining = AttendanceEngine.remainingScheduledUnits(
+            patterns = existingPatterns,
+            sessions = listOf(extraClass),
+            today = wed,
+            calendar = termCalendar,
+        )
+        assertEquals(4, afterAdhocRemaining)
+        val afterAdhocAdvice = AttendanceEngine.adviseForTerm(
+            tally = tally,
+            target = Percent.DEFAULT_TARGET,
+            remainingScheduledUnits = afterAdhocRemaining,
+            today = wed,
+            termEnd = fri,
+        )
+        assertEquals(TermTargetStatus.CATCH_UP_POSSIBLE, afterAdhocAdvice.status)
+        assertEquals(0, afterAdhocAdvice.shortfallUnits)
+
+        // 2) Or student adds a new 2-hour Thursday timetable pattern before termEnd.
+        val addedPattern = pattern(id = 2L, day = DayOfWeek.THURSDAY, startHour = 11, units = 2)
+        val afterPatternRemaining = AttendanceEngine.remainingScheduledUnits(
+            patterns = existingPatterns + addedPattern,
+            sessions = emptyList(),
+            today = wed,
+            calendar = termCalendar,
+        )
+        assertEquals(4, afterPatternRemaining)
+        val afterPatternAdvice = AttendanceEngine.adviseForTerm(
+            tally = tally,
+            target = Percent.DEFAULT_TARGET,
+            remainingScheduledUnits = afterPatternRemaining,
+            today = wed,
+            termEnd = fri,
+        )
+        assertEquals(TermTargetStatus.CATCH_UP_POSSIBLE, afterPatternAdvice.status)
+    }
 }

@@ -33,7 +33,7 @@ class TermTargetAdviceCopyTest {
     }
 
     @Test
-    fun `post-term target missed never says attend X more`() {
+    fun `post-term target missed never says attend X more or extra classes`() {
         val termAdvice = AttendanceEngine.adviseForTerm(
             tally = Tally(5999, 8000), // 74.9875% -> strictly below 75%
             target = Percent.DEFAULT_TARGET,
@@ -43,8 +43,8 @@ class TermTargetAdviceCopyTest {
         )
         val text = formatTermTargetAdvice(termAdvice)
 
-        assertTrue("Expected term ended missed wording, got: $text", text.contains("Term ended"))
-        assertTrue("Expected missed wording, got: $text", text.contains("75% target missed"))
+        assertTrue("Expected exact post-term missed wording, got: $text", text == "Term ended · 75% target missed")
+        assertFalse("Must not mention extra classes after termEnd: $text", text.contains("extra classes", ignoreCase = true))
         assertFalse("Must not say Attend the next after termEnd: $text", text.contains("Attend the next", ignoreCase = true))
         assertFalse("Must not say can miss after termEnd: $text", text.contains("can miss", ignoreCase = true))
     }
@@ -65,7 +65,7 @@ class TermTargetAdviceCopyTest {
     }
 
     @Test
-    fun `in-term unreachable shortfall names remaining hours shortfall and extra classes`() {
+    fun `in-term unreachable shortfall shows target missed with needed and remaining hours and no extra-class copy`() {
         val termAdvice = AttendanceEngine.adviseForTerm(
             tally = Tally(5, 8),
             target = Percent.DEFAULT_TARGET,
@@ -75,10 +75,47 @@ class TermTargetAdviceCopyTest {
         )
         val text = formatTermTargetAdvice(termAdvice)
 
-        assertTrue("Expected cannot reach, got: $text", text.contains("Cannot reach 75%"))
-        assertTrue("Expected remaining hours, got: $text", text.contains("2 hours left"))
-        assertTrue("Expected shortfall, got: $text", text.contains("short by 2 hours"))
-        assertTrue("Expected extra classes caveat, got: $text", text.contains("extra classes"))
+        assertTrue(
+            "Expected exact target missed shortfall copy, got: $text",
+            text == "75% target missed · need 4 hours (2 hours left)",
+        )
+        assertFalse("Must not mention extra classes: $text", text.contains("extra classes", ignoreCase = true))
+    }
+
+    @Test
+    fun `in-term unreachable with zero remaining classes shows target missed and no classes left`() {
+        val termAdvice = AttendanceEngine.adviseForTerm(
+            tally = Tally(5, 8),
+            target = Percent.DEFAULT_TARGET,
+            remainingScheduledUnits = 0,
+            today = inTerm,
+            termEnd = termEnd,
+        )
+        val text = formatTermTargetAdvice(termAdvice)
+
+        assertTrue(
+            "Expected exact zero-left copy, got: $text",
+            text == "75% target missed · no classes left",
+        )
+        assertFalse("Must not mention extra classes: $text", text.contains("extra classes", ignoreCase = true))
+    }
+
+    @Test
+    fun `in-term mathematically unreachable 100 percent target shows target missed`() {
+        val termAdvice = AttendanceEngine.adviseForTerm(
+            tally = Tally(3, 4),
+            target = Percent.FULL,
+            remainingScheduledUnits = 10,
+            today = inTerm,
+            termEnd = termEnd,
+        )
+        val text = formatTermTargetAdvice(termAdvice)
+
+        assertTrue(
+            "Expected exact 100% missed copy, got: $text",
+            text == "100% target missed",
+        )
+        assertFalse("Must not mention extra classes: $text", text.contains("extra classes", ignoreCase = true))
     }
 
     @Test

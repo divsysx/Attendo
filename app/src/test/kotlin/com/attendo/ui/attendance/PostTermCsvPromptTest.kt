@@ -172,4 +172,30 @@ class PostTermCsvPromptTest {
         assertTrue("Dialog body should mention CSV", body.contains("CSV"))
         assertFalse("Dialog body must not offer standalone PDF export", body.contains("PDF", ignoreCase = true))
     }
+
+    @Test
+    fun `post-term CSV dialog disables outside-tap dismissal in DashboardScreen`() {
+        val source = generateSequence(java.io.File(System.getProperty("user.dir") ?: ".")) { it.parentFile }
+            .map { java.io.File(it, "app/src/main/kotlin/com/attendo/ui/attendance/DashboardScreen.kt") }
+            .first(java.io.File::exists)
+            .readText()
+        val dialogBlock = source.substringAfter("private fun PostTermCsvExportDialog")
+            .substringBefore("@Composable")
+
+        assertTrue(
+            "PostTermCsvExportDialog must set DialogProperties(dismissOnClickOutside = false)",
+            dialogBlock.contains("dismissOnClickOutside = false"),
+        )
+        assertTrue(
+            "PostTermCsvExportDialog must not persist dismissal on onDismissRequest",
+            dialogBlock.contains("onDismissRequest = {}"),
+        )
+    }
+
+    @Test
+    fun `Today card shows Term ended after termEnd instead of Not a teaching day`() {
+        val text = todayCardEmptyText(today = afterTermEnd, termEnd = termEnd, plan = null)
+
+        assertEquals("Term ended on 20 Nov 2026.", text)
+    }
 }

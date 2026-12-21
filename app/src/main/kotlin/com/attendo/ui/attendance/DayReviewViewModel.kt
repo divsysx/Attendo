@@ -15,6 +15,7 @@ import com.attendo.core.model.ClassSession
 import com.attendo.core.model.Course
 import com.attendo.core.model.SessionKind
 import com.attendo.data.AttendanceRepository
+import com.attendo.data.SemesterRepository
 import com.attendo.data.SettingsStore
 import com.attendo.ui.container
 import kotlinx.coroutines.Dispatchers
@@ -22,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -38,6 +40,7 @@ data class DayReviewUiState(
     /** Courses an extra class can be added to. */
     val addableCourses: List<Course> = emptyList(),
     val calendar: AcademicCalendar = AcademicCalendar.DEFAULT_2026_27,
+    val termEnd: LocalDate = calendar.termEnd,
 ) {
     val unitsPending: Int get() = plan?.unitsPendingApproval ?: 0
 
@@ -46,6 +49,10 @@ data class DayReviewUiState(
     val isFuture: Boolean get() = date.isAfter(today)
 
     val isTeachingDay: Boolean get() = plan?.isTeachingDay == true
+
+    val isAfterTermEnd: Boolean get() = date.isAfter(termEnd)
+
+    val canAddExtraClass: Boolean get() = !isAfterTermEnd && addableCourses.isNotEmpty()
 
     fun codeOf(courseId: Long): String = courseById[courseId]?.code ?: "?"
 
@@ -66,26 +73,36 @@ class DayReviewViewModel(
     private val attendance: AttendanceRepository,
     private val settings: SettingsStore,
     initialDate: LocalDate,
+    private val semesters: SemesterRepository? = null,
     private val clock: () -> LocalDate = LocalDate::now,
 ) : ViewModel() {
 
     private val date = MutableStateFlow(initialDate)
+
+    private val settingsAndSemester = combine(
+        settings.settings,
+        semesters?.current ?: flowOf(null),
+    ) { appSettings, semester ->
+        appSettings to semester
+    }
 
     val state: StateFlow<DayReviewUiState> = combine(
         date,
         attendance.courses,
         attendance.patterns,
         attendance.sessions,
-        settings.settings,
-    ) { day, courses, patterns, sessions, appSettings ->
+        settingsAndSemester,
+    ) { day, courses, patterns, sessions, (appSettings, semester) ->
         val active = courses.filterNot { it.archived }
         val activeIds = active.mapTo(mutableSetOf()) { it.id }
         val ownSessions = sessions.filter { it.courseId in activeIds }
+        val effectiveCalendar = appSettings.effectiveCalendar
+        val effectiveTermEnd = AttendanceEngine.effectiveTermEnd(effectiveCalendar, semester)
         val plan = SessionGenerator.dayPlan(
             date = day,
             patterns = patterns.filter { it.courseId in activeIds },
             existing = ownSessions,
-            calendar = appSettings.effectiveCalendar,
+            calendar = effectiveCalendar,
         )
         DayReviewUiState(
             date = day,
@@ -96,7 +113,8 @@ class DayReviewViewModel(
             day = AttendanceEngine.dayAttendance(day, ownSessions),
             courseById = courses.associateBy { it.id },
             addableCourses = active,
-            calendar = appSettings.effectiveCalendar,
+            calendar = effectiveCalendar,
+            termEnd = effectiveTermEnd,
         )
     }
         .flowOn(Dispatchers.Default)
@@ -187,6 +205,7 @@ class DayReviewViewModel(
         kind: SessionKind,
         room: String?,
     ) {
+        if (date.value.isAfter(state.value.termEnd)) return
         viewModelScope.launch {
             attendance.addAdhoc(
                 courseId = courseId,
@@ -224,7 +243,12 @@ class DayReviewViewModel(
          */
         fun factory(date: LocalDate): ViewModelProvider.Factory = viewModelFactory {
             initializer {
-                DayReviewViewModel(container.attendance, container.settings, date)
+                DayReviewViewModel(
+                    attendance = container.attendance,
+                    settings = container.settings,
+                    initialDate = date,
+                    semesters = container.semesters,
+                )
             }
         }
     }
