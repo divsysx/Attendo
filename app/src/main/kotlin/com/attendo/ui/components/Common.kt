@@ -1,29 +1,48 @@
 package com.attendo.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,15 +57,22 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
@@ -57,6 +83,7 @@ import androidx.compose.ui.unit.sp
 import com.attendo.ui.theme.DarkTopEdgeHighlight
 import com.attendo.ui.theme.LocalIsDarkTheme
 import com.attendo.ui.theme.LocalReducedMotion
+import com.attendo.ui.theme.LocalShowDetailedExplanations
 
 /**
  * The app's title bar. [onBack] adds the back arrow, which is the only way off any
@@ -234,6 +261,231 @@ fun SectionLabel(
 }
 
 /**
+ * Tap-to-reveal `ⓘ` disclosure button with a `>= 48dp` touch target and explicit expanded
+ * accessibility state. Never hover-only.
+ */
+@Composable
+fun ExplanationToggleButton(
+    expanded: Boolean,
+    label: String,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    IconButton(
+        onClick = onToggle,
+        modifier = modifier.semantics {
+            stateDescription = if (expanded) "Expanded" else "Collapsed"
+        },
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.Info,
+            contentDescription = if (expanded) "Hide explanation for $label" else "Show explanation for $label",
+            modifier = Modifier.size(18.dp),
+            tint = if (expanded) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        )
+    }
+}
+
+/**
+ * Collapsible inline explanation strip for Tier 1 passive educational prose.
+ * Animates over `180ms` when motion is enabled, and switches instantly under [LocalReducedMotion].
+ */
+@Composable
+fun InlineExplanationPanel(
+    visible: Boolean,
+    text: String,
+    modifier: Modifier = Modifier,
+    extraContent: (@Composable ColumnScope.() -> Unit)? = null,
+) {
+    val reducedMotion = LocalReducedMotion.current
+    AnimatedVisibility(
+        visible = visible,
+        enter = if (reducedMotion) {
+            EnterTransition.None
+        } else {
+            fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+                expandVertically(tween(180, easing = FastOutSlowInEasing))
+        },
+        exit = if (reducedMotion) {
+            ExitTransition.None
+        } else {
+            fadeOut(tween(150, easing = FastOutSlowInEasing)) +
+                shrinkVertically(tween(150, easing = FastOutSlowInEasing))
+        },
+        modifier = modifier,
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp),
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                extraContent?.invoke(this)
+            }
+        }
+    }
+}
+
+/**
+ * Calm section heading paired with an optional `ⓘ` tap-to-reveal explanation.
+ * Auto-expands when [LocalShowDetailedExplanations] is enabled, while remaining individually
+ * toggleable per section.
+ */
+@Composable
+fun SectionHeaderWithInfo(
+    title: String,
+    explanation: String,
+    modifier: Modifier = Modifier,
+    extraContent: (@Composable ColumnScope.() -> Unit)? = null,
+    trailing: @Composable () -> Unit = {},
+) {
+    val globalExpanded = LocalShowDetailedExplanations.current
+    var localExpanded by rememberSaveable(title, globalExpanded) { mutableStateOf(globalExpanded) }
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            trailing()
+            ExplanationToggleButton(
+                expanded = localExpanded,
+                label = title,
+                onToggle = { localExpanded = !localExpanded },
+            )
+        }
+        InlineExplanationPanel(
+            visible = localExpanded,
+            text = explanation,
+            extraContent = extraContent,
+            modifier = Modifier.padding(bottom = 6.dp),
+        )
+    }
+}
+
+/**
+ * Inline Tier 2 live/conditional alert banner (e.g., `STALE`, `UNAVAILABLE`, `needsBatchCheck`,
+ * clash warnings, pending outbox). Never collapsed behind `ⓘ`.
+ */
+@Composable
+fun TonalAlertBanner(
+    accentColor: Color,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceVariant,
+    contentColor: Color = MaterialTheme.colorScheme.onSurface,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = containerColor,
+        contentColor = contentColor,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(start = 12.dp, top = 12.dp, bottom = 12.dp)
+                    .width(3.dp)
+                    .height(20.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(accentColor),
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                content = content,
+            )
+        }
+    }
+}
+
+/** Monochrome Ink primary CTA with `>= 48dp` touch height, `10dp` corners, and tactile press scale. */
+@Composable
+fun AttendoPrimaryButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val haptics = LocalHapticFeedback.current
+    val reducedMotion = LocalReducedMotion.current
+    Button(
+        onClick = {
+            if (!reducedMotion) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+            onClick()
+        },
+        enabled = enabled,
+        interactionSource = interactionSource,
+        shape = RoundedCornerShape(10.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+        ),
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .tactilePressScale(interactionSource),
+        content = content,
+    )
+}
+
+/** Muted tonal secondary action button with `>= 48dp` touch height and `10dp` corners. */
+@Composable
+fun AttendoSecondaryButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    FilledTonalButton(
+        onClick = onClick,
+        enabled = enabled,
+        interactionSource = interactionSource,
+        shape = RoundedCornerShape(10.dp),
+        colors = ButtonDefaults.filledTonalButtonColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ),
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .tactilePressScale(interactionSource),
+        content = content,
+    )
+}
+
+/**
  * What a screen shows instead of an empty list.
  *
  * [action] is where the way *out* of the empty state goes — an empty course list is
@@ -308,8 +560,20 @@ fun ConfirmDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = { Text(body) },
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
+            )
+        },
+        text = {
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            )
+        },
         confirmButton = {
             TextButton(
                 onClick = {

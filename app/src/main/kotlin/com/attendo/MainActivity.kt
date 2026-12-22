@@ -32,6 +32,7 @@ class MainActivity : ComponentActivity() {
             AttendoTheme(
                 darkTheme = appearance.theme.isDarkNow(isSystemInDarkTheme()),
                 dynamicColor = appearance.dynamicColors,
+                showDetailedExplanations = appearance.showDetailedExplanations,
             ) {
                 AttendoApp()
             }

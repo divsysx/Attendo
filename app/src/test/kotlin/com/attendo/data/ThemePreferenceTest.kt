@@ -34,13 +34,14 @@ class ThemePreferenceTest {
     }
 
     @Test
-    fun `a fresh install is System default with dynamic colours on`() {
+    fun `a fresh install is System default with dynamic colours on and detailed explanations off`() {
         val appearance = Appearance()
 
         assertEquals(ThemePreference.SYSTEM, appearance.theme)
         // On by default: a phone that offers wallpaper colours should show them without
         // being asked, and one that does not falls back to Attendo's palette anyway.
         assertTrue(appearance.dynamicColors)
+        assertFalse(appearance.showDetailedExplanations)
     }
 
     @Test

@@ -17,7 +17,9 @@ import com.attendo.data.BackupRepository
 import com.attendo.data.DocumentStore
 import com.attendo.data.RestoreResult
 import com.attendo.data.SettingsStore
+import com.attendo.ui.classes
 import com.attendo.ui.container
+import com.attendo.ui.courses
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -285,8 +287,8 @@ class BackupViewModel(
                 val summary = result.summary
                 BackupNotice(
                     message = if (restored) {
-                        "Restored ${summary.courses} course(s) and ${summary.sessions} " +
-                            "class(es)." + summary.overallPercent?.let { " Overall: $it." }.orEmpty()
+                        "Restored ${courses(summary.courses)} and ${classes(summary.sessions)}." +
+                            summary.overallPercent?.let { " Overall: $it." }.orEmpty()
                     } else {
                         "Your previous data is back."
                     },

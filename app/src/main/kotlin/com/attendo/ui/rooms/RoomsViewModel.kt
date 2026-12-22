@@ -12,6 +12,8 @@ import com.attendo.core.engine.SlotQuery
 import com.attendo.core.engine.currentSlot
 import com.attendo.core.engine.isNonTeachingDay
 import com.attendo.core.engine.queriedDate
+import com.attendo.core.model.RoomBooking
+import com.attendo.core.model.TimeGrid
 import com.attendo.data.SettingsStore
 import com.attendo.data.Timetable
 import com.attendo.data.TimetableRepository
@@ -68,6 +70,8 @@ data class RoomsUiState(
     val nonTeachingReason: String = "",
     /** The calendar date the current query is about — drives the empty state's copy. */
     val queryDate: java.time.LocalDate? = null,
+    /** Occupied teaching hours (9..17) per room on the queried weekday, for the 9-hour radar strip. */
+    val dayBusyHoursByRoom: Map<String, Set<Int>> = emptyMap(),
 ) {
     val matchCount: Int get() = free.size + busy.size
 
@@ -99,6 +103,7 @@ private data class Availability(
     val busy: List<RoomStatus>,
     val roomCount: Int,
     val subjects: Glossary,
+    val dayBusyHoursByRoom: Map<String, Set<Int>>,
 )
 
 /**
@@ -167,6 +172,7 @@ class RoomsViewModel(
                 busy = statuses.filterNot { it.isFree },
                 roomCount = allRooms.size,
                 subjects = loadedTimetable.subjects,
+                dayBusyHoursByRoom = roomDayBusyHours(bookings, query.dayOfWeek),
             )
         }
 
@@ -200,6 +206,7 @@ class RoomsViewModel(
                 isNonTeachingDay = nonTeaching,
                 nonTeachingReason = if (nonTeaching) calendar.notTeachingReason(queried) else "",
                 queryDate = queried,
+                dayBusyHoursByRoom = if (nonTeaching) emptyMap() else slot.dayBusyHoursByRoom,
             )
         }
         .flowOn(Dispatchers.Default)
@@ -242,4 +249,26 @@ class RoomsViewModel(
             initializer { RoomsViewModel(container.timetable, container.settings) }
         }
     }
+}
+
+/**
+ * Pure helper mapping every room's occupied teaching hours (`9..17`, covering `9 AM – 6 PM`)
+ * on [dayOfWeek] from the official timetable bookings. Sports/no-room cells are ignored.
+ */
+internal fun roomDayBusyHours(
+    bookings: List<RoomBooking>,
+    dayOfWeek: DayOfWeek,
+): Map<String, Set<Int>> {
+    val result = mutableMapOf<String, MutableSet<Int>>()
+    bookings.forEach { booking ->
+        val room = booking.room ?: return@forEach
+        if (booking.dayOfWeek != dayOfWeek) return@forEach
+        val hours = result.getOrPut(room) { mutableSetOf() }
+        booking.occupiedHours.forEach { hour ->
+            if (hour in TimeGrid.FIRST_START_HOUR until TimeGrid.LAST_END_HOUR) {
+                hours.add(hour)
+            }
+        }
+    }
+    return result
 }

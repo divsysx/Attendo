@@ -99,6 +99,13 @@ val LocalIsDarkTheme: ProvidableCompositionLocal<Boolean> =
 val LocalReducedMotion: ProvidableCompositionLocal<Boolean> =
     staticCompositionLocalOf { false }
 
+/**
+ * Whether Settings and sub-pages auto-expand passive educational prose behind `ⓘ` toggles.
+ * Defaults to `false` so repeat users see crisp Title + 1-line state + `ⓘ`.
+ */
+val LocalShowDetailedExplanations: ProvidableCompositionLocal<Boolean> =
+    staticCompositionLocalOf { false }
+
 /** Shorthand for `LocalBandColors.current`. */
 val bands: BandColors
     @Composable get() = LocalBandColors.current
@@ -238,6 +245,7 @@ private fun isReducedMotionEnabled(context: Context): Boolean = runCatching {
 fun AttendoTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = false,
+    showDetailedExplanations: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
@@ -255,6 +263,7 @@ fun AttendoTheme(
         LocalBandColors provides if (darkTheme) DarkBands else LightBands,
         LocalIsDarkTheme provides darkTheme,
         LocalReducedMotion provides reducedMotion,
+        LocalShowDetailedExplanations provides showDetailedExplanations,
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

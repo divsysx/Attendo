@@ -3,6 +3,8 @@ package com.attendo.ui.attendance
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,24 +12,27 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -37,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -45,8 +51,11 @@ import com.attendo.core.engine.HistoryMonth
 import com.attendo.core.engine.HistoryRow
 import com.attendo.core.model.Percent
 import com.attendo.core.model.SessionPattern
+import com.attendo.ui.classes
 import com.attendo.ui.components.AttendoTopBar
 import com.attendo.ui.components.BandLegend
+import com.attendo.ui.components.GroupedTonalCard
+import com.attendo.ui.components.InternalRowDivider
 import com.attendo.ui.components.KindTag
 import com.attendo.ui.components.LoadingPane
 import com.attendo.ui.components.MarkSwatch
@@ -55,14 +64,17 @@ import com.attendo.ui.components.PercentHeadline
 import com.attendo.ui.components.PercentPicker
 import com.attendo.ui.components.SectionLabel
 import com.attendo.ui.components.TargetAdviceLine
-import com.attendo.ui.classes
+import com.attendo.ui.components.TermMarginPill
 import com.attendo.ui.dayMonth
 import com.attendo.ui.display
 import com.attendo.ui.hours
 import com.attendo.ui.label
 import com.attendo.ui.mark
+import com.attendo.ui.originLabel
 import com.attendo.ui.shortLabel
 import com.attendo.ui.statusLabel
+import com.attendo.ui.theme.CodeRailStyle
+import com.attendo.ui.theme.NumericStyle
 import com.attendo.ui.theme.bands
 import java.time.LocalDate
 
@@ -86,6 +98,12 @@ fun CourseDetailScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     var menuOpen by remember { mutableStateOf(false) }
     var editingTarget by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    val scrolled by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
+        }
+    }
 
     // The course can vanish under this screen — deleted from the course list while it sits
     // on the back stack. Popping is better than showing an empty shell.
@@ -99,12 +117,13 @@ fun CourseDetailScreen(
             title = state.course?.code ?: "",
             subtitle = state.course?.name,
             onBack = onBack,
+            showDivider = scrolled,
             actions = {
                 IconButton(onClick = { onEdit(courseId) }) {
                     Icon(Icons.Filled.Edit, contentDescription = "Edit course")
                 }
                 IconButton(onClick = { menuOpen = true }) {
-                    Icon(Icons.Filled.MoreVert, contentDescription = "More")
+                    Icon(Icons.Filled.MoreVert, contentDescription = "More options")
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     val archived = state.course?.archived == true
@@ -124,6 +143,7 @@ fun CourseDetailScreen(
         } else {
             CourseDetailContent(
                 state = state,
+                listState = listState,
                 onPreviousMonth = viewModel::previousMonth,
                 onNextMonth = viewModel::nextMonth,
                 onOpenDay = onOpenDay,
@@ -148,6 +168,7 @@ fun CourseDetailScreen(
 @Composable
 private fun CourseDetailContent(
     state: CourseDetailUiState,
+    listState: LazyListState,
     onPreviousMonth: () -> Unit,
     onNextMonth: () -> Unit,
     onOpenDay: (LocalDate) -> Unit,
@@ -157,17 +178,22 @@ private fun CourseDetailContent(
     val course = state.course ?: return
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Card {
+            GroupedTonalCard {
                 Column(Modifier.padding(16.dp)) {
                     PercentHeadline(
                         percent = stats.percent,
                         tally = stats.tally,
                         target = course.targetPercent,
+                        label = "Attendance",
+                        marginPill = state.termAdvice?.let { advice ->
+                            { TermMarginPill(advice) }
+                        },
                     )
                     Spacer(Modifier.height(8.dp))
                     state.termAdvice?.let { TargetAdviceLine(it) } ?: TargetAdviceLine(stats.target)
@@ -183,12 +209,12 @@ private fun CourseDetailContent(
                         )
                     }
                     if (stats.sessionsAwaitingReview > 0) {
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(6.dp))
                         Text(
                             text = "${classes(stats.sessionsAwaitingReview)} still to mark. " +
                                 "They count for nothing until you do.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = bands.onPending,
+                            color = bands.pendingFg,
                         )
                     }
                 }
@@ -196,7 +222,9 @@ private fun CourseDetailContent(
         }
 
         item {
-            TargetRow(target = course.targetPercent, onEdit = onEditTarget)
+            GroupedTonalCard {
+                TargetRow(target = course.targetPercent, onEdit = onEditTarget)
+            }
         }
 
         if (state.remainingUnits > 0) {
@@ -229,22 +257,24 @@ private fun CourseDetailContent(
 
         state.grid?.let { grid ->
             item {
-                Column {
-                    MonthCalendar(
-                        grid = grid,
-                        today = state.today,
-                        onSelect = onOpenDay,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    BandLegend(grid)
-                    if (!grid.tally.isEmpty) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "This month: ${grid.tally.unitsAttended} of " +
-                                "${hours(grid.tally.unitsHeld)} · ${grid.percent.display()}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                GroupedTonalCard {
+                    Column(Modifier.padding(16.dp)) {
+                        MonthCalendar(
+                            grid = grid,
+                            today = state.today,
+                            onSelect = onOpenDay,
                         )
+                        Spacer(Modifier.height(10.dp))
+                        BandLegend(grid)
+                        if (!grid.tally.isEmpty) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "This month: ${grid.tally.unitsAttended} of " +
+                                    "${hours(grid.tally.unitsHeld)} · ${grid.percent.display()}",
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
@@ -265,14 +295,16 @@ private fun CourseDetailContent(
             item(key = "header-${historyMonth.month}") {
                 HistoryMonthHeader(historyMonth)
             }
-            items(
-                count = historyMonth.rows.size,
-                key = { index -> historyMonth.rows[index].session.id },
-            ) { index ->
-                HistoryRowItem(
-                    row = historyMonth.rows[index],
-                    onClick = { onOpenDay(historyMonth.rows[index].session.date) },
-                )
+            item(key = "rows-${historyMonth.month}") {
+                GroupedTonalCard {
+                    historyMonth.rows.forEachIndexed { index, row ->
+                        if (index > 0) InternalRowDivider()
+                        HistoryRowItem(
+                            row = row,
+                            onClick = { onOpenDay(row.session.date) },
+                        )
+                    }
+                }
             }
         }
     }
@@ -295,7 +327,7 @@ private fun TargetRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onEdit)
-            .padding(vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -309,7 +341,7 @@ private fun TargetRow(
         }
         Text(
             text = "${target.format(2)}%",
-            style = MaterialTheme.typography.titleLarge,
+            style = NumericStyle.copy(fontWeight = FontWeight.SemiBold),
             color = MaterialTheme.colorScheme.primary,
         )
     }
@@ -334,11 +366,12 @@ private fun TargetDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
         title = { Text("Target for this course") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    text = "Any whole percentage from 0 to 100. This changes this course " +
+                    text = "Any percentage from 0 to 100. This changes this course " +
                         "alone — every other course keeps its own target.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -363,25 +396,29 @@ private fun TargetDialog(
  * Both are computed from the weekly patterns rather than from stored rows, because the
  * future has no rows — sessions are generated only up to today.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ProjectionCard(state: CourseDetailUiState) {
-    Card {
+    GroupedTonalCard {
         Column(Modifier.padding(16.dp)) {
             Text(
                 text = "${hours(state.remainingUnits)} left this semester",
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
             )
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+            Spacer(Modifier.height(10.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Projection(
                     label = "Attend everything",
                     percent = state.ifAllAttended,
-                    color = bands.onFull,
+                    color = bands.fullFg,
                 )
                 Projection(
                     label = "Miss everything",
                     percent = state.ifAllMissed,
-                    color = bands.onAbsent,
+                    color = bands.absentFg,
                 )
             }
         }
@@ -397,7 +434,7 @@ private fun Projection(
     Column {
         Text(
             text = percent.display(),
-            style = MaterialTheme.typography.titleLarge,
+            style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
             color = color,
         )
         Text(
@@ -411,21 +448,25 @@ private fun Projection(
 /** The timetable behind the course, so a wrong number can be traced to a wrong slot. */
 @Composable
 private fun WeeklySlots(patterns: List<SessionPattern>) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        patterns.forEach { pattern ->
+    GroupedTonalCard {
+        patterns.forEachIndexed { index, pattern ->
+            if (index > 0) InternalRowDivider()
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
                     text = pattern.dayOfWeek.shortLabel(),
                     style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.width(44.dp),
+                    modifier = Modifier.widthIn(min = 44.dp),
                 )
                 Text(
                     text = pattern.slotLabel,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = CodeRailStyle,
+                    color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f),
                 )
                 KindTag(pattern.kind)
@@ -439,7 +480,7 @@ private fun WeeklySlots(patterns: List<SessionPattern>) {
                 if (!pattern.isOpenEnded) {
                     Text(
                         text = "until ${pattern.effectiveTo?.dayMonth()}",
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -450,30 +491,20 @@ private fun WeeklySlots(patterns: List<SessionPattern>) {
 
 @Composable
 private fun HistoryMonthHeader(month: HistoryMonth) {
-    Column(Modifier.padding(top = 8.dp)) {
-        HorizontalDivider()
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = month.month.label(),
-                style = MaterialTheme.typography.titleSmall,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = if (month.tally.isEmpty) {
-                    "nothing held"
-                } else {
-                    "${month.tally.unitsAttended}/${month.tally.unitsHeld} · " +
-                        month.tally.percent.display(0)
-                },
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+    SectionLabel(
+        text = month.month.label(),
+        modifier = Modifier.padding(top = 8.dp),
+    ) {
+        Text(
+            text = if (month.tally.isEmpty) {
+                "Nothing held"
+            } else {
+                "${month.tally.unitsAttended}/${month.tally.unitsHeld} · " +
+                    month.tally.percent.display(0)
+            },
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -493,7 +524,7 @@ private fun HistoryRowItem(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -505,29 +536,36 @@ private fun HistoryRowItem(
             ) {
                 Text(
                     text = session.date.shortLabel(),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                 )
                 KindTag(session.kind)
             }
             Text(
-                text = session.slotLabel,
-                style = MaterialTheme.typography.bodySmall,
+                text = listOfNotNull(session.slotLabel, session.originLabel()).joinToString(" · "),
+                style = CodeRailStyle,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            session.note?.takeIf { it.isNotBlank() }?.let { note ->
+                Text(
+                    text = note,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         Text(
             text = if (session.countsTowardAttendance) row.unitsLabel else session.statusLabel(),
-            style = MaterialTheme.typography.bodyMedium,
-            color = bands.contentFor(session.mark()),
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+            color = bands.fgOnSurfaceFor(session.mark()),
             textAlign = TextAlign.End,
-            modifier = Modifier.width(52.dp),
+            modifier = Modifier.widthIn(min = 44.dp, max = 96.dp),
         )
         Text(
             text = row.runningPercent.display(0),
-            style = MaterialTheme.typography.labelLarge,
+            style = NumericStyle.copy(fontWeight = FontWeight.Medium),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.End,
-            modifier = Modifier.width(48.dp),
+            modifier = Modifier.widthIn(min = 48.dp),
         )
     }
 }

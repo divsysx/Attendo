@@ -8,16 +8,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -27,28 +29,34 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.attendo.core.model.Percent
 import com.attendo.core.model.SessionKind
 import com.attendo.core.model.TimeGrid
+import com.attendo.ui.components.AttendoPrimaryButton
 import com.attendo.ui.components.AttendoTopBar
 import com.attendo.ui.components.ChipChoice
+import com.attendo.ui.components.GroupedTonalCard
+import com.attendo.ui.components.InternalRowDivider
 import com.attendo.ui.components.KindTag
 import com.attendo.ui.components.PercentPicker
+import com.attendo.ui.components.SectionHeaderWithInfo
 import com.attendo.ui.components.SectionLabel
 import com.attendo.ui.components.rememberEditableText
 import com.attendo.ui.hours
 import com.attendo.ui.label
 import com.attendo.ui.shortLabel
+import com.attendo.ui.theme.CodeRailStyle
 import java.time.DayOfWeek
 
 /** Sunday never teaches, so it is never offered. */
@@ -71,6 +79,8 @@ fun CourseEditorScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf<SlotDraft?>(null) }
     var addingSlot by remember { mutableStateOf(false) }
+    val scrollState = rememberScrollState()
+    val scrolled by remember { derivedStateOf { scrollState.value > 0 } }
 
     // Seeded once the course has been read — an existing one arrives a moment after the first
     // frame — and owned here afterwards. Typing a code used to go out through the editor's
@@ -91,6 +101,7 @@ fun CourseEditorScreen(
             title = if (state.isNew) "New course" else state.code.ifBlank { "Course" },
             subtitle = if (state.isNew) null else state.name.ifBlank { null },
             onBack = onDone,
+            showDivider = scrolled,
             actions = {
                 TextButton(onClick = viewModel::save, enabled = state.canSave) {
                     Text("Save")
@@ -101,106 +112,148 @@ fun CourseEditorScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .verticalScroll(scrollState)
+                .imePadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            OutlinedTextField(
-                value = code,
-                onValueChange = { edit ->
-                    code = edit
-                    viewModel.setCode(edit.text)
-                },
-                label = { Text("Code") },
-                placeholder = { Text("CS201") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(
-                    capitalization = KeyboardCapitalization.Characters,
-                ),
-                supportingText = { Text("How it appears in the timetable.") },
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            OutlinedTextField(
-                value = name,
-                onValueChange = { edit ->
-                    name = edit
-                    viewModel.setName(edit.text)
-                },
-                label = { Text("Name") },
-                placeholder = { Text("Data Structures") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            SectionLabel("Target")
-            // The same control the Attendance Targets screen gives the default, so the two
-            // places a target is set cannot drift into two different ideas of what a target
-            // is. This is what the course starts at; Course Detail's Target row changes it
-            // afterwards, through the same picker and the same stored field.
-            PercentPicker(
-                value = state.target,
-                onSelect = viewModel::setTarget,
-            )
-
-            if (!state.isNew) {
-                HorizontalDivider(Modifier.padding(top = 4.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
+            GroupedTonalCard {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Archived", style = MaterialTheme.typography.bodyLarge)
-                        Text(
-                            text = "Keeps the record, stops it counting and stops generating " +
-                                "classes.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(checked = state.archived, onCheckedChange = viewModel::setArchived)
-                }
-            }
+                    OutlinedTextField(
+                        value = code,
+                        onValueChange = { edit ->
+                            code = edit
+                            viewModel.setCode(edit.text)
+                        },
+                        label = { Text("Code") },
+                        placeholder = { Text("CS201") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Characters,
+                        ),
+                        supportingText = { Text("How it appears in the timetable.") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
 
-            HorizontalDivider(Modifier.padding(top = 4.dp))
-
-            SectionLabel("Weekly slots") {
-                IconButton(onClick = { addingSlot = true }) {
-                    Icon(Icons.Filled.Add, contentDescription = "Add a slot")
-                }
-            }
-
-            if (state.slots.isEmpty()) {
-                Text(
-                    text = "No slots yet. Without one, this course never produces a class to " +
-                        "mark.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                state.slots.forEach { slot ->
-                    SlotRow(
-                        slot = slot,
-                        onClick = { editing = slot },
-                        onRemove = { viewModel.removeSlot(slot) },
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { edit ->
+                            name = edit
+                            viewModel.setName(edit.text)
+                        },
+                        label = { Text("Name") },
+                        placeholder = { Text("Data Structures") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                Text(
-                    text = "${hours(state.unitsPerWeek)} a week",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
 
-            if (state.isNew && state.slots.isNotEmpty()) {
-                Text(
-                    text = "Slots are written when you save.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SectionLabel("Target")
+                GroupedTonalCard {
+                    // The same control the Attendance Targets screen gives the default, so the two
+                    // places a target is set cannot drift into two different ideas of what a target
+                    // is. This is what the course starts at; Course Detail's Target row changes it
+                    // afterwards, through the same picker and the same stored field.
+                    PercentPicker(
+                        value = state.target,
+                        onSelect = viewModel::setTarget,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
             }
 
-            Spacer(Modifier.height(24.dp))
+            if (!state.isNew) {
+                GroupedTonalCard {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .toggleable(
+                                value = state.archived,
+                                role = Role.Switch,
+                                onValueChange = viewModel::setArchived,
+                            )
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Archived", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                text = "Keeps the record, stops it counting and stops generating " +
+                                    "classes.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(checked = state.archived, onCheckedChange = null)
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (state.isNew) {
+                    SectionLabel("Weekly slots") {
+                        IconButton(onClick = { addingSlot = true }) {
+                            Icon(Icons.Filled.Add, contentDescription = "Add a slot")
+                        }
+                    }
+                } else {
+                    SectionHeaderWithInfo(
+                        title = "Weekly slots",
+                        explanation = "Editing or removing a slot retires it from today forward so " +
+                            "past marked classes stay untouched.",
+                    ) {
+                        IconButton(onClick = { addingSlot = true }) {
+                            Icon(Icons.Filled.Add, contentDescription = "Add a slot")
+                        }
+                    }
+                }
+
+                if (state.slots.isEmpty()) {
+                    GroupedTonalCard {
+                        Text(
+                            text = "No slots yet. Without one, this course never produces a class " +
+                                "to mark.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(16.dp),
+                        )
+                    }
+                } else {
+                    GroupedTonalCard {
+                        state.slots.forEachIndexed { index, slot ->
+                            if (index > 0) InternalRowDivider()
+                            SlotRow(
+                                slot = slot,
+                                onClick = { editing = slot },
+                                onRemove = { viewModel.removeSlot(slot) },
+                            )
+                        }
+                    }
+                    Text(
+                        text = "${hours(state.unitsPerWeek)} a week" +
+                            if (state.isNew) " · slots are written when you save." else "",
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            AttendoPrimaryButton(
+                onClick = viewModel::save,
+                enabled = state.canSave,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(if (state.isNew) "Create course" else "Save changes")
+            }
+
+            Spacer(Modifier.height(16.dp))
         }
     }
 
@@ -239,18 +292,19 @@ private fun SlotRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(vertical = 4.dp),
+            .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
             text = slot.dayOfWeek.shortLabel(),
             style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.width(44.dp),
+            modifier = Modifier.widthIn(min = 44.dp),
         )
         Text(
             text = slot.slotLabel,
-            style = MaterialTheme.typography.bodyMedium,
+            style = CodeRailStyle,
+            color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f),
         )
         KindTag(slot.kind)
@@ -262,7 +316,10 @@ private fun SlotRow(
             )
         }
         IconButton(onClick = onRemove) {
-            Icon(Icons.Filled.Close, contentDescription = "Remove this slot")
+            Icon(
+                Icons.Filled.Close,
+                contentDescription = "Remove ${slot.dayOfWeek.shortLabel()} ${slot.slotLabel} slot",
+            )
         }
     }
 }
@@ -286,10 +343,12 @@ private fun SlotDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
         title = { Text(if (initial.isNew) "Add a slot" else "Change this slot") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("Day", style = MaterialTheme.typography.labelMedium)
+                Spacer(Modifier.height(6.dp))
                 ChipChoice(
                     options = SLOT_DAYS,
                     selected = draft.dayOfWeek,
@@ -299,6 +358,7 @@ private fun SlotDialog(
 
                 Spacer(Modifier.height(12.dp))
                 Text("Starts at", style = MaterialTheme.typography.labelMedium)
+                Spacer(Modifier.height(6.dp))
                 ChipChoice(
                     options = TimeGrid.startHours,
                     selected = draft.startHour,
@@ -309,6 +369,7 @@ private fun SlotDialog(
 
                 Spacer(Modifier.height(12.dp))
                 Text("Length", style = MaterialTheme.typography.labelMedium)
+                Spacer(Modifier.height(6.dp))
                 ChipChoice(
                     options = (1..TimeGrid.MAX_UNITS_PER_SESSION).toList(),
                     selected = draft.units,
@@ -319,6 +380,7 @@ private fun SlotDialog(
 
                 Spacer(Modifier.height(12.dp))
                 Text("Kind", style = MaterialTheme.typography.labelMedium)
+                Spacer(Modifier.height(6.dp))
                 ChipChoice(
                     options = SessionKind.entries.toList(),
                     selected = draft.kind,

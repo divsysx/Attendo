@@ -12,14 +12,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -34,6 +33,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.attendo.core.backup.BackupCodec
+import com.attendo.ui.components.AttendoPrimaryButton
+import com.attendo.ui.components.AttendoSecondaryButton
+import com.attendo.ui.components.GroupedTonalCard
 
 /**
  * The blocking overlay that asks what to do when the semester on the device no longer matches the
@@ -69,7 +71,13 @@ fun RolloverGate(
     ) { target -> if (target != null) viewModel.exportBackup(target) }
 
     Surface(modifier = modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .systemBarsPadding()
+                .padding(24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
             when (val current = state) {
                 is RolloverUiState.Required -> RolloverChoice(
                     state = current,
@@ -114,44 +122,53 @@ private fun RolloverChoice(
         return
     }
 
-    Column(
-        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+    GroupedTonalCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState()),
     ) {
-        Text(
-            text = "A new semester is available",
-            style = MaterialTheme.typography.headlineSmall,
-            textAlign = TextAlign.Center,
-        )
-        Text(
-            text = "This device still holds ${state.current.label}, but this version of Attendo " +
-                "carries ${state.bundled.label}. Start the new semester to switch over. The " +
-                "previous semester's data is removed from this device, so save a copy first.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-
-        Spacer(Modifier.height(4.dp))
-
-        Button(onClick = onExportPdf, modifier = Modifier.fillMaxWidth()) {
-            Text("Export semester record")
-        }
-        OutlinedButton(onClick = onExportBackup, modifier = Modifier.fillMaxWidth()) {
-            Text("Export full backup")
-        }
-        Button(
-            onClick = { confirming = true },
-            modifier = Modifier.fillMaxWidth(),
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Start new semester")
-        }
+            Text(
+                text = "A new semester is available",
+                style = MaterialTheme.typography.headlineSmall,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = "This device still holds ${state.current.label}, but this version of Attendo " +
+                    "carries ${state.bundled.label}. Start the new semester to switch over. The " +
+                    "previous semester's data is removed from this device, so save a copy first.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
 
-        Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(4.dp))
 
-        TextButton(onClick = onRemindLater) {
-            Text("Remind me later")
+            AttendoSecondaryButton(onClick = onExportPdf, modifier = Modifier.fillMaxWidth()) {
+                Text("Export semester record")
+            }
+            AttendoSecondaryButton(onClick = onExportBackup, modifier = Modifier.fillMaxWidth()) {
+                Text("Export full backup")
+            }
+            AttendoPrimaryButton(
+                onClick = { confirming = true },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Start new semester")
+            }
+
+            TextButton(onClick = onRemindLater) {
+                Text(
+                    "Remind me later",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }
@@ -164,6 +181,7 @@ private fun StartConfirmation(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
         title = { Text("Start new semester?") },
         text = {
             Text(
@@ -176,7 +194,8 @@ private fun StartConfirmation(
                         "cannot be recovered from Attendo after this. Export a semester record or " +
                         "a full backup first if you have not already."
                 },
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
             )
         },
         confirmButton = {
@@ -197,9 +216,14 @@ private fun NoticeDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
         title = { Text(if (notice.ok) "Done" else "That did not work") },
         text = {
-            Text(text = notice.message, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                text = notice.message,
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            )
         },
         confirmButton = {
             TextButton(onClick = onDismiss) { Text("OK") }
@@ -211,6 +235,7 @@ private fun NoticeDialog(
 private fun WorkingDialog(label: String) {
     AlertDialog(
         onDismissRequest = {},
+        containerColor = MaterialTheme.colorScheme.surface,
         text = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(20.dp))

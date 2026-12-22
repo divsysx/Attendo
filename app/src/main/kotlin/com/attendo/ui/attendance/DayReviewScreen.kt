@@ -33,7 +33,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -54,6 +56,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -68,6 +71,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -92,6 +99,7 @@ import com.attendo.ui.components.MarkSwatch
 import com.attendo.ui.components.UnitToggles
 import com.attendo.ui.components.tactilePressScale
 import com.attendo.ui.fullLabel
+import com.attendo.ui.hourLabel
 import com.attendo.ui.hours
 import com.attendo.ui.label
 import com.attendo.ui.longLabel
@@ -334,6 +342,7 @@ internal fun DaySummaryCard(
 ) {
     val day = state.day
     val haptics = LocalHapticFeedback.current
+    val reducedMotion = LocalReducedMotion.current
     val approveAllInteraction = remember { MutableInteractionSource() }
     val summary = when {
         day != null && !day.tally.isEmpty ->
@@ -375,7 +384,9 @@ internal fun DaySummaryCard(
                     Spacer(Modifier.height(12.dp))
                     Button(
                         onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            if (!reducedMotion) {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            }
                             onApproveAll()
                         },
                         interactionSource = approveAllInteraction,
@@ -525,19 +536,23 @@ internal fun SessionCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Text(
-                            text = code,
-                            style = CodeRailStyle.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                        )
-                        KindTag(row.kind)
-                        Spacer(Modifier.weight(1f))
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = code,
+                                style = CodeRailStyle.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                            )
+                            KindTag(row.kind)
+                        }
                         StatusPill(mark = mark, label = row.statusLabel())
                         Box {
                             IconButton(
                                 onClick = { menuOpen = true },
-                                modifier = Modifier.size(36.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.MoreVert,
@@ -587,7 +602,12 @@ internal fun SessionCard(
                         if (row.unitsPlanned > 1 && !cancelled && !isFuture) {
                             Surface(
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
                                     .clip(RoundedCornerShape(8.dp))
+                                    .semantics {
+                                        role = Role.Button
+                                        stateDescription = if (splitExpanded) "Expanded" else "Collapsed"
+                                    }
                                     .clickable { splitExpanded = !splitExpanded },
                                 shape = RoundedCornerShape(8.dp),
                                 color = if (splitExpanded) {
@@ -616,7 +636,7 @@ internal fun SessionCard(
                                         } else {
                                             Icons.Filled.KeyboardArrowDown
                                         },
-                                        contentDescription = if (splitExpanded) "Hide hour split" else "Split hours",
+                                        contentDescription = null,
                                         modifier = Modifier.size(16.dp),
                                     )
                                 }
@@ -693,11 +713,15 @@ internal fun SessionCard(
                     SegmentedSessionBar(
                         presentLabel = presentLabel,
                         onPresent = {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            if (!reducedMotion) {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            }
                             onApprove()
                         },
                         onAbsent = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (!reducedMotion) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
                             onAbsent()
                         },
                         onCancel = onCancel,
@@ -735,10 +759,11 @@ private fun SessionTimeRail(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
-            text = "%02d:00".format(startHour),
+            text = hourLabel(startHour),
             style = CodeRailStyle,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
+            softWrap = false,
         )
         Box(
             modifier = Modifier
@@ -749,10 +774,11 @@ private fun SessionTimeRail(
                 .background(spineColor),
         )
         Text(
-            text = "%02d:00".format(endHour),
+            text = hourLabel(endHour),
             style = CodeRailStyle,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
+            softWrap = false,
         )
     }
 }
@@ -768,16 +794,21 @@ private fun StatusPill(
         bands.containerFor(mark) to bands.contentFor(mark)
     }
     Surface(
-        shape = RoundedCornerShape(999.dp),
+        shape = RoundedCornerShape(8.dp),
         color = bg,
         contentColor = fg,
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-            maxLines = 1,
-            softWrap = false,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = FontWeight.SemiBold,
+                fontFeatureSettings = "tnum",
+            ),
+            maxLines = 2,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .widthIn(max = 112.dp)
+                .padding(horizontal = 8.dp, vertical = 3.dp),
         )
     }
 }
@@ -840,12 +871,13 @@ private fun SegmentedActionButton(
     val interactionSource = remember { MutableInteractionSource() }
     Surface(
         modifier = modifier
-            .heightIn(min = 44.dp)
+            .heightIn(min = 48.dp)
             .tactilePressScale(interactionSource)
             .clip(RoundedCornerShape(8.dp))
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
+                role = Role.Button,
                 onClick = onClick,
             ),
         shape = RoundedCornerShape(8.dp),
@@ -956,13 +988,16 @@ private fun DayDialogHost(
 
         DayDialog.MissedAll -> AlertDialog(
             onDismissRequest = onDismiss,
+            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("Miss the whole day?") },
             text = {
                 Text(
-                    "Every class still to be marked on ${state.date.shortLabel()} will be " +
+                    text = "Every class still to be marked on ${state.date.shortLabel()} will be " +
                         "recorded as missed. That's ${hours(state.unitsPending)} in all. They still " +
                         "count as held, so they lower your attendance.\n\n" +
                         "Classes you have already marked are left alone.",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
                 )
             },
             confirmButton = {
@@ -1055,12 +1090,16 @@ private fun CancelReasonDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
         title = { Text(title) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text(
                     text = body,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(4.dp))
@@ -1075,7 +1114,7 @@ private fun CancelReasonDialog(
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .clickable {
+                            .clickable(role = Role.Button) {
                                 if (reason == CancellationReason.OTHER) {
                                     otherSelected = true
                                 } else {
@@ -1150,9 +1189,10 @@ private fun ResizeDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
         title = { Text("How long did it run?") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 ChipChoice(
                     options = options,
                     selected = units,
@@ -1162,7 +1202,7 @@ private fun ResizeDialog(
                 Spacer(Modifier.height(12.dp))
                 Text(
                     text = TimeGrid.rangeLabel(row.startHour, units),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -1184,9 +1224,10 @@ private fun MoveHourDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
         title = { Text("Move to another hour") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 ChipChoice(
                     options = TimeGrid.startHours,
                     selected = hour,
@@ -1197,7 +1238,7 @@ private fun MoveHourDialog(
                 Spacer(Modifier.height(12.dp))
                 Text(
                     text = TimeGrid.rangeLabel(hour, row.unitsPlanned),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -1239,16 +1280,23 @@ private fun RescheduleDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
         title = { Text("Move to another day") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedButton(
                     onClick = { pickingDate = true },
-                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
                 ) {
                     Icon(AttendoIcons.CalendarMonth, contentDescription = null)
                     Spacer(Modifier.size(8.dp))
-                    Text(newDate.longLabel())
+                    Text(
+                        text = newDate.longLabel(),
+                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                    )
                 }
                 Spacer(Modifier.height(12.dp))
                 Text("Starts at", style = MaterialTheme.typography.labelMedium)
@@ -1299,15 +1347,18 @@ private fun NoteDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
         title = { Text("Note") },
         text = {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
-                label = { Text("Why this class was unusual") },
-                singleLine = false,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = { Text("Why this class was unusual") },
+                    singleLine = false,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         },
         confirmButton = {
             TextButton(onClick = { onConfirm(text.ifBlank { null }) }) { Text("Save") }
@@ -1330,9 +1381,10 @@ private fun AddExtraDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
         title = { Text("Add an extra class") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("Course", style = MaterialTheme.typography.labelMedium)
                 ChipChoice(
                     options = courses,

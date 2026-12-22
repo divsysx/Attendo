@@ -10,29 +10,34 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -40,9 +45,15 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.attendo.core.backup.AttendanceCsv
 import com.attendo.core.backup.BackupCodec
 import com.attendo.core.backup.BackupSummary
+import com.attendo.ui.components.AttendoPrimaryButton
+import com.attendo.ui.components.AttendoSecondaryButton
 import com.attendo.ui.components.AttendoTopBar
+import com.attendo.ui.components.GroupedTonalCard
+import com.attendo.ui.components.InternalRowDivider
 import com.attendo.ui.components.LoadingPane
+import com.attendo.ui.components.SectionHeaderWithInfo
 import com.attendo.ui.components.SectionLabel
+import com.attendo.ui.components.TonalAlertBanner
 import com.attendo.ui.classes
 import com.attendo.ui.courses
 import com.attendo.ui.display
@@ -170,14 +181,18 @@ fun BackupScreen(
     // only path that ever calls into the ViewModel for this.
     var confirmClearAll by remember { mutableStateOf(false) }
 
+    val listState = rememberLazyListState()
+    val scrolled by remember { derivedStateOf { listState.canScrollBackward } }
+
     Column(Modifier.fillMaxSize()) {
-        AttendoTopBar(title = "Data & backup", onBack = onBack)
+        AttendoTopBar(title = "Data & backup", onBack = onBack, showDivider = scrolled)
 
         if (!state.loaded) {
             LoadingPane()
         } else {
             BackupContent(
                 state = state,
+                listState = listState,
                 onExportBackup = { saveBackup.launch(viewModel.suggestedBackupFileName()) },
                 onImportBackup = { openBackup.launch(IMPORT_MIME_TYPES) },
                 onExportCsv = { saveCsv.launch(viewModel.suggestedCsvFileName()) },
@@ -194,8 +209,15 @@ fun BackupScreen(
     if (confirmAutomaticBackup) {
         AlertDialog(
             onDismissRequest = { confirmAutomaticBackup = false },
+            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text(AUTOMATIC_BACKUP_CONFIRM_TITLE) },
-            text = { Text(AUTOMATIC_BACKUP_CONFIRM_BODY, style = MaterialTheme.typography.bodyMedium) },
+            text = {
+                Text(
+                    text = AUTOMATIC_BACKUP_CONFIRM_BODY,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirmAutomaticBackup = false
@@ -214,8 +236,15 @@ fun BackupScreen(
     if (confirmClearAll) {
         AlertDialog(
             onDismissRequest = { confirmClearAll = false },
+            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text(CLEAR_ALL_CONFIRM_TITLE) },
-            text = { Text(CLEAR_ALL_CONFIRM_BODY, style = MaterialTheme.typography.bodyMedium) },
+            text = {
+                Text(
+                    text = CLEAR_ALL_CONFIRM_BODY,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirmClearAll = false
@@ -253,6 +282,7 @@ fun BackupScreen(
 @Composable
 private fun BackupContent(
     state: BackupUiState,
+    listState: LazyListState,
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
     onExportCsv: () -> Unit,
@@ -261,6 +291,7 @@ private fun BackupContent(
     onClearAllData: () -> Unit,
 ) {
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -269,136 +300,176 @@ private fun BackupContent(
         item {
             val current = state.current
             if (current == null) {
-                Note(
-                    text = "Attendo could not read its own data just now. Try leaving the screen " +
-                        "and coming back before exporting anything.",
-                    error = true,
-                )
+                TonalAlertBanner(
+                    accentColor = MaterialTheme.colorScheme.error,
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                ) {
+                    Text(
+                        text = "Attendo could not read its own data just now. Try leaving the screen " +
+                            "and coming back before exporting anything.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             } else {
-                Column {
-                    Fact("Courses", courseCount(current))
-                    Fact("Classes", classCount(current))
-                    Fact("Attendance", current.overallPercent.display())
-                    Fact("History", historyRange(current))
+                GroupedTonalCard {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Fact("Courses", courseCount(current))
+                        InternalRowDivider(insetStart = 0.dp)
+                        Fact("Classes", classCount(current))
+                        InternalRowDivider(insetStart = 0.dp)
+                        Fact("Attendance", current.overallPercent.display())
+                        InternalRowDivider(insetStart = 0.dp)
+                        Fact("History", historyRange(current))
+                    }
                 }
             }
         }
 
-        item { Divider() }
-
-        item { SectionLabel("Backup file") }
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onExportBackup, modifier = Modifier.fillMaxWidth()) {
-                    Text("Export backup")
-                }
-                OutlinedButton(onClick = onImportBackup, modifier = Modifier.fillMaxWidth()) {
-                    Text("Import backup")
-                }
-                Note(
-                    "One file with everything Attendo knows: every class and how much of it you " +
-                        "attended, every cancellation and what caused it, the classes that moved " +
-                        "and where they landed, timetable slots you have since stopped, the " +
-                        "semester dates, your holidays and your targets. Not just what today's " +
-                        "screen shows.",
-                )
-                Note(
+            SectionHeaderWithInfo(
+                title = "Backup file",
+                explanation = "One file with everything Attendo knows: every class and how much of it you " +
+                    "attended, every cancellation and what caused it, the classes that moved " +
+                    "and where they landed, timetable slots you have since stopped, the " +
+                    "semester dates, your holidays and your targets. Not just what today's " +
+                    "screen shows.\n\n" +
                     "Keep it somewhere that is not this phone, like a drive, or send it to " +
-                        "yourself. A backup that only exists on the phone you lose is not a " +
-                        "backup.",
-                )
+                    "yourself. A backup that only exists on the phone you lose is not a " +
+                    "backup.",
+            )
+        }
+        item {
+            GroupedTonalCard {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AttendoPrimaryButton(onClick = onExportBackup, modifier = Modifier.fillMaxWidth()) {
+                        Text("Export backup")
+                    }
+                    AttendoSecondaryButton(onClick = onImportBackup, modifier = Modifier.fillMaxWidth()) {
+                        Text("Import backup")
+                    }
+                }
             }
         }
 
-        item { Divider() }
-
-        item { SectionLabel("Spreadsheet") }
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onExportCsv, modifier = Modifier.fillMaxWidth()) {
-                    Text("Export attendance CSV")
+            SectionHeaderWithInfo(
+                title = "Spreadsheet",
+                explanation = "Each class is one row: date, course, kind, hours planned, hours " +
+                    "attended, status, and more. Use it in a spreadsheet, or hand it to " +
+                    "anyone who wants to check the record. It cannot be imported back: " +
+                    "flattening a semester into " +
+                    "rows loses which slot generated a class and which cancelled class a " +
+                    "moved one replaced, and a restore that guesses at those is worse " +
+                    "than no restore.",
+            )
+        }
+        item {
+            GroupedTonalCard {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    AttendoSecondaryButton(onClick = onExportCsv, modifier = Modifier.fillMaxWidth()) {
+                        Text("Export attendance CSV")
+                    }
                 }
-                Note(
-                    "Each class is one row: date, course, kind, hours planned, hours " +
-                        "attended, status, and more. Use it in a spreadsheet, or hand it to " +
-                        "anyone who wants to check the record. It cannot be imported back: " +
-                        "flattening a semester into " +
-                        "rows loses which slot generated a class and which cancelled class a " +
-                        "moved one replaced, and a restore that guesses at those is worse " +
-                        "than no restore.",
-                )
             }
         }
 
         if (state.canUndo) {
-            item { Divider() }
-            item { SectionLabel("Undo") }
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onUndo, modifier = Modifier.fillMaxWidth()) {
-                        Text("Restore previous data")
+                SectionHeaderWithInfo(
+                    title = "Undo",
+                    explanation = "A copy of what the last import replaced is still on this phone. " +
+                        "Putting it back consumes that copy, so this is one step backwards " +
+                        "rather than a switch between two sets of data.",
+                )
+            }
+            item {
+                GroupedTonalCard {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        AttendoSecondaryButton(onClick = onUndo, modifier = Modifier.fillMaxWidth()) {
+                            Text("Restore previous data")
+                        }
                     }
-                    Note(
-                        "A copy of what the last import replaced is still on this phone. " +
-                            "Putting it back consumes that copy, so this is one step backwards " +
-                            "rather than a switch between two sets of data.",
-                    )
                 }
             }
         }
 
-        item { Divider() }
-
-        item { SectionLabel("Moving to a new phone") }
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Step(1, "On the old phone: Export backup, and save the file somewhere the new one can reach.")
-                Step(2, "Install Attendo on the new phone and open it once.")
-                Step(3, "Import backup, check the preview against the old phone, then replace.")
-                Step(4, "Compare the attendance figure on both phones before you wipe the old one.")
-            }
+            SectionHeaderWithInfo(
+                title = "Moving to a new phone",
+                explanation = "1. On the old phone: Export backup, and save the file somewhere the new one can reach.\n" +
+                    "2. Install Attendo on the new phone and open it once.\n" +
+                    "3. Import backup, check the preview against the old phone, then replace.\n" +
+                    "4. Compare the attendance figure on both phones before you wipe the old one.",
+            )
         }
 
-        item { Divider() }
-
-        item { SectionLabel("Android's own backup") }
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
+            SectionHeaderWithInfo(
+                title = "Android's own backup",
+                explanation = "$AUTOMATIC_BACKUP_WHOSE_NOTE\n\n$ANDROID_RESTORE_HINT",
+            )
+        }
+        item {
+            GroupedTonalCard {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        text = AUTOMATIC_BACKUP_TITLE,
-                        style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Switch(
-                        checked = state.androidBackupEnabled,
-                        onCheckedChange = onAndroidBackupChecked,
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .toggleable(
+                                value = state.androidBackupEnabled,
+                                role = Role.Switch,
+                                onValueChange = onAndroidBackupChecked,
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = AUTOMATIC_BACKUP_TITLE,
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Switch(
+                            checked = state.androidBackupEnabled,
+                            onCheckedChange = null,
+                        )
+                    }
+                    Note(if (state.androidBackupEnabled) AUTOMATIC_BACKUP_ON_NOTE else AUTOMATIC_BACKUP_OFF_NOTE)
                 }
-                Note(if (state.androidBackupEnabled) AUTOMATIC_BACKUP_ON_NOTE else AUTOMATIC_BACKUP_OFF_NOTE)
-                Note(AUTOMATIC_BACKUP_WHOSE_NOTE)
-                Note(ANDROID_RESTORE_HINT)
             }
         }
 
-        item { Divider() }
-
-        item { SectionLabel("Clear all data") }
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = onClearAllData,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error,
-                    ),
-                ) {
-                    Text(CLEAR_ALL_BUTTON)
+            SectionHeaderWithInfo(
+                title = "Clear all data",
+                explanation = CLEAR_ALL_NOTE,
+            )
+        }
+        item {
+            GroupedTonalCard {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    OutlinedButton(
+                        onClick = onClearAllData,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error,
+                        ),
+                    ) {
+                        Text(CLEAR_ALL_BUTTON)
+                    }
                 }
-                Note(CLEAR_ALL_NOTE)
             }
         }
     }
@@ -422,6 +493,7 @@ private fun RestorePreviewDialog(
     val incoming = pending.summary
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
         title = { Text("Replace everything with this backup?") },
         text = {
             Column(
@@ -510,6 +582,7 @@ private fun NoticeDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
         title = { Text(if (notice.ok) "Done" else "That did not work") },
         text = {
             Column(
@@ -539,6 +612,7 @@ private fun NoticeDialog(
 private fun WorkingDialog(task: BackupTask) {
     AlertDialog(
         onDismissRequest = {},
+        containerColor = MaterialTheme.colorScheme.surface,
         text = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(20.dp))
@@ -564,7 +638,7 @@ private fun Fact(label: String, value: String) {
         )
         Text(
             text = value,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
             textAlign = TextAlign.End,
             modifier = Modifier.weight(1.3f),
         )
@@ -583,29 +657,6 @@ private fun Note(text: String, error: Boolean = false) {
             MaterialTheme.colorScheme.onSurfaceVariant
         },
     )
-}
-
-@Composable
-private fun Step(number: Int, text: String) {
-    Row(Modifier.fillMaxWidth()) {
-        Text(
-            text = "$number.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(20.dp),
-        )
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f),
-        )
-    }
-}
-
-@Composable
-private fun Divider() {
-    HorizontalDivider(Modifier.padding(top = 4.dp))
 }
 
 // ---- labels -----------------------------------------------------------------

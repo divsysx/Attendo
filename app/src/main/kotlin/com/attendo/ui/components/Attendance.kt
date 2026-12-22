@@ -15,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,15 +43,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -153,7 +158,7 @@ fun PercentHeadline(
             }
             Text(
                 text = if (tally.isEmpty) "Nothing held yet" else "${tally.unitsAttended} of ${hours(tally.unitsHeld)}",
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
                 modifier = Modifier
@@ -419,6 +424,7 @@ fun UnitToggles(
     disabledContainerColor: Color = MaterialTheme.colorScheme.surfaceVariant,
 ) {
     val haptics = LocalHapticFeedback.current
+    val reducedMotion = LocalReducedMotion.current
     FlowRow(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -441,19 +447,19 @@ fun UnitToggles(
             }
             Surface(
                 modifier = Modifier
-                    .heightIn(min = 44.dp)
+                    .heightIn(min = 48.dp)
                     .tactilePressScale(interactionSource)
-                    .semantics {
-                        role = Role.Checkbox
-                        selected = attended
-                    }
                     .clip(RoundedCornerShape(8.dp))
-                    .clickable(
+                    .toggleable(
+                        value = attended,
                         enabled = enabled,
+                        role = Role.Checkbox,
                         interactionSource = interactionSource,
                         indication = null,
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onValueChange = {
+                            if (!reducedMotion) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
                             onToggle(index)
                         },
                     ),
@@ -486,25 +492,53 @@ fun UnitToggles(
     }
 }
 
-/** A dot in a [DayMark]'s colour, for legends and list rows. */
+/** A dot in a [DayMark]'s colour with non-colour cues for greyscale legibility. */
 @Composable
 fun MarkSwatch(
     mark: DayMark,
     modifier: Modifier = Modifier,
     size: Dp = 10.dp,
 ) {
+    val outline = MaterialTheme.colorScheme.outline
+    val outlineVariant = MaterialTheme.colorScheme.outlineVariant
+    val cancelledStroke = bands.onCancelled.copy(alpha = 0.45f)
     Box(
         modifier = modifier
             .size(size)
             .clip(CircleShape)
-            .background(if (mark == DayMark.NO_CLASS) Color.Transparent else bands.fgOnSurfaceFor(mark))
-            .then(
-                if (mark == DayMark.NO_CLASS) {
-                    Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
-                } else {
-                    Modifier
+            .background(
+                when (mark) {
+                    DayMark.NO_CLASS -> Color.Transparent
+                    DayMark.NOT_COUNTED -> bands.notCounted
+                    DayMark.ALL_CANCELLED -> bands.cancelled
+                    else -> bands.fgOnSurfaceFor(mark)
+                },
+            )
+            .drawBehind {
+                when (mark) {
+                    DayMark.NO_CLASS -> drawCircle(
+                        color = outlineVariant,
+                        style = Stroke(width = 1.dp.toPx()),
+                    )
+
+                    DayMark.NOT_COUNTED -> drawCircle(
+                        color = outline,
+                        style = Stroke(
+                            width = 1.dp.toPx(),
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(3f, 2f), 0f),
+                        ),
+                    )
+
+                    DayMark.ALL_CANCELLED -> drawLine(
+                        color = cancelledStroke,
+                        start = Offset(0f, this.size.height),
+                        end = Offset(this.size.width, 0f),
+                        strokeWidth = 1.dp.toPx(),
+                    )
+
+                    else -> Unit
                 }
-            ),
+            },
     )
 }
 
@@ -517,7 +551,7 @@ fun BandLegend(
 ) {
     val shown = listOf(
         DayMark.FULL to "Full",
-        DayMark.PARTIAL to "Part",
+        DayMark.PARTIAL to "Partial",
         DayMark.ABSENT to "Missed",
         DayMark.AWAITING_REVIEW to "To mark",
         DayMark.ALL_CANCELLED to "Cancelled",
@@ -527,7 +561,7 @@ fun BandLegend(
     FlowRow(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         shown.forEach { (mark, label) ->
             Row(
@@ -537,8 +571,10 @@ fun BandLegend(
                 MarkSwatch(mark)
                 Text(
                     text = "$label ${grid.countOf(mark)}",
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
         }
@@ -612,11 +648,64 @@ private fun DayCell(
     } else {
         bands.contentFor(mark)
     }
+    val cancelledHairline = bands.onCancelled.copy(alpha = 0.25f)
+    val notCountedBorder = MaterialTheme.colorScheme.outline
+    val markLabel = when (mark) {
+        DayMark.FULL -> "Full attendance"
+        DayMark.PARTIAL -> "Partial attendance"
+        DayMark.ABSENT -> "Missed"
+        DayMark.AWAITING_REVIEW -> "Awaiting review"
+        DayMark.ALL_CANCELLED -> "All cancelled"
+        DayMark.NOT_COUNTED -> "Not counted"
+        DayMark.NO_CLASS -> "No class"
+    }
+    val monthLabel = date.month.name.lowercase().replaceFirstChar(Char::uppercase)
+
     Box(
         modifier = modifier
             .aspectRatio(1f)
             .clip(RoundedCornerShape(6.dp))
             .background(container)
+            .drawBehind {
+                when (mark) {
+                    DayMark.ALL_CANCELLED -> {
+                        // 45° diagonal hairline wash so cancelled days stay distinct from
+                        // NOT_COUNTED and NO_CLASS in greyscale.
+                        val step = 7.dp.toPx()
+                        val stroke = 1.dp.toPx()
+                        var offset = -size.height
+                        while (offset < size.width) {
+                            drawLine(
+                                color = cancelledHairline,
+                                start = Offset(offset, size.height),
+                                end = Offset(offset + size.height, 0f),
+                                strokeWidth = stroke,
+                            )
+                            offset += step
+                        }
+                    }
+
+                    DayMark.NOT_COUNTED -> {
+                        val strokePx = 1.dp.toPx()
+                        val radius = 6.dp.toPx()
+                        drawRoundRect(
+                            color = notCountedBorder,
+                            topLeft = Offset(strokePx / 2f, strokePx / 2f),
+                            size = Size(size.width - strokePx, size.height - strokePx),
+                            cornerRadius = CornerRadius(radius, radius),
+                            style = Stroke(
+                                width = strokePx,
+                                pathEffect = PathEffect.dashPathEffect(
+                                    floatArrayOf(4.dp.toPx(), 3.dp.toPx()),
+                                    0f,
+                                ),
+                            ),
+                        )
+                    }
+
+                    else -> Unit
+                }
+            }
             .then(
                 when {
                     isSelected -> Modifier.border(
@@ -632,12 +721,18 @@ private fun DayCell(
                     else -> Modifier
                 }
             )
+            .semantics {
+                role = Role.Button
+                selected = isSelected
+                contentDescription = "${date.dayOfMonth} $monthLabel, $markLabel" +
+                    if (pending) ", awaiting review" else ""
+            }
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = date.dayOfMonth.toString(),
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
             fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
             color = content,
         )
@@ -649,6 +744,15 @@ private fun DayCell(
                     .size(4.dp)
                     .clip(CircleShape)
                     .background(bands.pendingFg),
+            )
+        } else if (mark == DayMark.PARTIAL) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 2.dp)
+                    .size(width = 10.dp, height = 2.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(bands.partialFg),
             )
         }
     }

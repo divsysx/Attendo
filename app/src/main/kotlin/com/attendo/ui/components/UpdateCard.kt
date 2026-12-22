@@ -2,18 +2,17 @@ package com.attendo.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.attendo.core.update.ReleaseNotes
@@ -80,12 +79,14 @@ internal fun UpdateCard(
 /** The card's shared frame: a release is named at the top, its state below. */
 @Composable
 private fun UpdateCardFrame(manifest: UpdateManifest, modifier: Modifier, body: @Composable () -> Unit) {
-    Column(modifier) {
-        Text(
-            text = "Attendo ${manifest.versionName}",
-            style = MaterialTheme.typography.titleMedium,
-        )
-        body()
+    GroupedTonalCard(modifier = modifier) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = "Attendo ${manifest.versionName}",
+                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+            )
+            body()
+        }
     }
 }
 
@@ -93,7 +94,7 @@ private fun UpdateCardFrame(manifest: UpdateManifest, modifier: Modifier, body: 
 private fun AvailableBody(manifest: UpdateManifest, onDownload: () -> Unit, onDismiss: () -> Unit) {
     WhatsNew(manifest)
     ActionRow {
-        Button(onClick = onDownload) { Text("Download") }
+        AttendoPrimaryButton(onClick = onDownload) { Text("Download") }
         TextButton(onClick = onDismiss) { Text("Not now") }
     }
 }
@@ -106,7 +107,7 @@ private fun DownloadingBody(state: UpdateState.Downloading, onCancel: () -> Unit
     }
     Text(
         text = label,
-        style = MaterialTheme.typography.bodyMedium,
+        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     Spacer(Modifier.height(8.dp))
@@ -129,7 +130,7 @@ private fun DownloadFailedBody(onRetry: () -> Unit, onDismiss: () -> Unit) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     ActionRow {
-        Button(onClick = onRetry) { Text("Try again") }
+        AttendoPrimaryButton(onClick = onRetry) { Text("Try again") }
         TextButton(onClick = onDismiss) { Text("Not now") }
     }
 }
@@ -142,7 +143,7 @@ private fun VerificationFailedBody(onRetry: () -> Unit, onDismiss: () -> Unit) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     ActionRow {
-        Button(onClick = onRetry) { Text("Try again") }
+        AttendoPrimaryButton(onClick = onRetry) { Text("Try again") }
         TextButton(onClick = onDismiss) { Text("Not now") }
     }
 }
@@ -154,7 +155,7 @@ private fun ReadyToInstallBody(onInstall: () -> Unit) {
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-    ActionRow { Button(onClick = onInstall) { Text("Install") } }
+    ActionRow { AttendoPrimaryButton(onClick = onInstall) { Text("Install") } }
 }
 
 @Composable
@@ -194,14 +195,15 @@ private fun WhatsNew(manifest: UpdateManifest) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ActionRow(actions: @Composable () -> Unit) {
-    Row(
+    FlowRow(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 8.dp),
+            .padding(top = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         actions()
     }

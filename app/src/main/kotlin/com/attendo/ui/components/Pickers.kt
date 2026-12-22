@@ -6,29 +6,40 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import com.attendo.core.model.Percent
 import java.time.Instant
@@ -59,29 +70,177 @@ fun <T> ChipChoice(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         options.forEach { option ->
+            val isSelected = option == selected
             FilterChip(
-                selected = option == selected,
+                selected = isSelected,
                 onClick = { onSelect(option) },
                 enabled = enabled(option),
-                label = { Text(label(option)) },
+                shape = RoundedCornerShape(8.dp),
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    labelColor = MaterialTheme.colorScheme.onSurface,
+                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary,
+                ),
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = enabled(option),
+                    selected = isSelected,
+                    borderColor = MaterialTheme.colorScheme.outlineVariant,
+                    borderWidth = 0.5.dp,
+                ),
+                label = {
+                    Text(
+                        text = label(option),
+                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                    )
+                },
             )
         }
     }
 }
 
 /**
- * The whole-percentage control: a field to type one, a slider to drag one.
+ * Pure input-state machine for [PercentPicker].
  *
- * This is the only way a target is set anywhere in the app — the Settings default, the
- * Attendance Targets screen, a single course — because a student who has learnt what it
- * looks like on one screen should not have to learn a second shape for the same decision.
+ * Owns [TextFieldValue] directly so every keystroke lands with its exact [TextRange] selection
+ * and IME composition intact. Tracks [lastExternalBp] and [pendingEmittedBps] so lagging
+ * asynchronous `StateFlow` echoes never overwrite in-progress typing (`"75."`, `"75.0"`, `"75.5"`)
+ * or snap the cursor backwards, while genuine external updates (slider drags, loading a different
+ * course) still resync the field cleanly.
+ */
+internal data class PercentPickerFieldState(
+    val field: TextFieldValue,
+    val lastExternalBp: Int,
+    val pendingEmittedBps: List<Int> = emptyList(),
+) {
+    fun onValueChange(proposed: TextFieldValue): Pair<PercentPickerFieldState, Percent?> {
+        if (proposed.text == field.text) {
+            return copy(field = proposed) to null
+        }
+
+        val typed = proposed.text
+        if (typed.isEmpty()) {
+            return copy(field = proposed) to null
+        }
+
+        val hasOnlyDigitsAndOneDot =
+            typed.all { it in '0'..'9' || it == '.' } && typed.count { it == '.' } <= 1
+        if (!hasOnlyDigitsAndOneDot || typed.length > MAX_INPUT_LENGTH) {
+            return this to null
+        }
+
+        val dotIdx = typed.indexOf('.')
+        if (dotIdx >= 0 && typed.length - dotIdx - 1 > MAX_DECIMAL_DIGITS) {
+            return this to null
+        }
+
+        if (typed.endsWith('.')) {
+            val whole = typed.dropLast(1)
+            val wholeInt = whole.toIntOrNull()
+            return if (whole.isNotEmpty() && whole.length <= 3 && wholeInt != null && wholeInt in 0..Percent.MAX_WHOLE_PERCENT) {
+                copy(field = proposed) to null
+            } else {
+                this to null
+            }
+        }
+
+        val parsed = Percent.parseInput(typed) ?: return this to null
+        return copy(
+            field = proposed,
+            pendingEmittedBps = recordPending(parsed.basisPoints),
+        ) to parsed
+    }
+
+    fun onSliderChange(dragged: Float): Pair<PercentPickerFieldState, Percent?> {
+        val chosen = dragged.roundToInt().coerceIn(0, Percent.MAX_WHOLE_PERCENT)
+        val parsed = Percent.ofWholePercent(chosen) ?: return this to null
+        val formatted = chosen.toString()
+        return copy(
+            field = TextFieldValue(formatted, TextRange(formatted.length)),
+            pendingEmittedBps = recordPending(parsed.basisPoints),
+        ) to parsed
+    }
+
+    fun syncExternalValue(external: Percent): PercentPickerFieldState {
+        if (external.basisPoints == lastExternalBp) {
+            return this
+        }
+        if (Percent.parseInput(field.text) == external) {
+            val matchIdx = pendingEmittedBps.indexOf(external.basisPoints)
+            val remaining = if (matchIdx >= 0) pendingEmittedBps.drop(matchIdx + 1) else emptyList()
+            return copy(
+                lastExternalBp = external.basisPoints,
+                pendingEmittedBps = remaining,
+            )
+        }
+        val pendingIdx = pendingEmittedBps.indexOf(external.basisPoints)
+        if (pendingIdx >= 0) {
+            return copy(
+                lastExternalBp = external.basisPoints,
+                pendingEmittedBps = pendingEmittedBps.drop(pendingIdx + 1),
+            )
+        }
+        val formatted = external.format(2)
+        return PercentPickerFieldState(
+            field = TextFieldValue(formatted, TextRange(formatted.length)),
+            lastExternalBp = external.basisPoints,
+            pendingEmittedBps = emptyList(),
+        )
+    }
+
+    private fun recordPending(bp: Int): List<Int> {
+        val latest = pendingEmittedBps.lastOrNull() ?: lastExternalBp
+        return if (bp == latest) pendingEmittedBps else (pendingEmittedBps + bp).takeLast(MAX_PENDING_ECHOES)
+    }
+
+    companion object {
+        private const val MAX_INPUT_LENGTH = 6 // "100.00"
+        private const val MAX_DECIMAL_DIGITS = 2
+        private const val MAX_PENDING_ECHOES = 16
+
+        fun initial(value: Percent): PercentPickerFieldState {
+            val formatted = value.format(2)
+            return PercentPickerFieldState(
+                field = TextFieldValue(formatted, TextRange(formatted.length)),
+                lastExternalBp = value.basisPoints,
+            )
+        }
+
+        val Saver: Saver<PercentPickerFieldState, Any> = listSaver(
+            save = { state ->
+                listOf(
+                    state.field.text,
+                    state.field.selection.start,
+                    state.field.selection.end,
+                    state.lastExternalBp,
+                )
+            },
+            restore = { saved ->
+                val text = saved[0] as String
+                val start = (saved[1] as Int).coerceIn(0, text.length)
+                val end = (saved[2] as Int).coerceIn(0, text.length)
+                val lastExternalBp = saved[3] as Int
+                PercentPickerFieldState(
+                    field = TextFieldValue(text, TextRange(start, end)),
+                    lastExternalBp = lastExternalBp,
+                )
+            },
+        )
+    }
+}
+
+/**
+ * The target-percentage control: a decimal field (up to 2 decimal places) paired with a
+ * whole-percentage slider.
  *
- * The stored value and the value these controls offer are deliberately not the same thing.
- * A target of 72.5% can only have arrived from an earlier build or a restored backup, and
- * rounding it to 73 so the slider would agree would be editing the student's data to suit
- * the widget. So the controls sit at the nearest whole percentage, the exact figure is
- * printed underneath when the two disagree, and **nothing is written until the student
- * actually chooses a value** — opening a screen must never change what it displays.
+ * This is the only way a target is set anywhere in the app — Attendance Targets, Course
+ * Editor, and Course Detail — because a student who has learnt what it looks like on one
+ * screen should not have to learn a second shape for the same decision.
+ *
+ * Typing parses through [Percent.parseInput] in exact integer basis points (`0`..`100`,
+ * up to 2 decimals). Dragging the slider snaps cleanly to whole percentages without
+ * disturbing an existing decimal target unless the student actually drags or types.
  */
 @Composable
 fun PercentPicker(
@@ -90,17 +249,12 @@ fun PercentPicker(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    val isWhole = value.basisPoints % Percent.BP_PER_PERCENT == 0
-    val atWhole = value.asDouble.roundToInt().coerceIn(0, Percent.MAX_WHOLE_PERCENT)
+    var state by rememberSaveable(stateSaver = PercentPickerFieldState.Saver) {
+        mutableStateOf(PercentPickerFieldState.initial(value))
+    }
 
-    // The field's text, owned here so a keystroke is never answered by a re-emission of the
-    // value it just produced. Re-seeded only when the value changes from *outside* this
-    // control — a bulk apply, or a different course — which is what `lastEmitted` tracks.
-    var text by rememberSaveable { mutableStateOf(atWhole.toString()) }
-    var lastEmitted by rememberSaveable { mutableStateOf(atWhole) }
-    if (atWhole != lastEmitted) {
-        lastEmitted = atWhole
-        text = atWhole.toString()
+    LaunchedEffect(value.basisPoints) {
+        state = state.syncExternalValue(value)
     }
 
     Column(modifier = modifier.fillMaxWidth()) {
@@ -110,52 +264,41 @@ fun PercentPicker(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             OutlinedTextField(
-                value = text,
-                onValueChange = { typed ->
-                    // Whole numbers only. Rejecting rather than stripping keeps the field
-                    // showing exactly what was typed: someone reaching for "72.5" sees the
-                    // "." simply not appear, which is a clearer answer than watching it get
-                    // turned into "725".
-                    if (typed.length <= 3 && typed.all(Char::isDigit)) {
-                        text = typed
-                        typed.toIntOrNull()
-                            ?.let(Percent::ofWholePercent)
-                            ?.let { chosen ->
-                                lastEmitted = chosen.asDouble.roundToInt()
-                                onSelect(chosen)
-                            }
-                    }
+                value = state.field,
+                onValueChange = { proposed ->
+                    val (next, emitted) = state.onValueChange(proposed)
+                    state = next
+                    emitted?.let(onSelect)
                 },
                 enabled = enabled,
                 singleLine = true,
+                textStyle = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
                 label = { Text("Target") },
                 suffix = { Text("%") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.width(124.dp),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.widthIn(min = 124.dp, max = 148.dp),
             )
             Slider(
-                value = atWhole.toFloat(),
+                value = value.asDouble.toFloat().coerceIn(0f, Percent.MAX_WHOLE_PERCENT.toFloat()),
                 onValueChange = { dragged ->
-                    val chosen = dragged.roundToInt().coerceIn(0, Percent.MAX_WHOLE_PERCENT)
-                    text = chosen.toString()
-                    lastEmitted = chosen
-                    Percent.ofWholePercent(chosen)?.let(onSelect)
+                    val (next, emitted) = state.onSliderChange(dragged)
+                    state = next
+                    emitted?.let(onSelect)
                 },
                 valueRange = 0f..Percent.MAX_WHOLE_PERCENT.toFloat(),
-                // 101 stopping places, so the slider can only ever land on a whole percent.
+                // 101 stopping places, so the slider snaps cleanly to whole percentages on drag.
                 steps = Percent.MAX_WHOLE_PERCENT - 1,
                 enabled = enabled,
-                modifier = Modifier.weight(1f),
-            )
-        }
-        if (!isWhole) {
-            Text(
-                text = "Set to ${value.format()}%. An earlier version could store a " +
-                    "fraction; it stays at ${value.format()}% unless you choose a whole " +
-                    "percentage above.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp),
+                colors = SliderDefaults.colors(
+                    thumbColor = MaterialTheme.colorScheme.primary,
+                    activeTrackColor = MaterialTheme.colorScheme.primary,
+                    inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+                    activeTickColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.25f),
+                    inactiveTickColor = MaterialTheme.colorScheme.outlineVariant,
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { contentDescription = "Target percentage slider" },
             )
         }
     }
@@ -191,8 +334,13 @@ fun AttendoDatePickerDialog(
         selectableDates = limits,
     )
 
+    val pickerColors = DatePickerDefaults.colors(
+        containerColor = MaterialTheme.colorScheme.surface,
+    )
+
     DatePickerDialog(
         onDismissRequest = onDismiss,
+        colors = pickerColors,
         confirmButton = {
             TextButton(
                 onClick = {
@@ -208,7 +356,7 @@ fun AttendoDatePickerDialog(
             TextButton(onClick = onDismiss) { Text("Cancel") }
         },
     ) {
-        DatePicker(state = pickerState)
+        DatePicker(state = pickerState, colors = pickerColors)
     }
 }
 

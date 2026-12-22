@@ -42,6 +42,11 @@ data class Appearance(
      * says — the switch is a preference, not a promise.
      */
     val dynamicColors: Boolean = true,
+    /**
+     * Whether passive educational prose in Settings and sub-pages starts expanded by default.
+     * Off by default so repeat users see crisp Title + 1-line state + `ⓘ` disclosure triggers.
+     */
+    val showDetailedExplanations: Boolean = false,
 )
 
 /**
@@ -73,12 +78,18 @@ class AppearanceStore(context: Context) {
         _appearance.value = read()
     }
 
+    fun setShowDetailedExplanations(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SHOW_DETAILED_EXPLANATIONS, enabled).apply()
+        _appearance.value = read()
+    }
+
     /** An unrecognised theme name reads as System default: the setting must never crash. */
     private fun read(): Appearance = Appearance(
         theme = prefs.getString(KEY_THEME, null)
             ?.let { name -> ThemePreference.entries.firstOrNull { it.name == name } }
             ?: ThemePreference.SYSTEM,
         dynamicColors = prefs.getBoolean(KEY_DYNAMIC_COLORS, true),
+        showDetailedExplanations = prefs.getBoolean(KEY_SHOW_DETAILED_EXPLANATIONS, false),
     )
 
     companion object {
@@ -87,5 +98,6 @@ class AppearanceStore(context: Context) {
 
         private const val KEY_THEME = "theme"
         private const val KEY_DYNAMIC_COLORS = "dynamic_colors"
+        private const val KEY_SHOW_DETAILED_EXPLANATIONS = "show_detailed_explanations"
     }
 }

@@ -37,9 +37,9 @@ fun ClassSession.statusLabel(): String = when {
     else -> "$unitsAttended of ${hours(unitsPlanned)}"
 }
 
-/** "Cancelled", "Holiday", "Moved" — why a session does not count. */
+/** "Faculty cancelled", "Holiday", "Moved", "Cancelled" — why a session does not count. */
 fun CancellationReason?.label(): String = when (this) {
-    CancellationReason.FACULTY_CANCELLED -> "Cancelled"
+    CancellationReason.FACULTY_CANCELLED -> "Faculty cancelled"
     CancellationReason.HOLIDAY -> "Holiday"
     CancellationReason.RESCHEDULED -> "Moved"
     CancellationReason.OTHER, null -> "Cancelled"

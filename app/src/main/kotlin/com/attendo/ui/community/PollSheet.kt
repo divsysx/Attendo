@@ -5,13 +5,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -28,9 +31,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.attendo.core.community.CommunityRules
+import com.attendo.ui.components.AttendoPrimaryButton
 
 /**
  * The poll composer — the question, two to four answers, nothing else.
@@ -78,10 +83,14 @@ fun PollSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .imePadding()
                 .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -103,7 +112,10 @@ fun PollSheet(
                 },
                 label = { Text("Question") },
                 supportingText = {
-                    Text("${question.length} / ${CommunityRules.QUESTION_MAX_CHARS}")
+                    Text(
+                        text = "${question.length} / ${CommunityRules.QUESTION_MAX_CHARS}",
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    )
                 },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
@@ -113,7 +125,7 @@ fun PollSheet(
             // asking: an empty option is simply not offered, exactly as a blank answer
             // is not one.
             options.forEachIndexed { index, option ->
-                Row {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
                         value = option,
                         onValueChange = { edit ->
@@ -171,7 +183,7 @@ fun PollSheet(
 
             // The same stacked, full-width actions as the report sheet: one primary with a
             // thumb-sized target, and Cancel as the quiet alternative.
-            Button(
+            AttendoPrimaryButton(
                 enabled = !sending,
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {

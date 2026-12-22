@@ -1,5 +1,7 @@
 package com.attendo.ui.settings
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -54,11 +56,13 @@ fun RemovedAccountNotice(
     AlertDialog(
         onDismissRequest = viewModel::dismiss,
         modifier = modifier,
+        containerColor = MaterialTheme.colorScheme.surface,
         title = { Text(REMOVED_ACCOUNT_DIALOG_TITLE) },
         text = {
             Text(
                 text = accountRemovedExplanation(),
                 style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.verticalScroll(rememberScrollState()),
             )
         },
         confirmButton = {

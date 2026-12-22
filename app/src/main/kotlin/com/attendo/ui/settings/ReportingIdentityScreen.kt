@@ -10,24 +10,23 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -37,7 +36,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -45,8 +43,13 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.attendo.data.community.AtidCodec
+import com.attendo.ui.components.AttendoPrimaryButton
+import com.attendo.ui.components.AttendoSecondaryButton
 import com.attendo.ui.components.AttendoTopBar
+import com.attendo.ui.components.GroupedTonalCard
+import com.attendo.ui.components.SectionHeaderWithInfo
 import com.attendo.ui.components.SectionLabel
+import com.attendo.ui.components.TonalAlertBanner
 import com.attendo.ui.localLabel
 import java.time.Duration
 import java.time.Instant
@@ -182,15 +185,20 @@ fun ReportingIdentityScreen(
         ActivityResultContracts.OpenDocument(),
     ) { source -> if (source != null) passphraseFor = PassphraseRequest.Import(source) }
 
+    val listState = rememberLazyListState()
+    val scrolled by remember { derivedStateOf { listState.canScrollBackward } }
+
     Column(Modifier.fillMaxSize()) {
         AttendoTopBar(
             title = "Reporting identity",
             subtitle = "Move or restore your anonymous reporting ID",
             onBack = onBack,
+            showDivider = scrolled,
         )
 
         IdentityContent(
             state = state,
+            listState = listState,
             onRetryStatus = viewModel::refreshStatus,
             onExport = { confirmExport = true },
             onImport = { confirmImport = true },
@@ -203,6 +211,7 @@ fun ReportingIdentityScreen(
     if (confirmExport) {
         AlertDialog(
             onDismissRequest = { confirmExport = false },
+            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("Export an identity file?") },
             text = {
                 Text(
@@ -226,6 +235,7 @@ fun ReportingIdentityScreen(
     if (confirmImport) {
         AlertDialog(
             onDismissRequest = { confirmImport = false },
+            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("Import an identity file?") },
             text = {
                 Text(
@@ -273,6 +283,7 @@ fun ReportingIdentityScreen(
     state.pendingReplacement?.let { source ->
         AlertDialog(
             onDismissRequest = viewModel::cancelReplacement,
+            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("Replace this phone's identity?") },
             text = {
                 Text(
@@ -297,6 +308,7 @@ fun ReportingIdentityScreen(
     if (confirmApprove) {
         AlertDialog(
             onDismissRequest = { confirmApprove = false },
+            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("Let the identity move now?") },
             text = {
                 Text(
@@ -308,6 +320,7 @@ fun ReportingIdentityScreen(
                         "same way: export an identity file on the other phone and " +
                         "import it here.",
                     style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
                 )
             },
             confirmButton = {
@@ -325,6 +338,7 @@ fun ReportingIdentityScreen(
     if (confirmStartFresh) {
         AlertDialog(
             onDismissRequest = { confirmStartFresh = false },
+            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("Start a fresh reporting identity?") },
             text = {
                 Text(
@@ -333,6 +347,7 @@ fun ReportingIdentityScreen(
                         "The moved identity stays on the other phone, and your attendance " +
                         "and courses here are untouched.",
                     style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
                 )
             },
             confirmButton = {
@@ -350,6 +365,7 @@ fun ReportingIdentityScreen(
     state.working?.let { label ->
         AlertDialog(
             onDismissRequest = {},
+            containerColor = MaterialTheme.colorScheme.surface,
             text = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(20.dp))
@@ -364,6 +380,7 @@ fun ReportingIdentityScreen(
     state.notice?.let { notice ->
         AlertDialog(
             onDismissRequest = viewModel::dismissNotice,
+            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text(notice.title) },
             text = {
                 Column(
@@ -406,6 +423,7 @@ private sealed interface PassphraseRequest {
 @Composable
 private fun IdentityContent(
     state: ReportingIdentityUiState,
+    listState: LazyListState,
     onRetryStatus: () -> Unit,
     onExport: () -> Unit,
     onImport: () -> Unit,
@@ -414,6 +432,7 @@ private fun IdentityContent(
     onStartFresh: () -> Unit,
 ) {
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -423,83 +442,113 @@ private fun IdentityContent(
         // banner's question moot.
         if (!state.available) {
             item {
-                Text(
-                    text = "Not available on this install. Moving a reporting identity " +
-                        "needs the community service, which this build is not " +
-                        "configured for.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                GroupedTonalCard {
+                    Text(
+                        text = "Not available on this install. Moving a reporting identity " +
+                            "needs the community service, which this build is not " +
+                            "configured for.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
             }
         } else {
             if (state.superseded) {
                 item { SectionLabel("This identity has moved") }
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Warning(
-                            "Your reporting identity has moved to another phone. Every " +
+                    TonalAlertBanner(
+                        accentColor = MaterialTheme.colorScheme.error,
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    ) {
+                        Text(
+                            text = "Your reporting identity has moved to another phone. Every " +
                                 "report and poll it made now belongs there, and this " +
                                 "phone can no longer report, vote or ask polls as that " +
                                 "identity.",
-                        )
-                        Text(
-                            text = "There is no undo. Getting the identity back means " +
-                                "moving it again, in the other direction: export an " +
-                                "identity file on the phone that now holds it, and import " +
-                                "that file here. The identity then leaves that phone, and " +
-                                "anything reported there in the meantime comes with it. " +
-                                "Or start over with a fresh identity below. Nothing else " +
-                                "on this phone is affected.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Button(onClick = onStartFresh, modifier = Modifier.fillMaxWidth()) {
-                            Text("Start fresh")
+                    }
+                }
+                item {
+                    GroupedTonalCard {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = "There is no undo. Getting the identity back means " +
+                                    "moving it again, in the other direction: export an " +
+                                    "identity file on the phone that now holds it, and import " +
+                                    "that file here. The identity then leaves that phone, and " +
+                                    "anything reported there in the meantime comes with it. " +
+                                    "Or start over with a fresh identity below. Nothing else " +
+                                    "on this phone is affected.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            AttendoPrimaryButton(onClick = onStartFresh, modifier = Modifier.fillMaxWidth()) {
+                                Text("Start fresh")
+                            }
                         }
                     }
                 }
-                item { Divider() }
             } else if (state.transferPending) {
                 item { SectionLabel("A move is waiting on you") }
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Warning(
-                            "Another phone is trying to take over your reporting " +
+                    TonalAlertBanner(
+                        accentColor = MaterialTheme.colorScheme.error,
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    ) {
+                        Text(
+                            text = "Another phone is trying to take over your reporting " +
                                 "identity. If that wasn't you, keep it here. If it was " +
                                 "you moving to a new phone, you can let it move now " +
                                 "instead of waiting.",
+                            style = MaterialTheme.typography.bodySmall,
                         )
-                        state.transferClaimDeadline?.let { deadline ->
-                            DeadlineLine(
-                                lead = "Nothing moves without your answer until",
-                                deadline = deadline,
-                                tail = "After that, the other phone can finish the " +
-                                    "move on its own.",
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = onKeep, modifier = Modifier.weight(1f)) {
+                    }
+                }
+                item {
+                    GroupedTonalCard {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            state.transferClaimDeadline?.let { deadline ->
+                                DeadlineLine(
+                                    lead = "Nothing moves without your answer until",
+                                    deadline = deadline,
+                                    tail = "After that, the other phone can finish the " +
+                                        "move on its own.",
+                                )
+                            }
+                            AttendoPrimaryButton(onClick = onKeep, modifier = Modifier.fillMaxWidth()) {
                                 Text("Keep it on this phone")
                             }
-                            OutlinedButton(onClick = onLetItMove, modifier = Modifier.weight(1f)) {
+                            AttendoSecondaryButton(onClick = onLetItMove, modifier = Modifier.fillMaxWidth()) {
                                 Text("Let it move now")
                             }
                         }
                     }
                 }
-                item { Divider() }
             } else if (state.loaded && !state.statusKnown) {
                 item {
-                    Text(
-                        text = "Couldn't check where this identity stands. The server " +
-                            "could not be reached.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    TextButton(onClick = onRetryStatus) { Text("Try again") }
+                    TonalAlertBanner(
+                        accentColor = MaterialTheme.colorScheme.error,
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    ) {
+                        Text(
+                            text = "Couldn't check where this identity stands. The server " +
+                                "could not be reached.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        TextButton(onClick = onRetryStatus) { Text("Try again") }
+                    }
                 }
-                item { Divider() }
             }
 
             // This phone as the claimant: it reached for an identity file, the claim
@@ -511,9 +560,14 @@ private fun IdentityContent(
             if (state.claimPending) {
                 item { SectionLabel("A move is waiting on the old phone") }
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (state.claimReplacesIdentity) {
-                            Warning(
+                    val isReplace = state.claimReplacesIdentity
+                    TonalAlertBanner(
+                        accentColor = if (isReplace) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        containerColor = if (isReplace) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = if (isReplace) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
+                    ) {
+                        Text(
+                            text = if (isReplace) {
                                 "This phone is taking over the identity from an identity " +
                                     "file, replacing its own. The old phone can cancel " +
                                     "until the time below. Until the move is decided, this " +
@@ -523,96 +577,102 @@ private fun IdentityContent(
                                     "move completes, this phone's own identity, everything " +
                                     "it reported and its reputation, is permanently " +
                                     "deleted. If the move is cancelled, this phone's " +
-                                    "identity is exactly as it was.",
-                            )
-                        } else {
-                            Text(
-                                text = "This phone has claimed an identity from an identity " +
+                                    "identity is exactly as it was."
+                            } else {
+                                "This phone has claimed an identity from an identity " +
                                     "file and is waiting out the window. The old phone " +
-                                    "can still cancel.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                                    "can still cancel."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+                state.claimDeadline?.let { deadline ->
+                    item {
+                        GroupedTonalCard {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                DeadlineLine(
+                                    lead = "The old phone can cancel until",
+                                    deadline = deadline,
+                                    tail = "After that, importing the same file again here " +
+                                        "finishes the move.",
+                                )
+                            }
                         }
-                        state.claimDeadline?.let { deadline ->
-                            DeadlineLine(
-                                lead = "The old phone can cancel until",
-                                deadline = deadline,
-                                tail = "After that, importing the same file again here " +
-                                    "finishes the move.",
-                            )
+                    }
+                }
+            }
+
+            item {
+                TonalAlertBanner(
+                    accentColor = MaterialTheme.colorScheme.error,
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                ) {
+                    Text(
+                        text = IDENTITY_FILE_WARNING,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+
+            item {
+                SectionHeaderWithInfo(
+                    title = "Export",
+                    explanation = "You choose a passphrase, and Attendo writes an encrypted " +
+                        ".atid file to a place you pick. The code inside works for 3 " +
+                        "days and can move the identity once; exporting again makes a " +
+                        "fresh one. Up to 3 files a day.",
+                )
+            }
+            item {
+                GroupedTonalCard {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        AttendoPrimaryButton(onClick = onExport, modifier = Modifier.fillMaxWidth()) {
+                            Text("Export identity file")
                         }
                     }
                 }
-                item { Divider() }
             }
 
-            item { SectionLabel("What this file is") }
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Your reports are filed under an anonymous ID created on " +
-                            "this phone. An identity file can move that ID, and every " +
-                            "report, poll and bit of reputation it has earned, to another " +
-                            "phone. It is the only way to do it: the ID is never in a " +
-                            "normal backup, never sent anywhere on its own, and never " +
-                            "written down anywhere on this phone.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Warning(IDENTITY_FILE_WARNING)
-                }
+                SectionHeaderWithInfo(
+                    title = "Import",
+                    explanation = "Pick an identity file from the other phone and give its " +
+                        "passphrase. The move starts a 24-hour window in which the " +
+                        "old phone can cancel; after the window, importing the same " +
+                        "file again finishes the move.",
+                )
             }
-
-            item { Divider() }
-
-            item { SectionLabel("Export") }
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = onExport, modifier = Modifier.fillMaxWidth()) {
-                        Text("Export identity file")
+                GroupedTonalCard {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        AttendoSecondaryButton(onClick = onImport, modifier = Modifier.fillMaxWidth()) {
+                            Text("Import identity file")
+                        }
                     }
-                    Text(
-                        text = "You choose a passphrase, and Attendo writes an encrypted " +
-                            ".atid file to a place you pick. The code inside works for 3 " +
-                            "days and can move the identity once; exporting again makes a " +
-                            "fresh one. Up to 3 files a day.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
             }
 
-            item { Divider() }
-
-            item { SectionLabel("Import") }
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onImport, modifier = Modifier.fillMaxWidth()) {
-                        Text("Import identity file")
-                    }
-                    Text(
-                        text = "Pick an identity file from the other phone and give its " +
-                            "passphrase. The move starts a 24-hour window in which the " +
-                            "old phone can cancel; after the window, importing the same " +
-                            "file again finishes the move.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                SectionHeaderWithInfo(
+                    title = "What this file is",
+                    explanation = "Your reports are filed under an anonymous ID created on " +
+                        "this phone. An identity file can move that ID, and every " +
+                        "report, poll and bit of reputation it has earned, to another " +
+                        "phone. It is the only way to do it: the ID is never in a " +
+                        "normal backup, never sent anywhere on its own, and never " +
+                        "written down anywhere on this phone.",
+                )
             }
 
-            item { Divider() }
-
-            item { SectionLabel("If this phone is lost") }
             item {
-                Text(
-                    text = "On a new phone: import the identity file, wait out the 24-hour " +
+                SectionHeaderWithInfo(
+                    title = "If this phone is lost",
+                    explanation = "On a new phone: import the identity file, wait out the 24-hour " +
                         "window (the lost phone gets its chance to object), and import " +
                         "the same file again to finish. The lost phone's identity stops " +
                         "working the moment the move completes.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -653,7 +713,7 @@ private fun DeadlineLine(lead: String, deadline: Instant, tail: String) {
     }
     Text(
         text = "$lead ${deadline.localLabel()} ($countdown). $tail",
-        style = MaterialTheme.typography.bodySmall,
+        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
@@ -687,9 +747,13 @@ private fun PassphraseDialog(
 
     AlertDialog(
         onDismissRequest = onCancel,
+        containerColor = MaterialTheme.colorScheme.surface,
         title = { Text(if (exporting) "Choose a passphrase" else "The file's passphrase") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 PassphraseField(
                     label = "Passphrase",
                     value = passphrase,
@@ -788,18 +852,4 @@ private fun PassphraseField(
             modifier = Modifier.align(Alignment.End),
         ) { Text("Paste") }
     }
-}
-
-/** The loud sentence — error-toned on purpose, so it reads as a warning, not a note. */
-@Composable
-private fun Warning(text: String) {    Text(
-        text = text,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.error,
-    )
-}
-
-@Composable
-private fun Divider() {
-    HorizontalDivider(Modifier.fillMaxWidth())
 }

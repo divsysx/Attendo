@@ -72,7 +72,7 @@ data class SettingsUiState(
     val workingSaturdaysSummary: String get() = countLabel(workingSaturdays.size)
 
     /** "Default: 75%" — the default for new courses, not the overall threshold. */
-    val targetsSummary: String get() = "Default: ${settings.courseTarget.format(0)}%"
+    val targetsSummary: String get() = "Default: ${settings.courseTarget.format(2)}%"
 
     val sectionLabel: String get() = listOfNotNull(settings.section, settings.batch)
         .joinToString(" · ")
@@ -301,6 +301,9 @@ class SettingsViewModel(
     fun setTheme(theme: ThemePreference) = appearanceStore.setTheme(theme)
 
     fun setDynamicColors(enabled: Boolean) = appearanceStore.setDynamicColors(enabled)
+
+    fun setShowDetailedExplanations(enabled: Boolean) =
+        appearanceStore.setShowDetailedExplanations(enabled)
 
     /**
      * "Check for updates", pressed. An instruction, not a poll: never throttled, and it

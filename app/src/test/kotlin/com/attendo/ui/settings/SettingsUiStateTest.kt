@@ -177,7 +177,7 @@ class SettingsUiStateTest {
             settings = AppSettings(courseTarget = Percent.ofPercent(72.5)),
         )
 
-        assertEquals("Default: 73%", state.targetsSummary)
+        assertEquals("Default: 72.5%", state.targetsSummary)
         assertEquals(7250, state.settings.courseTarget.basisPoints)
     }
 

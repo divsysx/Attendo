@@ -9,17 +9,26 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,21 +36,33 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.attendo.core.model.AttendanceBasis
 import com.attendo.data.ThemePreference
+import com.attendo.ui.AttendoIcons
 import com.attendo.ui.components.AttendoDatePickerDialog
 import com.attendo.ui.components.AttendoTopBar
 import com.attendo.ui.components.ChipChoice
+import com.attendo.ui.components.ExplanationToggleButton
+import com.attendo.ui.components.GroupedTonalCard
+import com.attendo.ui.components.InlineExplanationPanel
+import com.attendo.ui.components.InternalRowDivider
 import com.attendo.ui.components.LoadingPane
+import com.attendo.ui.components.SectionHeaderWithInfo
 import com.attendo.ui.components.SectionLabel
+import com.attendo.ui.components.TonalAlertBanner
+import com.attendo.ui.classes
 import com.attendo.ui.courses
 import com.attendo.ui.days
 import com.attendo.ui.fullLabel
+import com.attendo.ui.theme.LocalShowDetailedExplanations
 
 /** As much of a name as the top bar can show next to the date. */
 private const val MAX_NAME_LENGTH = 24
@@ -59,16 +80,6 @@ internal const val SUPPORT_URL = "https://buymeacoffee.com/divsysx"
 
 /**
  * The term's shape: when it runs, which days it does not, and what counts as a pass.
- *
- * This screen is a list of what the app can be asked to do, not a form. The two date-driven
- * editors that used to sit inline — the holiday list and the working-Saturday picker — and
- * the target controls are each on their own screen now, and each row here says in one line
- * what is currently configured and opens it. What is left inline is the handful of things
- * that genuinely are a single choice: your name, the term's two dates, your section, the
- * theme.
- *
- * Every control that remains changes what the timetable implies for days that have already
- * been generated, so the ViewModel corrects the sessions table as each one is used.
  */
 @Composable
 fun SettingsScreen(
@@ -87,6 +98,12 @@ fun SettingsScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     var dialog by remember { mutableStateOf<SettingsDialog?>(null) }
     var feedbackOpen by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    val scrolled by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
+        }
+    }
 
     if (feedbackOpen) {
         FeedbackSection(
@@ -96,13 +113,18 @@ fun SettingsScreen(
     }
 
     Column(Modifier.fillMaxSize()) {
-        AttendoTopBar(title = "Settings", onBack = onBack)
+        AttendoTopBar(
+            title = "Settings",
+            onBack = onBack,
+            showDivider = scrolled,
+        )
 
         if (!state.loaded) {
             LoadingPane()
         } else {
             SettingsContent(
                 state = state,
+                listState = listState,
                 viewModel = viewModel,
                 accountViewModel = accountViewModel,
                 onSeed = onSeed,
@@ -137,8 +159,6 @@ fun SettingsScreen(
         SettingsDialog.JoiningDate -> AttendoDatePickerDialog(
             initial = state.attendanceStart.joinedOn
                 ?: state.today.coerceIn(state.calendar.termStart, state.calendar.termEnd),
-            // Bounded by the term because a joining date outside it says nothing: earlier is
-            // ignored in favour of the semester start, later would count no classes at all.
             earliest = state.calendar.termStart,
             latest = state.calendar.termEnd,
             onPick = viewModel::setJoiningDate,
@@ -161,6 +181,7 @@ fun SettingsScreen(
 @Composable
 private fun SettingsContent(
     state: SettingsUiState,
+    listState: LazyListState,
     viewModel: SettingsViewModel,
     accountViewModel: AccountViewModel,
     onSeed: () -> Unit,
@@ -181,363 +202,268 @@ private fun SettingsContent(
     val accountState by accountViewModel.state.collectAsStateWithLifecycle()
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item { SectionLabel("You") }
         item {
-            Column {
+            GroupedTonalCard {
                 SettingRow(
                     label = "Your name",
                     value = state.displayNameLabel,
-                    onClick = { onDialog(SettingsDialog.DisplayName) },
-                )
-                Text(
-                    text = "Used to greet you on the Attendance tab, and to say whose file it " +
+                    explanation = "Used to greet you on the Attendance tab, and to say whose file it " +
                         "is when you import a backup. It is a label rather than a login: no " +
                         "row is keyed by it. It travels with your account's copy of your " +
                         "settings if you sign in, and stays on this phone if you do not.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    onClick = { onDialog(SettingsDialog.DisplayName) },
                 )
-            }
-        }
-
-        item { Divider() }
-
-        // The install's identity, compact on purpose: the account itself — its state,
-        // its GitHub link, its sign-out — lives on its own screen, and Settings shows
-        // only the way in. Right under "You" because it is the other half of who this
-        // install is. Label and row both hide on builds without an endpoint.
-        if (accountState.available) {
-            item { SectionLabel("Account") }
-            item {
-                Column {
+                if (accountState.available) {
+                    InternalRowDivider()
                     SettingRow(
                         label = "Manage your Attendo account",
                         value = "Open",
-                        onClick = onOpenAccount,
-                    )
-                    Text(
-                        text = "Your GitHub sign-in, and the account your Community " +
+                        explanation = "Your GitHub sign-in, and the account your Community " +
                             "reports are associated with.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        onClick = onOpenAccount,
                     )
                 }
             }
         }
 
-        item { Divider() }
-
-        item { SectionLabel("Targets") }
+        item { SectionLabel("Targets & semester", Modifier.padding(top = 4.dp)) }
         item {
-            Column {
+            GroupedTonalCard {
                 SettingRow(
                     label = "Attendance Targets",
                     value = state.targetsSummary,
-                    onClick = onOpenTargets,
-                )
-                Text(
-                    text = "The threshold your overall figure is judged against, what a new " +
+                    explanation = "The threshold your overall figure is judged against, what a new " +
                         "course starts at, and the one place a single percentage can be " +
                         "applied to the courses you already have.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    onClick = onOpenTargets,
                 )
-            }
-        }
-
-        item { Divider() }
-
-        item { SectionLabel("Semester") }
-        item {
-            Column {
+                InternalRowDivider()
                 SettingRow(
                     label = "Starts",
                     value = calendar.termStart.fullLabel(),
                     onClick = { onDialog(SettingsDialog.TermStart) },
                 )
+                InternalRowDivider()
                 SettingRow(
                     label = "Ends",
                     value = calendar.termEnd.fullLabel(),
                     onClick = { onDialog(SettingsDialog.TermEnd) },
                 )
+                InternalRowDivider()
                 SettingRow(
                     label = "Holidays",
                     value = state.holidaysSummary,
+                    explanation = "A class on a holiday is cancelled rather than missed, so it " +
+                        "counts for neither side of your percentage.",
                     onClick = onOpenHolidays,
                 )
-
-                // Hidden outright for a section the timetable teaches on Saturday every
-                // week: its Saturdays come from its weekly pattern, so this would be a
-                // control the app ignores. See RecurringSaturdays for which sections those
-                // are. Nothing else on this screen or below it moves when it goes.
+                // Hidden outright for a section the timetable teaches on Saturday every week.
                 if (!state.saturdayIsRecurring) {
+                    InternalRowDivider()
                     SettingRow(
                         label = "Working Saturdays",
                         value = state.workingSaturdaysSummary,
                         onClick = onOpenWorkingSaturdays,
                     )
                 }
-
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "${days(state.teachingDays)} of teaching, " +
-                        "${state.teachingDaysSoFar} of them gone. A class on a holiday is " +
-                        "cancelled rather than missed, so it counts for neither side of your " +
-                        "percentage.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         }
-
-        item { Divider() }
-
-        item { SectionLabel("Your section") }
         item {
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = state.sectionLabel,
-                        style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (state.settings.section != null) {
-                        TextButton(onClick = viewModel::clearSection) { Text("Clear") }
+            Text(
+                text = "${days(state.teachingDays)} of teaching · ${state.teachingDaysSoFar} gone",
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+        }
+
+        item { SectionLabel("Your section", Modifier.padding(top = 4.dp)) }
+        item {
+            GroupedTonalCard {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = state.sectionLabel,
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (state.settings.section != null) {
+                            TextButton(onClick = viewModel::clearSection) { Text("Clear") }
+                        }
+                        TextButton(onClick = onSeed) { Text("Seed") }
                     }
-                    TextButton(onClick = onSeed) { Text("Seed") }
+                    Text(
+                        text = "Tracking ${courses(state.courseCount)} · " +
+                            "${classes(state.markedSessions)} marked",
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
-                Text(
-                    text = "Tracking ${courses(state.courseCount)}, " +
-                        "${state.markedSessions} classes marked.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         }
 
-        item { Divider() }
-
-        item { SectionLabel("Attendance counted from") }
+        item {
+            SectionHeaderWithInfo(
+                title = "Attendance counted from",
+                explanation = "${state.attendanceStart.basis.explanation} For a spot admission " +
+                    "or a late transfer. Nothing is deleted either way: classes held before you " +
+                    "arrived stay in your history and can still be opened.",
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
         item {
             val start = state.attendanceStart
-            Column {
-                ChipChoice(
-                    options = AttendanceBasis.entries,
-                    selected = start.basis,
-                    label = { it.label },
-                    onSelect = viewModel::setAttendanceBasis,
-                )
-                Spacer(Modifier.height(4.dp))
+            GroupedTonalCard {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    ChipChoice(
+                        options = AttendanceBasis.entries,
+                        selected = start.basis,
+                        label = { it.label },
+                        onSelect = viewModel::setAttendanceBasis,
+                    )
+                }
+                InternalRowDivider()
                 SettingRow(
                     label = "Your joining date",
                     value = start.joinedOn?.fullLabel() ?: "Not set",
                     onClick = { onDialog(SettingsDialog.JoiningDate) },
                 )
-                Text(
-                    text = start.basis.explanation,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
                 if (start.isIncomplete) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "Set the date, or this reads the same as the university's figure.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "For a spot admission or a late transfer. Nothing is deleted either " +
-                        "way: the classes held before you arrived stay in your history and can " +
-                        "still be opened, and this only decides which of them count towards " +
-                        "your percentage.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-
-        item { Divider() }
-
-        item { SectionLabel("Appearance") }
-        item {
-            Column {
-                Text(text = "Theme", style = MaterialTheme.typography.bodyLarge)
-                Spacer(Modifier.height(8.dp))
-                ChipChoice(
-                    options = ThemePreference.entries,
-                    selected = appearance.theme,
-                    label = ::themeLabel,
-                    onSelect = viewModel::setTheme,
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "System default follows this phone's dark mode setting, and " +
-                        "changes when it changes. Light and Dark hold Attendo to one of them.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        item {
-            Column {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "Use dynamic colours",
-                        style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Switch(
-                        checked = appearance.dynamicColors,
-                        onCheckedChange = viewModel::setDynamicColors,
-                    )
-                }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "Use colours from your device when available. Off, Attendo always " +
-                        "uses its own colours.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-
-        item { Divider() }
-
-        item { SectionLabel("Data & backup") }
-        item {
-            Column {
-                SettingRow(
-                    label = "Export or import a backup",
-                    value = "Open",
-                    onClick = onOpenBackup,
-                )
-                Text(
-                    text = "A semester's attendance cannot be reconstructed from anything " +
-                        "else, not from the timetable, and not from memory. Export a file, " +
-                        "keep it off this phone, and import it on the next one.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-
-        item { Divider() }
-
-        item { SectionLabel("Community") }
-        item {
-            Column {
-                SettingRow(
-                    label = "My reports and polls",
-                    value = "Open",
-                    onClick = onOpenMyCommunity,
-                )
-                Text(
-                    text = "Everything you have reported or asked, in one place, with the " +
-                        "undo and withdraw actions that belong to their owner. All of it is " +
-                        "filed anonymously under a random ID created on this phone: no name, " +
-                        "no email, nothing that identifies you.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-
-        item { Divider() }
-
-        // Its own section, deliberately not part of "Data & backup": the file this
-        // leads to can move who the reports belong to, so it gets its own screen,
-        // its own passphrase and its own warnings.
-        item { SectionLabel("Reporting identity") }
-        item {
-            Column {
-                SettingRow(
-                    label = "Move or restore my reporting identity",
-                    value = "Open",
-                    onClick = onOpenReportingIdentity,
-                )
-                Text(
-                    text = "A separate, encrypted file that can move the anonymous ID " +
-                        "your reports are filed under, and everything it has reported, " +
-                        "to a new phone. It is never part of the backup above, and the " +
-                        "old phone keeps a 24-hour say in any move.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-
-        item { Divider() }
-
-        item { SectionLabel("Feedback") }
-        item {
-            Column {
-                SettingRow(
-                    label = "Report a bug or suggest an improvement",
-                    value = "Send",
-                    onClick = onFeedback,
-                )
-                Text(
-                    text = "Opens your email app with the message started for you. Nothing is " +
-                        "sent from inside Attendo — the message leaves through your mail app, " +
-                        "not through a server of ours.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-
-        item { Divider() }
-
-        item { SectionLabel("How the percentage is worked out") }
-        item {
-            Text(
-                text = "Attendance is counted in hours, not in classes. Sitting " +
-                    "through one hour of a two-hour lab is 50% of that lab, and the course " +
-                    "figure is every hour attended divided by every hour held, never an " +
-                    "average of averages. Cancelled classes count for neither side, and a " +
-                    "class stays out of the maths entirely until it is marked.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
-        if (state.problems.isNotEmpty()) {
-            item { Divider() }
-            item { SectionLabel("Timetable problems") }
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "These lines of the bundled timetable could not be read, so " +
-                            "whatever they described is missing from the Rooms tab.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    state.problems.forEach { problem ->
+                    TonalAlertBanner(
+                        accentColor = MaterialTheme.colorScheme.error,
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                    ) {
                         Text(
-                            text = problem.toString(),
+                            text = "Set the date, or this reads the same as the university's figure.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
                         )
                     }
                 }
             }
         }
 
-        // Only builds with an update source get the section. A Play-installed build has
-        // nothing to check — Play owns its updates — and a section that always said
-        // "couldn't check" would be worse than no section.
+        item { SectionLabel("Appearance", Modifier.padding(top = 4.dp)) }
+        item {
+            GroupedTonalCard {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(text = "Theme", style = MaterialTheme.typography.bodyLarge)
+                    ChipChoice(
+                        options = ThemePreference.entries,
+                        selected = appearance.theme,
+                        label = ::themeLabel,
+                        onSelect = viewModel::setTheme,
+                    )
+                }
+                InternalRowDivider()
+                SettingSwitchRow(
+                    label = "Use dynamic colours",
+                    checked = appearance.dynamicColors,
+                    explanation = "Use colours from your device when available. Off, Attendo " +
+                        "always uses its own colours.",
+                    onCheckedChange = viewModel::setDynamicColors,
+                )
+                InternalRowDivider()
+                SettingSwitchRow(
+                    label = "Show detailed explanations",
+                    checked = appearance.showDetailedExplanations,
+                    explanation = "Automatically expand inline help notes across Settings " +
+                        "instead of tapping the info icon.",
+                    onCheckedChange = viewModel::setShowDetailedExplanations,
+                )
+            }
+        }
+
+        item { SectionLabel("Data & community", Modifier.padding(top = 4.dp)) }
+        item {
+            GroupedTonalCard {
+                SettingRow(
+                    label = "Export or import a backup",
+                    value = "Open",
+                    explanation = "A semester's attendance cannot be reconstructed from anything " +
+                        "else, not from the timetable, and not from memory. Export a file, " +
+                        "keep it off this phone, and import it on the next one.",
+                    onClick = onOpenBackup,
+                )
+                InternalRowDivider()
+                SettingRow(
+                    label = "My reports and polls",
+                    value = "Open",
+                    explanation = "Everything you have reported or asked, in one place, with " +
+                        "the undo and withdraw actions that belong to their owner. All of it " +
+                        "is filed anonymously under a random ID created on this phone.",
+                    onClick = onOpenMyCommunity,
+                )
+                InternalRowDivider()
+                SettingRow(
+                    label = "Move or restore my reporting identity",
+                    value = "Open",
+                    explanation = "A separate, encrypted file that can move the anonymous ID " +
+                        "your reports are filed under to a new phone. Never part of the backup " +
+                        "above, and the old phone keeps a 24-hour say in any move.",
+                    onClick = onOpenReportingIdentity,
+                )
+                InternalRowDivider()
+                SettingRow(
+                    label = "Report a bug or suggest an improvement",
+                    value = "Send",
+                    explanation = "Opens your email app with the message started for you. " +
+                        "Nothing is sent from inside Attendo.",
+                    onClick = onFeedback,
+                )
+            }
+        }
+
+        item {
+            SectionHeaderWithInfo(
+                title = "How the percentage is worked out",
+                explanation = "Attendance is counted in hours, not in classes. Sitting " +
+                    "through one hour of a two-hour lab is 50% of that lab, and the course " +
+                    "figure is every hour attended divided by every hour held, never an " +
+                    "average of averages. Cancelled classes count for neither side, and a " +
+                    "class stays out of the maths entirely until it is marked.",
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+
+        if (state.problems.isNotEmpty()) {
+            item { SectionLabel("Timetable problems", Modifier.padding(top = 4.dp)) }
+            item {
+                TonalAlertBanner(
+                    accentColor = MaterialTheme.colorScheme.error,
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                ) {
+                    Text(
+                        text = "These lines of the bundled timetable could not be read, so " +
+                            "whatever they described is missing from the Rooms tab.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    state.problems.forEach { problem ->
+                        Text(
+                            text = problem.toString(),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+        }
+
         if (state.update.supported) {
-            item { Divider() }
-            item { SectionLabel("Updates") }
+            item { SectionLabel("Updates", Modifier.padding(top = 4.dp)) }
             item {
                 UpdatesSection(
                     panel = state.update,
@@ -551,49 +477,36 @@ private fun SettingsContent(
             }
         }
 
-        item { Divider() }
-
-        item { SectionLabel("About") }
         item {
-            // Two lines, deliberately. The product is called Attendo; the version is a fact
-            // about this build, and joining the two into "Attendo 1.0" would turn a release
-            // number into part of the name.
-            Column {
-                Text(text = "Attendo", style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    text = state.versionLabel,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-
-                // The project footer. Nothing here changes how Attendo behaves, which is why
-                // it sits under About rather than growing a heading of its own — the brief
-                // asked for a footer, and a fourth settings category would be a different
-                // thing wearing the same words. Both rows leave the app through the same
-                // ACTION_VIEW intent the feedback section uses; nothing is rendered in-app.
-                Spacer(Modifier.height(16.dp))
-                SettingRow(
-                    label = "⭐ Enjoying Attendo? Star the project on GitHub",
+            Spacer(Modifier.height(4.dp))
+            SectionLabel("About")
+        }
+        item {
+            GroupedTonalCard {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                    Text(text = "Attendo", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        text = state.versionLabel,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                InternalRowDivider()
+                SettingLinkRow(
+                    icon = Icons.Filled.Star,
+                    label = "Enjoying Attendo? Star the project on GitHub",
+                    subtitle = "View source code — Attendo is open source under the MIT licence.",
                     value = "GitHub",
                     onClick = { context.openUrl(GITHUB_REPO_URL) },
                 )
-                Text(
-                    text = "View source code — Attendo is open source under the MIT licence.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(16.dp))
-                SettingRow(
-                    label = "☕ Support development",
+                InternalRowDivider()
+                SettingLinkRow(
+                    icon = AttendoIcons.LocalCafe,
+                    label = "Support development",
+                    subtitle = "Attendo is free, with no ads and no paid tier. A coffee is a " +
+                        "thank-you rather than a subscription.",
                     value = "Buy me a coffee",
                     onClick = { context.openUrl(SUPPORT_URL) },
-                )
-                Text(
-                    text = "Attendo is free, with no ads and no paid tier. A coffee is a " +
-                        "thank-you rather than a subscription, and nothing in the app " +
-                        "depends on it.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -607,9 +520,114 @@ internal fun themeLabel(theme: ThemePreference): String = when (theme) {
     ThemePreference.DARK -> "Dark"
 }
 
-/** A label with a tappable value on the right — the shape of every date row here. */@Composable
+@Composable
 private fun SettingRow(
     label: String,
+    value: String,
+    onClick: () -> Unit,
+    explanation: String? = null,
+) {
+    val globalExpanded = LocalShowDetailedExplanations.current
+    var expanded by rememberSaveable(label, globalExpanded) { mutableStateOf(globalExpanded) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(
+                start = 16.dp,
+                end = if (explanation != null) 6.dp else 16.dp,
+                top = 10.dp,
+                bottom = 10.dp,
+            ),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (explanation != null) {
+                ExplanationToggleButton(
+                    expanded = expanded,
+                    label = label,
+                    onToggle = { expanded = !expanded },
+                )
+            }
+        }
+        if (explanation != null) {
+            InlineExplanationPanel(
+                visible = expanded,
+                text = explanation,
+                modifier = Modifier.padding(end = 10.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingSwitchRow(
+    label: String,
+    checked: Boolean,
+    explanation: String,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val globalExpanded = LocalShowDetailedExplanations.current
+    var expanded by rememberSaveable(label, globalExpanded) { mutableStateOf(globalExpanded) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 10.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable { onCheckedChange(!checked) }
+                    .padding(vertical = 8.dp),
+            )
+            ExplanationToggleButton(
+                expanded = expanded,
+                label = label,
+                onToggle = { expanded = !expanded },
+            )
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                modifier = Modifier.semantics { contentDescription = label },
+            )
+        }
+        InlineExplanationPanel(
+            visible = expanded,
+            text = explanation,
+            modifier = Modifier.padding(end = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun SettingLinkRow(
+    icon: ImageVector,
+    label: String,
+    subtitle: String,
     value: String,
     onClick: () -> Unit,
 ) {
@@ -617,23 +635,40 @@ private fun SettingRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(text = label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.primary,
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .padding(top = 2.dp)
+                .size(20.dp),
         )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(text = label, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
     }
 }
 
 /**
  * What Attendo should call you — one text field, stored on this phone.
- *
- * Empty is a real answer rather than a missing one, so there is no validation and no error
- * state: clearing the box is how you go back to being greeted with a plain "Hi".
  */
 @Composable
 private fun NameDialog(
@@ -645,17 +680,13 @@ private fun NameDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
         title = { Text("Your name") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(
                     value = text,
-                    // Capped rather than rejected: a long name would push the date out of the
-                    // top bar, and there is nothing to say to somebody about the 41st character.
                     onValueChange = { typed -> if (typed.length <= MAX_NAME_LENGTH) text = typed },
-                    // No placeholder. A greyed-out example name in an empty field reads as a
-                    // value that is already there, and an example of a first name teaches
-                    // nobody anything the label does not already say.
                     label = { Text("First name is plenty") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(
@@ -676,11 +707,6 @@ private fun NameDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
-}
-
-@Composable
-private fun Divider() {
-    HorizontalDivider(Modifier.padding(top = 4.dp))
 }
 
 private sealed interface SettingsDialog {

@@ -100,6 +100,16 @@ fun classes(count: Int): String = "$count class${if (count == 1) "" else "es"}"
 /** "3 days" / "1 day" */
 fun days(count: Int): String = "$count day${if (count == 1) "" else "s"}"
 
+/** "24 rooms" / "1 room" */
+fun rooms(count: Int): String = "$count room${if (count == 1) "" else "s"}"
+
+/** "9 AM" / "12 PM" / "4 PM" — matches [com.attendo.core.model.TimeGrid]'s 12-hour clock. */
+fun hourLabel(hour24: Int): String {
+    val clock12 = (hour24 % 12).let { if (it == 0) 12 else it }
+    val meridiem = if (hour24 < 12) "AM" else "PM"
+    return "$clock12 $meridiem"
+}
+
 /**
  * Why the timetable does not apply to a date, in the words a student would use.
  *

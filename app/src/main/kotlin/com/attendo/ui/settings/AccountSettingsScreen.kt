@@ -12,22 +12,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,8 +37,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.attendo.core.sync.AttendanceSyncPolicy.ReturningReconciliation
 import com.attendo.data.account.AccountState
+import com.attendo.ui.components.AttendoPrimaryButton
+import com.attendo.ui.components.AttendoSecondaryButton
 import com.attendo.ui.components.AttendoTopBar
-import com.attendo.ui.components.SectionLabel
+import com.attendo.ui.components.GroupedTonalCard
+import com.attendo.ui.components.InternalRowDivider
+import com.attendo.ui.components.SectionHeaderWithInfo
+import com.attendo.ui.components.TonalAlertBanner
 
 // ---- the copy, pinned by test ---------------------------------------------------
 //
@@ -196,27 +199,33 @@ fun AccountSettingsScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     var confirmSignIn by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    val scrolled by remember { derivedStateOf { listState.canScrollBackward } }
 
     Column(Modifier.fillMaxSize()) {
         AttendoTopBar(
             title = "Account",
             subtitle = "Manage your Attendo account",
             onBack = onBack,
+            showDivider = scrolled,
         )
 
         if (!state.available) {
             // Same rule as every community surface: a build without an endpoint says
             // so and offers nothing, rather than showing controls that cannot work.
-            Text(
-                text = "Not available on this install. Accounts need the community " +
-                    "service, which this build is not configured for.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(16.dp),
-            )
+            GroupedTonalCard(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = "Not available on this install. Accounts need the community " +
+                        "service, which this build is not configured for.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(16.dp),
+                )
+            }
         } else {
             AccountContent(
                 state = state,
+                listState = listState,
                 onLink = viewModel::linkWithGitHub,
                 onRequestSignIn = { confirmSignIn = true },
                 onSignOut = { confirmSignOut = true },
@@ -233,6 +242,7 @@ fun AccountSettingsScreen(
         // made with the whole picture, before the round-trip begins.
         AlertDialog(
             onDismissRequest = { confirmSignIn = false },
+            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("Sign in to an existing account?") },
             text = {
                 Text(
@@ -256,6 +266,7 @@ fun AccountSettingsScreen(
     if (confirmSignOut) {
         AlertDialog(
             onDismissRequest = { confirmSignOut = false },
+            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("Sign out?") },
             text = {
                 Text(
@@ -281,6 +292,7 @@ fun AccountSettingsScreen(
             is AccountTransitionPrompt.SwitchAccount -> {
                 AlertDialog(
                     onDismissRequest = viewModel::cancelAccountSwitch,
+                    containerColor = MaterialTheme.colorScheme.surface,
                     title = { Text("Switch attendance account?") },
                     text = {
                         Text(
@@ -307,6 +319,7 @@ fun AccountSettingsScreen(
                         // Dismiss defaults to non-destructive merge
                         viewModel.reconcileReturningAccount(ReturningReconciliation.KEEP_LOCAL_AND_MERGE)
                     },
+                    containerColor = MaterialTheme.colorScheme.surface,
                     title = { Text("Local changes detected") },
                     text = {
                         Text(
@@ -338,49 +351,31 @@ fun AccountSettingsScreen(
 @Composable
 private fun AccountContent(
     state: AccountUiState,
+    listState: LazyListState,
     onLink: () -> Unit,
     onRequestSignIn: () -> Unit,
     onSignOut: () -> Unit,
     onSyncNow: () -> Unit,
 ) {
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item { SectionLabel("Status") }
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = accountValueLabel(state.account),
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                // bodyMedium, not the bodySmall the old Settings row used: this is the
-                // explanation the account exists for, and it is the reason the account
-                // got its own screen.
-                Text(
-                    text = accountExplanation(state.account),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-
         // The one explanation this screen exists to be able to give: a sign-out the student
         // did not perform. Shown above the actions because it is what the actions now mean —
         // "Connect GitHub" is no longer "link this phone", it is "start again".
         if (state.accountRemoved) {
             item {
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                    ),
+                TonalAlertBanner(
+                    accentColor = MaterialTheme.colorScheme.error,
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
                 ) {
                     Text(
                         text = accountRemovedExplanation(),
                         style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(16.dp),
                     )
                 }
             }
@@ -393,59 +388,85 @@ private fun AccountContent(
         // stop being true, and the student would have no way to know their term is still here.
         if (state.attendanceSetAside) {
             item {
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    ),
+                TonalAlertBanner(
+                    accentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 ) {
                     Text(
                         text = attendanceSetAsideExplanation(),
                         style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(16.dp),
                     )
                 }
             }
         }
 
-        if (state.account is AccountState.Linked) {
-            item { SyncNowRow(state = state, onSyncNow = onSyncNow) }
-        }
-
         item {
-            when {
-                state.account is AccountState.Linked -> {
-                    if (state.signingOut) {
-                        CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-                    } else {
-                        OutlinedButton(onClick = onSignOut) { Text("Sign out") }
+            SectionHeaderWithInfo(
+                title = "Status",
+                explanation = accountExplanation(state.account),
+            )
+        }
+        item {
+            GroupedTonalCard {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = accountValueLabel(state.account),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+
+                    if (state.account is AccountState.Linked) {
+                        InternalRowDivider(insetStart = 0.dp)
+                        SyncNowRow(state = state, onSyncNow = onSyncNow)
                     }
-                }
-                // One spinner for either handoff in flight: both end in the browser,
-                // and neither button may be pressed while the other's press is still
-                // doing its work — two browser round-trips interleaved is two
-                // callbacks racing one import window.
-                state.linking || state.signingIn -> {
-                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-                }
-                else -> {
-                    // The two flows, named for what they do. NoSession and Anonymous
-                    // get both: an install that has never touched Community can still
-                    // be someone's returning phone, and an install with an anonymous
-                    // identity can still be someone's first account. Which one a
-                    // student needs is theirs to know; the labels' job is only to make
-                    // the difference impossible to miss.
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = onLink) {
-                            Icon(
-                                Icons.Filled.Person,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.size(6.dp))
-                            Text(CONNECT_LABEL)
+
+                    InternalRowDivider(insetStart = 0.dp)
+
+                    when {
+                        state.account is AccountState.Linked -> {
+                            if (state.signingOut) {
+                                CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                            } else {
+                                AttendoSecondaryButton(
+                                    onClick = onSignOut,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text("Sign out") }
+                            }
                         }
-                        OutlinedButton(onClick = onRequestSignIn) { Text(SIGN_IN_LABEL) }
+                        // One spinner for either handoff in flight: both end in the browser,
+                        // and neither button may be pressed while the other's press is still
+                        // doing its work — two browser round-trips interleaved is two
+                        // callbacks racing one import window.
+                        state.linking || state.signingIn -> {
+                            CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                        }
+                        else -> {
+                            // The two flows, named for what they do. NoSession and Anonymous
+                            // get both: an install that has never touched Community can still
+                            // be someone's returning phone, and an install with an anonymous
+                            // identity can still be someone's first account. Which one a
+                            // student needs is theirs to know; the labels' job is only to make
+                            // the difference impossible to miss.
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                AttendoPrimaryButton(
+                                    onClick = onLink,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Person,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(Modifier.size(6.dp))
+                                    Text(CONNECT_LABEL)
+                                }
+                                AttendoSecondaryButton(
+                                    onClick = onRequestSignIn,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text(SIGN_IN_LABEL) }
+                            }
+                        }
                     }
                 }
             }
@@ -453,28 +474,30 @@ private fun AccountContent(
 
         state.message?.let { message ->
             item {
-                Text(
-                    text = accountMessageLabel(message),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = when (message) {
-                        AccountMessage.OPENING,
-                        AccountMessage.CANCELLED,
-                        AccountMessage.SIGNED_OUT,
-                        -> MaterialTheme.colorScheme.onSurfaceVariant
-                        else -> MaterialTheme.colorScheme.error
-                    },
-                )
+                val isError = when (message) {
+                    AccountMessage.OPENING,
+                    AccountMessage.CANCELLED,
+                    AccountMessage.SIGNED_OUT,
+                    -> false
+                    else -> true
+                }
+                TonalAlertBanner(
+                    accentColor = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    containerColor = if (isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
+                ) {
+                    Text(
+                        text = accountMessageLabel(message),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
             }
         }
 
-        item { Divider() }
-
-        item { SectionLabel("What an account is") }
         item {
-            Text(
-                text = WHAT_AN_ACCOUNT_IS,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            SectionHeaderWithInfo(
+                title = "What an account is",
+                explanation = WHAT_AN_ACCOUNT_IS,
             )
         }
     }
@@ -597,7 +620,7 @@ private fun SyncNowRow(
                 Spacer(Modifier.width(12.dp))
                 Text(
                     text = SYNC_NOW_IN_FLIGHT,
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
@@ -631,9 +654,4 @@ internal fun accountMessageLabel(message: AccountMessage): String = when (messag
     AccountMessage.SIGNED_OUT -> "Signed out. Nothing on this phone was deleted."
     AccountMessage.SIGNOUT_FAILED ->
         "Couldn't sign out. Check your connection and try again."
-}
-
-@Composable
-private fun Divider() {
-    HorizontalDivider(Modifier)
 }

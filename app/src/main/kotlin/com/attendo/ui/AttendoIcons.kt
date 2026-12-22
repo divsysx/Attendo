@@ -46,4 +46,7 @@ object AttendoIcons {
 
     val Today: ImageVector
         @Composable get() = ImageVector.vectorResource(R.drawable.ic_today)
+
+    val LocalCafe: ImageVector
+        @Composable get() = ImageVector.vectorResource(R.drawable.ic_local_cafe)
 }

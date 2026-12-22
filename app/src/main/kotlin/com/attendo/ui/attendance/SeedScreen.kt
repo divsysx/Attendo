@@ -9,34 +9,43 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material3.Button
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.attendo.core.data.SeedClash
 import com.attendo.core.data.SeedProposal
 import com.attendo.ui.AttendoIcons
+import com.attendo.ui.components.AttendoPrimaryButton
 import com.attendo.ui.components.AttendoTopBar
 import com.attendo.ui.components.ChipChoice
 import com.attendo.ui.components.EmptyState
+import com.attendo.ui.components.GroupedTonalCard
+import com.attendo.ui.components.InternalRowDivider
 import com.attendo.ui.components.LoadingPane
 import com.attendo.ui.components.SectionLabel
+import com.attendo.ui.components.TonalAlertBanner
 import com.attendo.ui.courses
 import com.attendo.ui.hours
+import com.attendo.ui.theme.CodeRailStyle
+import com.attendo.ui.theme.bands
 
 /** The chip that stands for "I want both batches' classes", where batch is null. */
 private const val ALL_BATCHES = "All"
@@ -55,13 +64,23 @@ fun SeedScreen(
     viewModel: SeedViewModel = viewModel(factory = SeedViewModel.Factory),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val listState = rememberLazyListState()
+    val scrolled by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
+        }
+    }
 
     LaunchedEffect(state.created) {
         if (state.created != null) onDone()
     }
 
     Column(Modifier.fillMaxSize()) {
-        AttendoTopBar(title = "Seed from timetable", onBack = onBack)
+        AttendoTopBar(
+            title = "Seed from timetable",
+            onBack = onBack,
+            showDivider = scrolled,
+        )
 
         when {
             !state.loaded -> LoadingPane()
@@ -75,6 +94,7 @@ fun SeedScreen(
 
             else -> SeedContent(
                 state = state,
+                listState = listState,
                 onSection = viewModel::setSection,
                 onBatch = viewModel::setBatch,
                 onToggle = viewModel::toggle,
@@ -89,6 +109,7 @@ fun SeedScreen(
 @Composable
 private fun SeedContent(
     state: SeedUiState,
+    listState: LazyListState,
     onSection: (String) -> Unit,
     onBatch: (String?) -> Unit,
     onToggle: (String) -> Unit,
@@ -97,6 +118,7 @@ private fun SeedContent(
     onApply: () -> Unit,
 ) {
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -105,32 +127,37 @@ private fun SeedContent(
             SectionLabel("Your section")
         }
         item {
-            ChipChoice(
-                options = state.sections,
-                selected = state.section,
-                label = { it },
-                onSelect = onSection,
-            )
+            GroupedTonalCard {
+                ChipChoice(
+                    options = state.sections,
+                    selected = state.section,
+                    label = { it },
+                    onSelect = onSection,
+                    modifier = Modifier.padding(14.dp),
+                )
+            }
         }
 
         if (state.batchOptions.isNotEmpty()) {
             item { SectionLabel("Your lab batch") }
             item {
-                Column {
-                    ChipChoice(
-                        options = listOf(ALL_BATCHES) + state.batchOptions,
-                        selected = state.batch ?: ALL_BATCHES,
-                        label = { it },
-                        onSelect = { picked -> onBatch(picked.takeUnless { it == ALL_BATCHES }) },
-                    )
-                    if (state.batch == null) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "Labs are split by batch. Until you pick one, every batch's " +
-                                "classes are proposed and they will look like clashes.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                GroupedTonalCard {
+                    Column(Modifier.padding(14.dp)) {
+                        ChipChoice(
+                            options = listOf(ALL_BATCHES) + state.batchOptions,
+                            selected = state.batch ?: ALL_BATCHES,
+                            label = { it },
+                            onSelect = { picked -> onBatch(picked.takeUnless { it == ALL_BATCHES }) },
                         )
+                        if (state.batch == null) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = "Labs are split by batch. Until you pick one, every batch's " +
+                                    "classes are proposed and they will look like clashes.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
@@ -162,25 +189,36 @@ private fun SeedContent(
                 }
             }
 
-            items(state.proposals, key = { it.course.code }) { proposal ->
-                ProposalRow(
-                    proposal = proposal,
-                    checked = proposal.course.code in state.selected,
-                    tracked = state.isTracked(proposal),
-                    // A batch was chosen and this subject is still split: it is numbered on
-                    // a scheme the choice said nothing about, so the student has to look.
-                    note = proposal.batches
-                        .takeIf { state.batch != null && proposal.needsBatchCheck }
-                        ?.let { "Split ${it.joinToString(" / ")}. Check which one is yours" },
-                    onToggle = { onToggle(proposal.course.code) },
-                )
+            item(key = "proposals-card") {
+                GroupedTonalCard {
+                    state.proposals.forEachIndexed { index, proposal ->
+                        if (index > 0) InternalRowDivider()
+                        ProposalRow(
+                            proposal = proposal,
+                            checked = proposal.course.code in state.selected,
+                            tracked = state.isTracked(proposal),
+                            // A batch was chosen and this subject is still split: it is numbered on
+                            // a scheme the choice said nothing about, so the student has to look.
+                            note = proposal.batches
+                                .takeIf { state.batch != null && proposal.needsBatchCheck }
+                                ?.let { "Split ${it.joinToString(" / ")}. Check which one is yours" },
+                            onToggle = { onToggle(proposal.course.code) },
+                        )
+                    }
+                }
             }
 
             state.plan?.clashes?.takeIf { it.isNotEmpty() }?.let { clashes ->
-                item {
-                    Column {
-                        SectionLabel("Two classes at once", Modifier.padding(top = 8.dp))
-                        Spacer(Modifier.height(4.dp))
+                item(key = "clashes-banner") {
+                    TonalAlertBanner(
+                        accentColor = bands.partialFg,
+                        containerColor = bands.partial.copy(alpha = 0.55f),
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    ) {
+                        Text(
+                            text = "Two classes at once",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
                         Text(
                             text = "The grid puts ${state.section} in two places at these hours. " +
                                 "Usually that means you still have a batch to pick. The classes " +
@@ -191,15 +229,19 @@ private fun SeedContent(
                         )
                     }
                 }
-                items(clashes, key = { "${it.dayOfWeek}-${it.startHour}" }) { clash ->
-                    ClashRow(clash)
+                item(key = "clashes-card") {
+                    GroupedTonalCard {
+                        clashes.forEachIndexed { index, clash ->
+                            if (index > 0) InternalRowDivider()
+                            ClashRow(clash)
+                        }
+                    }
                 }
             }
 
             item {
-                Column {
-                    HorizontalDivider(Modifier.padding(bottom = 12.dp))
-                    Button(
+                Column(modifier = Modifier.padding(top = 4.dp)) {
+                    AttendoPrimaryButton(
                         onClick = onApply,
                         enabled = state.canApply,
                         modifier = Modifier.fillMaxWidth(),
@@ -213,11 +255,11 @@ private fun SeedContent(
                         )
                     }
                     if (state.canApply) {
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(6.dp))
                         Text(
                             text = "${hours(state.unitsChosen)} a week, and the classes since " +
                                 "the semester started will be waiting to mark.",
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -227,13 +269,18 @@ private fun SeedContent(
 
         if (state.problems > 0) {
             item {
-                Text(
-                    text = "${state.problems} line${if (state.problems == 1) "" else "s"} of the " +
-                        "timetable could not be read, so whatever ${if (state.problems == 1) "it" else "they"} " +
-                        "listed is missing here.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
+                TonalAlertBanner(
+                    accentColor = MaterialTheme.colorScheme.error,
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                ) {
+                    Text(
+                        text = "${state.problems} line${if (state.problems == 1) "" else "s"} of the " +
+                            "timetable could not be read, so whatever ${if (state.problems == 1) "it" else "they"} " +
+                            "listed is missing here.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             }
         }
     }
@@ -250,41 +297,59 @@ private fun ProposalRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (tracked) Modifier else Modifier.clickable(onClick = onToggle))
-            .padding(vertical = 4.dp),
+            .heightIn(min = 48.dp)
+            .then(
+                if (tracked) {
+                    Modifier
+                } else {
+                    Modifier.toggleable(
+                        value = checked,
+                        role = Role.Checkbox,
+                        onValueChange = { onToggle() },
+                    )
+                },
+            )
+            .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Checkbox(
             checked = checked && !tracked,
-            onCheckedChange = if (tracked) null else { _ -> onToggle() },
+            onCheckedChange = null,
             enabled = !tracked,
         )
-        Column(Modifier.weight(1f)) {
-            Text(text = proposal.course.code, style = MaterialTheme.typography.titleSmall)
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = proposal.course.code,
+                style = CodeRailStyle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             if (proposal.course.name != proposal.course.code) {
                 Text(
                     text = proposal.course.name,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
             }
             Text(
                 text = proposal.scheduleLabel,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (note != null) {
                 Text(
                     text = note,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
+                    color = bands.absentFg,
                 )
             }
         }
         Text(
-            text = if (tracked) "tracked" else "${proposal.unitsPerWeek}h",
-            style = MaterialTheme.typography.labelMedium,
+            text = if (tracked) "Tracked" else "${proposal.unitsPerWeek}h",
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
@@ -294,7 +359,9 @@ private fun ProposalRow(
 private fun ClashRow(clash: SeedClash) {
     Text(
         text = clash.label,
-        style = MaterialTheme.typography.bodyMedium,
-        modifier = Modifier.padding(vertical = 2.dp),
+        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
     )
 }

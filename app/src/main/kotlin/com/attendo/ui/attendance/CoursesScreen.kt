@@ -13,27 +13,26 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -42,14 +41,20 @@ import com.attendo.core.engine.TermTargetAdvice
 import com.attendo.core.model.Course
 import com.attendo.ui.AttendoIcons
 import com.attendo.ui.components.AttendanceBar
+import com.attendo.ui.components.AttendoPrimaryButton
+import com.attendo.ui.components.AttendoSecondaryButton
 import com.attendo.ui.components.AttendoTopBar
 import com.attendo.ui.components.ConfirmDialog
 import com.attendo.ui.components.EmptyState
+import com.attendo.ui.components.GroupedTonalCard
+import com.attendo.ui.components.InternalRowDivider
 import com.attendo.ui.components.LoadingPane
 import com.attendo.ui.components.SectionLabel
 import com.attendo.ui.components.TargetAdviceLine
 import com.attendo.ui.display
 import com.attendo.ui.hours
+import com.attendo.ui.theme.CodeRailStyle
+import com.attendo.ui.theme.NumericStyle
 import com.attendo.ui.theme.bands
 
 /**
@@ -69,12 +74,19 @@ fun CoursesScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var confirmDelete by remember { mutableStateOf<Course?>(null) }
+    val listState = rememberLazyListState()
+    val scrolled by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             AttendoTopBar(
                 title = "Courses",
                 onBack = onBack,
+                showDivider = scrolled,
                 actions = {
                     IconButton(onClick = onSeed) {
                         Icon(AttendoIcons.AutoAwesome, contentDescription = "Seed from timetable")
@@ -98,13 +110,14 @@ fun CoursesScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Button(onClick = onSeed) { Text("Seed from timetable") }
-                            OutlinedButton(onClick = onAddCourse) { Text("Add by hand") }
+                            AttendoPrimaryButton(onClick = onSeed) { Text("Seed from timetable") }
+                            AttendoSecondaryButton(onClick = onAddCourse) { Text("Add by hand") }
                         }
                     },
                 )
 
                 else -> LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         start = 16.dp,
@@ -113,7 +126,7 @@ fun CoursesScreen(
                         // Clears the FAB.
                         bottom = 88.dp,
                     ),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     state.current?.let { current ->
                         if (current.semester != null) {
@@ -121,28 +134,40 @@ fun CoursesScreen(
                         }
                     }
 
-                    items(state.active, key = { it.course.id }) { stats ->
-                        CourseListRow(
-                            stats = stats,
-                            termAdvice = state.current?.courseTermAdvice?.get(stats.course.id),
-                            onClick = { onOpenCourse(stats.course.id) },
-                            onEdit = { onEditCourse(stats.course.id) },
-                            onArchive = { viewModel.setArchived(stats.course, true) },
-                            onDelete = { confirmDelete = stats.course },
-                        )
+                    if (state.active.isNotEmpty()) {
+                        item(key = "active-courses") {
+                            GroupedTonalCard {
+                                state.active.forEachIndexed { index, stats ->
+                                    if (index > 0) InternalRowDivider()
+                                    CourseListRow(
+                                        stats = stats,
+                                        termAdvice = state.current?.courseTermAdvice?.get(stats.course.id),
+                                        onClick = { onOpenCourse(stats.course.id) },
+                                        onEdit = { onEditCourse(stats.course.id) },
+                                        onArchive = { viewModel.setArchived(stats.course, true) },
+                                        onDelete = { confirmDelete = stats.course },
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     if (state.archived.isNotEmpty()) {
-                        item {
-                            SectionLabel("Archived", modifier = Modifier.padding(top = 16.dp))
+                        item(key = "archived-header") {
+                            SectionLabel("Archived", modifier = Modifier.padding(top = 8.dp))
                         }
-                        items(state.archived, key = { it.id }) { course ->
-                            ArchivedRow(
-                                course = course,
-                                onOpen = { onOpenCourse(course.id) },
-                                onUnarchive = { viewModel.setArchived(course, false) },
-                                onDelete = { confirmDelete = course },
-                            )
+                        item(key = "archived-courses") {
+                            GroupedTonalCard {
+                                state.archived.forEachIndexed { index, course ->
+                                    if (index > 0) InternalRowDivider()
+                                    ArchivedRow(
+                                        course = course,
+                                        onOpen = { onOpenCourse(course.id) },
+                                        onUnarchive = { viewModel.setArchived(course, false) },
+                                        onDelete = { confirmDelete = course },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -151,6 +176,9 @@ fun CoursesScreen(
 
         ExtendedFloatingActionButton(
             onClick = onAddCourse,
+            shape = RoundedCornerShape(14.dp),
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(16.dp),
@@ -188,7 +216,7 @@ private fun CourseListRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(vertical = 8.dp),
+            .padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -196,12 +224,13 @@ private fun CourseListRow(
         ) {
             Text(
                 text = stats.course.code,
-                style = MaterialTheme.typography.titleSmall,
+                style = CodeRailStyle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),
             )
             Text(
                 text = stats.percent.display(),
-                style = MaterialTheme.typography.titleMedium,
+                style = NumericStyle,
                 color = if (stats.isBelowTarget && stats.percent != null) {
                     bands.absentFg
                 } else {
@@ -210,7 +239,10 @@ private fun CourseListRow(
             )
             Box {
                 IconButton(onClick = { menuOpen = true }) {
-                    Icon(Icons.Filled.MoreVert, contentDescription = "More")
+                    Icon(
+                        Icons.Filled.MoreVert,
+                        contentDescription = "More options for ${stats.course.code}",
+                    )
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     DropdownMenuItem(
@@ -237,35 +269,37 @@ private fun CourseListRow(
                 }
             }
         }
-        Text(
-            text = stats.course.name,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 2,
-        )
-        Spacer(Modifier.height(4.dp))
-        AttendanceBar(
-            tally = stats.tally,
-            target = stats.course.targetPercent,
-            height = 6.dp,
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = buildString {
-                append("target ${stats.course.targetPercent.format(2)}%")
-                if (!stats.tally.isEmpty) {
-                    append(" · ${stats.tally.unitsAttended} of ${hours(stats.tally.unitsHeld)}")
-                }
-                if (stats.sessionsAwaitingReview > 0) {
-                    append(" · ${stats.sessionsAwaitingReview} to mark")
-                }
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (termAdvice != null) {
-            Spacer(Modifier.height(2.dp))
-            TargetAdviceLine(termAdvice)
+        Column(modifier = Modifier.padding(end = 10.dp)) {
+            Text(
+                text = stats.course.name,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+            )
+            Spacer(Modifier.height(6.dp))
+            AttendanceBar(
+                tally = stats.tally,
+                target = stats.course.targetPercent,
+                height = 6.dp,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = buildString {
+                    append("Target ${stats.course.targetPercent.format(2)}%")
+                    if (!stats.tally.isEmpty) {
+                        append(" · ${stats.tally.unitsAttended} of ${hours(stats.tally.unitsHeld)}")
+                    }
+                    if (stats.sessionsAwaitingReview > 0) {
+                        append(" · ${stats.sessionsAwaitingReview} to mark")
+                    }
+                },
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (termAdvice != null) {
+                Spacer(Modifier.height(2.dp))
+                TargetAdviceLine(termAdvice)
+            }
         }
     }
 }
@@ -278,7 +312,7 @@ private fun CourseListRow(
  */
 @Composable
 private fun SemesterHeader(group: SemesterGroup) {
-    Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp)) {
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(
@@ -293,14 +327,14 @@ private fun SemesterHeader(group: SemesterGroup) {
                 group.subtitle?.let { range ->
                     Text(
                         text = range,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
             Text(
                 text = group.overall.display(),
-                style = MaterialTheme.typography.titleMedium,
+                style = NumericStyle,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -320,26 +354,28 @@ private fun ArchivedRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onOpen)
-            .padding(vertical = 8.dp),
+            .padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
             Text(
                 text = course.code,
-                style = MaterialTheme.typography.bodyLarge,
+                style = CodeRailStyle,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
                 text = course.name,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                maxLines = 2,
             )
         }
         Box {
             IconButton(onClick = { menuOpen = true }) {
-                Icon(Icons.Filled.MoreVert, contentDescription = "More")
+                Icon(
+                    Icons.Filled.MoreVert,
+                    contentDescription = "More options for ${course.code}",
+                )
             }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                 DropdownMenuItem(

@@ -5,6 +5,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -18,10 +19,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -34,6 +38,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,8 +49,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -63,6 +70,8 @@ import com.attendo.core.model.Semester
 import com.attendo.data.update.UpdateState
 import com.attendo.ui.AttendoIcons
 import com.attendo.ui.components.AttendanceBar
+import com.attendo.ui.components.AttendoPrimaryButton
+import com.attendo.ui.components.AttendoSecondaryButton
 import com.attendo.ui.components.AttendoTopBar
 import com.attendo.ui.components.EmptyState
 import com.attendo.ui.components.GroupedTonalCard
@@ -81,8 +90,10 @@ import com.attendo.ui.days
 import com.attendo.ui.display
 import com.attendo.ui.fullLabel
 import com.attendo.ui.hours
+import com.attendo.ui.originLabel
 import com.attendo.ui.shortLabel
 import com.attendo.ui.theme.CodeRailStyle
+import com.attendo.ui.theme.LocalReducedMotion
 import com.attendo.ui.theme.NumericStyle
 import com.attendo.ui.theme.bands
 import java.time.LocalDate
@@ -169,8 +180,8 @@ fun DashboardScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Button(onClick = onSeed) { Text("Seed from timetable") }
-                        OutlinedButton(onClick = onOpenCourses) { Text("Add by hand") }
+                        AttendoPrimaryButton(onClick = onSeed) { Text("Seed from timetable") }
+                        AttendoSecondaryButton(onClick = onOpenCourses) { Text("Add by hand") }
                     }
                 },
             )
@@ -221,6 +232,7 @@ fun DashboardScreen(
 
         DashboardCsvExportState.Exporting -> AlertDialog(
             onDismissRequest = {},
+            containerColor = MaterialTheme.colorScheme.surface,
             text = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(20.dp))
@@ -236,11 +248,13 @@ fun DashboardScreen(
 
         is DashboardCsvExportState.Notice -> AlertDialog(
             onDismissRequest = viewModel::dismissCsvNotice,
+            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text(if (exportState.ok) "Done" else "That did not work") },
             text = {
                 Text(
                     text = exportState.message,
                     style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
                 )
             },
             confirmButton = {
@@ -301,13 +315,16 @@ private fun DashboardDialogHost(
 
         is DashboardDialog.MissedBacklog -> AlertDialog(
             onDismissRequest = onDismiss,
+            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text("Miss all of them?") },
             text = {
                 Text(
-                    "Every unmarked class ${backlogRangeDialogPhrase(dialog.dates, today)} " +
+                    text = "Every unmarked class ${backlogRangeDialogPhrase(dialog.dates, today)} " +
                         "will be recorded as missed. They still count as held, so they lower " +
                         "your attendance.\n\n" +
                         "Classes you have already marked are left alone.",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
                 )
             },
             confirmButton = {
@@ -344,21 +361,47 @@ private fun CancelReasonDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
         title = { Text("Cancel every unmarked class?") },
         text = {
-            Column {
-                Text(body, style = MaterialTheme.typography.bodyMedium)
-                Spacer(Modifier.height(16.dp))
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = body,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(4.dp))
                 listOf(
                     CancellationReason.FACULTY_CANCELLED to "Faculty cancelled them",
                     CancellationReason.HOLIDAY to "Holiday",
                     CancellationReason.OTHER to "Something else",
                 ).forEach { (reason, label) ->
-                    TextButton(
-                        onClick = { onPick(reason) },
-                        modifier = Modifier.fillMaxWidth(),
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(role = Role.Button) { onPick(reason) },
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                     ) {
-                        Text(label, modifier = Modifier.fillMaxWidth())
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                            )
+                        }
                     }
                 }
             }
@@ -379,12 +422,14 @@ private fun PostTermCsvExportDialog(
 ) {
     AlertDialog(
         onDismissRequest = {},
+        containerColor = MaterialTheme.colorScheme.surface,
         properties = DialogProperties(dismissOnClickOutside = false),
         title = { Text(POST_TERM_CSV_DIALOG_TITLE) },
         text = {
             Text(
                 text = postTermCsvDialogBody(semesterLabel, termEnd),
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
             )
         },
         confirmButton = {
@@ -421,6 +466,7 @@ private fun PostTermCsvStrip(
                 .clickable(
                     interactionSource = interactionSource,
                     indication = null,
+                    role = Role.Button,
                     onClick = onExportCsv,
                 )
                 .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -582,6 +628,7 @@ private fun PostTermTodayStrip(
                 .clickable(
                     interactionSource = interactionSource,
                     indication = null,
+                    role = Role.Button,
                     onClick = onBrowsePastDays,
                 )
                 .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -597,7 +644,7 @@ private fun PostTermTodayStrip(
             )
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = "Browse past days",
+                contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(18.dp),
             )
@@ -639,7 +686,9 @@ private fun BacklogCard(
                 Button(
                     onClick = onOpen,
                     interactionSource = reviewInteraction,
-                    modifier = Modifier.tactilePressScale(reviewInteraction),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .tactilePressScale(reviewInteraction),
                     shape = RoundedCornerShape(10.dp),
                 ) {
                     Text(backlogActionLabel(dates, today))
@@ -674,6 +723,7 @@ private fun TodayCard(
     val plan = state.todayPlan
     val rows = remember(plan) { plan?.rows().orEmpty() }
     val haptics = LocalHapticFeedback.current
+    val reducedMotion = LocalReducedMotion.current
     val markAllInteraction = remember { MutableInteractionSource() }
 
     GroupedTonalCard {
@@ -710,7 +760,9 @@ private fun TodayCard(
                     Spacer(Modifier.height(12.dp))
                     Button(
                         onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            if (!reducedMotion) {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            }
                             onApproveToday()
                         },
                         interactionSource = markAllInteraction,
@@ -759,6 +811,7 @@ private fun TodayRow(
     onClick: () -> Unit,
 ) {
     val mark = row.mark()
+    val stored = (row as? DayRow.Stored)?.session
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -781,21 +834,31 @@ private fun TodayRow(
                 KindTag(row.kind)
             }
             Text(
-                text = listOfNotNull(row.slotLabel, row.room).joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall,
+                text = listOfNotNull(row.slotLabel, row.room, stored?.originLabel()).joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
             )
+            stored?.note?.takeIf { it.isNotBlank() }?.let { note ->
+                Text(
+                    text = note,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                )
+            }
         }
         Text(
             text = row.statusLabel(),
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
             color = if (mark == DayMark.AWAITING_REVIEW) {
                 MaterialTheme.colorScheme.onSurfaceVariant
             } else {
                 bands.fgOnSurfaceFor(mark)
             },
-            maxLines = 1,
+            maxLines = 2,
+            textAlign = TextAlign.End,
+            modifier = Modifier.widthIn(max = 108.dp),
         )
     }
 }

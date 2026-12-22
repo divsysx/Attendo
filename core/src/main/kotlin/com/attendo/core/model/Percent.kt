@@ -76,6 +76,41 @@ value class Percent private constructor(val basisPoints: Int) : Comparable<Perce
         const val MAX_WHOLE_PERCENT: Int = 100
 
         /**
+         * Exact decimal string parser for user-entered target percentages (`0`..`100` with
+         * optional `.` and up to 2 decimal digits), using pure integer basis-point arithmetic.
+         *
+         * Returns `null` rather than clamping or rounding on out-of-range (`> 100`, negative),
+         * >2 decimal digits, or malformed input.
+         */
+        fun parseInput(text: String): Percent? {
+            if (text.isEmpty()) return null
+            val dotIndex = text.indexOf('.')
+            val wholePart: String
+            val fracBp: Int
+            if (dotIndex < 0) {
+                wholePart = text
+                fracBp = 0
+            } else {
+                // Reject multiple dots, missing whole part (".5"), or empty/overlong fraction ("75.", "75.125").
+                if (text.indexOf('.', dotIndex + 1) >= 0) return null
+                wholePart = text.substring(0, dotIndex)
+                val fracPart = text.substring(dotIndex + 1)
+                if (fracPart.isEmpty() || fracPart.length > 2) return null
+                if (!fracPart.all { it in '0'..'9' }) return null
+                fracBp = if (fracPart.length == 1) {
+                    (fracPart[0] - '0') * 10
+                } else {
+                    (fracPart[0] - '0') * 10 + (fracPart[1] - '0')
+                }
+            }
+            if (wholePart.isEmpty() || wholePart.length > 3) return null
+            if (!wholePart.all { it in '0'..'9' }) return null
+            val whole = wholePart.toInt()
+            val bp = whole * BP_PER_PERCENT + fracBp
+            return if (bp in 0..BP_FULL) Percent(bp) else null
+        }
+
+        /**
          * Rounds [numerator]/[denominator] to the nearest basis point, or returns
          * null when nothing has been held yet — an undefined percentage is a real
          * state ("no classes yet") and must not silently become 0%.

@@ -1,13 +1,15 @@
 package com.attendo.ui.community
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -19,7 +21,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.attendo.core.community.CommunityObservation
 import com.attendo.core.community.CommunityObservationStatus
@@ -31,6 +32,9 @@ import com.attendo.core.community.CommunitySummaries
 import com.attendo.core.model.TimeGrid
 import com.attendo.data.community.CommunityRepository
 import com.attendo.ui.components.ChipChoice
+import com.attendo.ui.components.GroupedTonalCard
+import com.attendo.ui.components.TonalAlertBanner
+import com.attendo.ui.theme.bands
 import kotlinx.coroutines.delay
 import java.time.Instant
 
@@ -59,12 +63,14 @@ fun RoomCommunityCard(
     own: Boolean = false,
     onClick: () -> Unit,
 ) {
-    Card(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+    GroupedTonalCard(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+                .clickable(onClick = onClick)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Column(Modifier.weight(1f)) {
                 Text(
@@ -75,8 +81,6 @@ fun RoomCommunityCard(
                     text = tendencyLine(summary, own),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
             val reports = "${summary.reportCount} report" +
@@ -84,7 +88,7 @@ fun RoomCommunityCard(
             Text(
                 text = listOfNotNull(reports, agoLabel(summary.latestAt, serverNow))
                     .joinToString(" · "),
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -129,6 +133,7 @@ private fun tendencyLine(summary: CommunitySummaries.RoomSummary, own: Boolean):
  * after it — the same pair My community offers, where taking back a report the room
  * can see is one tap instead of a navigation round-trip.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ObservationCard(
     observation: CommunityObservation,
@@ -139,70 +144,48 @@ fun ObservationCard(
     onUndo: (idempotencyKey: String) -> Unit = {},
     onWithdraw: (idempotencyKey: String) -> Unit = {},
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    GroupedTonalCard(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)) {
             Text(
                 text = observation.headline(),
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
             )
             observation.note?.let { note ->
+                Spacer(Modifier.height(2.dp))
                 Text(
                     text = "\"$note\"",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
             Spacer(Modifier.height(4.dp))
             Text(
                 text = listOfNotNull(
                     statusLabel(observation.status),
-                    // The verdict tallies, in the buttons' own words: a "Not right" tap
-                    // must change the card the moment the refetch lands, or the feedback
-                    // loop is broken — the two-device test's "no update at all" was this
-                    // line missing. Zero counts stay silent: a report with no verdicts
-                    // yet has nothing to say here.
                     if (observation.verificationCount > 0) {
                         "${observation.verificationCount} accurate"
                     } else null,
                     if (observation.disputeCount > 0) {
                         "${observation.disputeCount} not right"
                     } else null,
-                    // The caller's own verdict, in the buttons' own words: once given,
-                    // the server refuses a second one (`already_verified`), so the card
-                    // says what they chose instead of offering taps it has promised to
-                    // refuse — the observation twin of the polls' "your vote" marker.
                     when (observation.myVerdict) {
                         true -> "You marked this accurate"
                         false -> "You marked this not right"
                         else -> null
                     },
-                    // The ownership marker: "Your report" where the verdict buttons
-                    // would be, so their absence reads as a rule, not a bug.
                     if (own != null) "Your report" else null,
-                    // The claim marker comes before everything else in the line, because
-                    // it rewrites the meaning of the headline above it: "Occupied,
-                    // despite the timetable" with a target slot is a *prediction* by
-                    // other students, not a present-tense report. Without the label the
-                    // two are indistinguishable, and the type model exists precisely so
-                    // they never get to be.
                     if (observation.observationType == CommunityObservationType.FUTURE) {
                         "future claim"
                     } else null,
-                    // The slot the report is *about*, when it is about one: an observation
-                    // carries an hour exactly when it is attached to a class slot, and
-                    // saying which is the difference between advice about a moment and
-                    // advice about a day. A claim carries its target slot instead.
                     observation.startHour?.let { TimeGrid.slotLabel(it) }
                         ?: observation.targetStartHour?.let { TimeGrid.slotLabel(it) },
                     agoLabel(observation.createdAt, serverNow),
                 ).joinToString(" · "),
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (verifiable) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = { onVerify(false) }) { Text("Not right") }
                     TextButton(onClick = { onVerify(true) }) { Text("Accurate") }
                 }
@@ -330,17 +313,17 @@ fun PollCard(
     // referee and the ViewModel's guard is what stands in front of it.
     val votable = pollClock == null || CommunityRules.isPollOpen(poll, pollClock)
 
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)) {
+    GroupedTonalCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             Text(
                 text = poll.question,
                 style = MaterialTheme.typography.bodyMedium,
             )
             Text(
                 text = listOfNotNull(
-                    // The one ownership marker anywhere in the community UI: the
-                    // creator's own card, where "no vote chips" would otherwise read
-                    // as a bug rather than a rule (the server refuses own-poll votes).
                     if (own != null) "Your poll" else null,
                     "${poll.totalVotes} vote" + if (poll.totalVotes == 1) "" else "s",
                     when {
@@ -348,13 +331,16 @@ fun PollCard(
                         else -> "Closed"
                     },
                 ).joinToString(" · "),
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             when {
-                // Closed: the answers stand as they fell, and nothing is clickable.
                 !votable -> poll.options.forEach { option ->
-                    Row(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         Text(
                             text = option.label,
                             style = MaterialTheme.typography.bodyMedium,
@@ -362,7 +348,7 @@ fun PollCard(
                         )
                         Text(
                             text = "${option.count}",
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -376,7 +362,11 @@ fun PollCard(
                 )
 
                 else -> poll.options.forEach { option ->
-                    Row(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         Text(
                             text = option.label,
                             style = MaterialTheme.typography.bodyMedium,
@@ -387,18 +377,13 @@ fun PollCard(
                                 "${option.count}",
                                 if (option.optionIndex == poll.myVote) "your vote" else null,
                             ).joinToString(" · "),
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
             }
 
-            // The creator's way back, in place: Undo inside the fresh window (judged
-            // by the anchored polls clock — the same one the close is judged by, and
-            // against the creation time only the owner-facing read carries), Withdraw
-            // after it. Only while the poll is open: a closed or withdrawn poll is
-            // not the server's to give back.
             if (own != null && own.status == com.attendo.core.community.CommunityPollStatus.OPEN) {
                 val createdAt = own.createdAt
                 val undoable = pollClock != null && createdAt != null &&
@@ -436,6 +421,7 @@ fun PollErrorLine(message: String?) {
  * the poll's screen (where the question was just asked), not here, because by the
  * time a student is in Settings the minute has long gone.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MyPollRow(
     poll: CommunityPoll,
@@ -443,46 +429,42 @@ fun MyPollRow(
     onUndo: () -> Unit,
     onWithdraw: () -> Unit,
 ) {
-    // The same window the reports row offers: judged against the server's clock,
-    // against the poll's creation, and only with a clock to judge by (a null
-    // serverNow means no anchor, so no undo — the row would be promising a
-    // server-enforced deadline it cannot check).
     val undoable = poll.status == com.attendo.core.community.CommunityPollStatus.OPEN &&
         serverNow != null &&
         poll.createdAt?.let { CommunityRules.undoDeadline(it, serverNow) }?.let { it > serverNow } == true
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = poll.question,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = listOfNotNull(
-                    poll.room?.let { "Room $it" },
-                    when (poll.status) {
-                        com.attendo.core.community.CommunityPollStatus.OPEN ->
-                            if (serverNow != null) closesIn(poll.closesAt, serverNow) else "open"
-                        com.attendo.core.community.CommunityPollStatus.WITHDRAWN ->
-                            if (poll.withdrawalKind == "undo") "Taken back" else "Withdrawn"
-                        else -> "Closed"
-                    },
-                    "${poll.totalVotes} vote" + if (poll.totalVotes == 1) "" else "s",
-                ).joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        Text(
+            text = poll.question,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Text(
+            text = listOfNotNull(
+                poll.room?.let { "Room $it" },
+                when (poll.status) {
+                    com.attendo.core.community.CommunityPollStatus.OPEN ->
+                        if (serverNow != null) closesIn(poll.closesAt, serverNow) else "open"
+                    com.attendo.core.community.CommunityPollStatus.WITHDRAWN ->
+                        if (poll.withdrawalKind == "undo") "Taken back" else "Withdrawn"
+                    else -> "Closed"
+                },
+                "${poll.totalVotes} vote" + if (poll.totalVotes == 1) "" else "s",
+            ).joinToString(" · "),
+            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         if (poll.status == com.attendo.core.community.CommunityPollStatus.OPEN) {
-            if (undoable) {
-                TextButton(onClick = onUndo) { Text("Undo") }
-            } else {
-                TextButton(onClick = onWithdraw) { Text("Withdraw") }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (undoable) {
+                    TextButton(onClick = onUndo) { Text("Undo") }
+                } else {
+                    TextButton(onClick = onWithdraw) { Text("Withdraw") }
+                }
             }
         }
     }
@@ -604,23 +586,31 @@ fun CommunityStatusRow(
     onRetry: () -> Unit,
 ) {
     if (status == CommunityUiState.Status.FRESH) return
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = when (status) {
-                CommunityUiState.Status.STALE ->
-                    "Reports may be out of date"
-                CommunityUiState.Status.UNAVAILABLE ->
-                    "Community reports unavailable"
-                CommunityUiState.Status.FRESH -> ""
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f),
-        )
-        TextButton(onClick = onRetry) { Text("Retry") }
+    val accent = when (status) {
+        CommunityUiState.Status.STALE -> bands.partialFg
+        CommunityUiState.Status.UNAVAILABLE -> bands.absentFg
+        CommunityUiState.Status.FRESH -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    TonalAlertBanner(accentColor = accent) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = when (status) {
+                    CommunityUiState.Status.STALE ->
+                        "Reports may be out of date"
+                    CommunityUiState.Status.UNAVAILABLE ->
+                        "Community reports unavailable"
+                    CommunityUiState.Status.FRESH -> ""
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onRetry) { Text("Retry") }
+        }
     }
 }
 
@@ -636,6 +626,7 @@ fun CommunityStatusRow(
  * the reputation math: none of it is in the words, on purpose. The buttons call the
  * ViewModel's undo/withdraw; the server is the one that decides what actually happens.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MyReportRow(
     report: CommunityRepository.OutboxUiState,
@@ -645,55 +636,47 @@ fun MyReportRow(
     onUndo: () -> Unit,
     onWithdraw: () -> Unit,
 ) {
-    // The undo window, judged against the server's clock (the same one every expiry
-    // here is judged by) against the row's send time. Null clock means no anchor —
-    // no undo offered, because advertising a server-enforced window without a clock
-    // to judge it by would be promising something the client cannot check.
     val undoable = report.status == CommunityRepository.OutboxUiState.Status.SENT &&
         serverNow != null &&
         CommunityRules.undoDeadline(report.sentAt ?: report.createdAt, serverNow)!! > serverNow
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = listOfNotNull(
-                    report.kind.sheetLabel(),
-                    report.room?.let { "Room $it" },
-                    // A claim row names its slot, so "your reports" answers the question
-                    // a claim raises — *which* later hour did I expect something about?
-                    if (report.observationType == CommunityObservationType.FUTURE) {
-                        report.targetStartHour?.let { "expected ${TimeGrid.slotLabel(it)}" }
-                    } else null,
-                ).joinToString(" · "),
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Text(
-                text = outboxStatusLine(report),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        Text(
+            text = listOfNotNull(
+                report.kind.sheetLabel(),
+                report.room?.let { "Room $it" },
+                if (report.observationType == CommunityObservationType.FUTURE) {
+                    report.targetStartHour?.let { "expected ${TimeGrid.slotLabel(it)}" }
+                } else null,
+            ).joinToString(" · "),
+            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+        )
+        Text(
+            text = outboxStatusLine(report),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         when (report.status) {
-            // Frozen is a state, not a failure — but the same two ways out belong here:
-            // Retry once the move has finished (the claim resolving on the other phone
-            // is not something this screen hears about on its own), Remove to give up.
             CommunityRepository.OutboxUiState.Status.FAILED,
             CommunityRepository.OutboxUiState.Status.REJECTED,
             CommunityRepository.OutboxUiState.Status.FROZEN,
-            -> {
+            -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = onRetry) { Text("Retry") }
                 TextButton(onClick = onForget) { Text("Remove") }
             }
 
-            CommunityRepository.OutboxUiState.Status.SENT ->
+            CommunityRepository.OutboxUiState.Status.SENT -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (undoable) {
                     TextButton(onClick = onUndo) { Text("Undo") }
                 } else {
                     TextButton(onClick = onWithdraw) { Text("Withdraw") }
                 }
+            }
 
             else -> Unit
         }
@@ -730,38 +713,30 @@ internal fun outboxStatusLine(report: CommunityRepository.OutboxUiState): String
  * filed from reads as if it vanished, so the queued row stands in for the card it will
  * become: same words for its state, same ways out for the states that offer them.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PendingReportCard(
     report: CommunityRepository.OutboxUiState,
     onRetry: () -> Unit,
     onForget: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = "You reported: " + report.kind.sheetLabel() +
-                    // A claim row names its slot, exactly as "My Reports" does — the
-                    // hour is the whole point of a claim, and this card is its stand-in.
-                    (if (report.observationType == CommunityObservationType.FUTURE) {
-                        report.targetStartHour?.let { " expected ${TimeGrid.slotLabel(it)}" } ?: ""
-                    } else ""),
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Text(
-                text = outboxStatusLine(report),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        // The same two ways out "My Reports" gives: a failed or frozen row can be retried
-        // now or given up on. A row still waiting needs neither — nothing has gone wrong.
+    TonalAlertBanner(accentColor = bands.pendingFg) {
+        Text(
+            text = "You reported: " + report.kind.sheetLabel() +
+                (if (report.observationType == CommunityObservationType.FUTURE) {
+                    report.targetStartHour?.let { " expected ${TimeGrid.slotLabel(it)}" } ?: ""
+                } else ""),
+            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+        )
+        Text(
+            text = outboxStatusLine(report),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         when (report.status) {
             CommunityRepository.OutboxUiState.Status.FAILED,
             CommunityRepository.OutboxUiState.Status.FROZEN,
-            -> {
+            -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = onRetry) { Text("Retry") }
                 TextButton(onClick = onForget) { Text("Remove") }
             }

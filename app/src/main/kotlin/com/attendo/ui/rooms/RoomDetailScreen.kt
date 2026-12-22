@@ -2,6 +2,8 @@ package com.attendo.ui.rooms
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,24 +12,25 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -47,12 +50,17 @@ import com.attendo.ui.community.ReportContext
 import com.attendo.ui.community.ReportSheet
 import com.attendo.ui.community.rememberPollClock
 import com.attendo.ui.community.rememberSnapshotClock
+import com.attendo.ui.components.AttendoSecondaryButton
 import com.attendo.ui.components.AttendoTopBar
+import com.attendo.ui.components.GroupedTonalCard
+import com.attendo.ui.components.InternalRowDivider
 import com.attendo.ui.components.LoadingPane
+import com.attendo.ui.components.SectionHeaderWithInfo
 import com.attendo.ui.components.SectionLabel
 import com.attendo.ui.fullLabel
 import com.attendo.ui.hours
 import com.attendo.ui.shortLabel
+import com.attendo.ui.theme.CodeRailStyle
 import com.attendo.ui.theme.bands
 import java.time.DayOfWeek
 
@@ -76,6 +84,12 @@ fun RoomDetailScreen(
     val community by communityViewModel.state.collectAsStateWithLifecycle()
     var reportOpen by remember { mutableStateOf(false) }
     var askOpen by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    val scrolled by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
+        }
+    }
 
     LaunchedEffect(Unit) { communityViewModel.onShown() }
 
@@ -84,6 +98,7 @@ fun RoomDetailScreen(
             title = roomTitle(state.room),
             subtitle = nowLine(state),
             onBack = onBack,
+            showDivider = scrolled,
         )
 
         if (!state.loaded) {
@@ -92,6 +107,7 @@ fun RoomDetailScreen(
             RoomWeekList(
                 state = state,
                 community = community,
+                listState = listState,
                 onVerify = communityViewModel::verify,
                 onVote = communityViewModel::vote,
                 onCommunityRetry = communityViewModel::refresh,
@@ -143,10 +159,12 @@ fun RoomDetailScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RoomWeekList(
     state: RoomDetailUiState,
     community: CommunityUiState,
+    listState: LazyListState,
     onVerify: (String, Boolean) -> Unit,
     onVote: (String, Int) -> Unit,
     onCommunityRetry: () -> Unit,
@@ -159,38 +177,71 @@ private fun RoomWeekList(
     onReport: () -> Unit,
     onAsk: () -> Unit,
 ) {
-    // The polls' clock, ticking while this list is on screen — see [rememberPollClock]
-    // for why the snapshot's frozen clock would not do. Hoisted out of the
-    // LazyColumn: the builder runs in a non-composable scope.
     val pollClock = rememberPollClock(community)
-    // The observations' ticking twin: what the cards' "X min ago" labels and — the
-    // reason it exists — the own-report Undo→Withdraw swap are judged by. A frozen
-    // snapshot clock swaps only when some other change happens to trigger a refetch;
-    // this one swaps on time, with no network involved.
     val snapshotClock = rememberSnapshotClock(community)
+    val todayBusyHours = remember(state.today, state.week, state.isNonTeachingToday) {
+        if (state.isNonTeachingToday) {
+            emptySet()
+        } else {
+            state.bookingsOn(state.today).flatMap { it.occupiedHours }.toSet()
+        }
+    }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item {
-            Text(
-                text = if (state.isNeverBooked) {
-                    "Nothing is timetabled in this room all week."
-                } else {
-                    "${hours(state.freeHoursThisWeek)} free across the week."
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        item(key = "summary") {
+            GroupedTonalCard {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = if (state.isNeverBooked) {
+                            "Nothing is timetabled in this room all week."
+                        } else {
+                            "${hours(state.freeHoursThisWeek)} free across the week."
+                        },
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (!state.isNonTeachingToday && state.today in state.days) {
+                        SectionHeaderWithInfo(
+                            title = "Today",
+                            explanation = ROOM_TIMELINE_EXPLANATION,
+                            extraContent = { RoomTimelineLegend() },
+                        )
+                        RoomTimelineStrip(
+                            busyHours = todayBusyHours,
+                            activeHour = if (state.statusNow != null) {
+                                java.time.LocalTime.now().hour.takeIf { it in 9..17 }
+                            } else {
+                                null
+                            },
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "9 AM",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = "6 PM",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
         }
 
-        // The community section: what other students say about this room right now — above
-        // the week, because it is the answer to the question the screen title just asked.
-        // The report button lives here rather than on the Rooms tab because this is the
-        // screen with the room's name in its title bar: context already established,
-        // nothing to re-enter.
         if (community.available) {
             if (community.status != CommunityUiState.Status.FRESH) {
                 item(key = "community-status") {
@@ -217,11 +268,6 @@ private fun RoomWeekList(
                 }
             }
 
-            // The student's own reports about this room that are not on the server yet —
-            // queued, retrying, or frozen behind an identity move. They stand where the
-            // observation they will become would stand, because a report that never
-            // appears on the page it was filed from reads as if it vanished (the bug the
-            // two-device test surfaced: an offline report left the room page unchanged).
             community.unsentForRoom(state.room).forEach { report ->
                 item(key = "outbox-${report.idempotencyKey}") {
                     PendingReportCard(
@@ -232,9 +278,6 @@ private fun RoomWeekList(
                 }
             }
 
-            // The room's open polls, under the observations they belong with. Asking is
-            // offered from the same context as reporting — the room is the subject either
-            // way, and a poll with no context is just a survey.
             community.pollsForRoom(state.room, pollClock).forEach { poll ->
                 item(key = "poll-${poll.id}") {
                     PollCard(
@@ -248,22 +291,26 @@ private fun RoomWeekList(
                 }
             }
             item(key = "poll-error") { PollErrorLine(community.pollError) }
-            item(key = "report") {
-                OutlinedButton(onClick = onReport, modifier = Modifier.fillMaxWidth()) {
-                    Text("Report something about this room")
-                }
-            }
-            item(key = "ask") {
-                TextButton(onClick = onAsk) {
-                    Icon(Icons.Filled.Add, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Ask the room something")
+            item(key = "community-actions") {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AttendoSecondaryButton(onClick = onReport) {
+                        Text("Report something about this room")
+                    }
+                    TextButton(onClick = onAsk) {
+                        Icon(Icons.Filled.Add, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Ask the room something")
+                    }
                 }
             }
         }
 
         state.days.forEach { day ->
-            item {
+            item(key = "day-$day") {
                 DayBlock(
                     day = day,
                     isToday = day == state.today,
@@ -274,17 +321,15 @@ private fun RoomWeekList(
             }
         }
 
-        item {
-            Column {
-                HorizontalDivider(Modifier.padding(bottom = 8.dp))
-                Text(
-                    text = "The timetable covers 9 AM to 6 PM, Monday to " +
-                        "${state.days.lastOrNull()?.fullLabel() ?: "Friday"}. Outside those " +
-                        "hours no room is booked. That is not the same as being open.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+        item(key = "footer") {
+            Text(
+                text = "The timetable covers 9 AM to 6 PM, Monday to " +
+                    "${state.days.lastOrNull()?.fullLabel() ?: "Friday"}. Outside those " +
+                    "hours no room is booked. That is not the same as being open.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp),
+            )
         }
     }
 }
@@ -301,17 +346,22 @@ private fun DayBlock(
     // cohort, so they are folded before anything is drawn.
     val groups = remember(bookings) { RoomAvailability.groupBookings(bookings) }
 
-    Column(Modifier.fillMaxWidth()) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         SectionLabel(if (isToday) "${day.fullLabel()} · today" else day.fullLabel())
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = freeLabel,
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (groups.isEmpty()) bands.onFull else MaterialTheme.colorScheme.onSurface,
-        )
-        groups.forEach { group ->
-            Spacer(Modifier.height(8.dp))
-            BookingRow(group = group, subjects = subjects)
+        GroupedTonalCard {
+            Text(
+                text = freeLabel,
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                color = if (groups.isEmpty()) bands.fullFg else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            )
+            groups.forEach { group ->
+                InternalRowDivider()
+                BookingRow(group = group, subjects = subjects)
+            }
         }
     }
 }
@@ -321,32 +371,36 @@ private fun BookingRow(
     group: BookingGroup,
     subjects: Glossary,
 ) {
-    Row(Modifier.fillMaxWidth()) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         Text(
             text = group.booking.slotLabel,
-            style = MaterialTheme.typography.bodySmall,
+            style = CodeRailStyle,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(end = 12.dp),
+            modifier = Modifier.widthIn(min = 64.dp),
         )
-        Column(Modifier.weight(1f)) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
             Text(
                 text = group.booking.label,
                 style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
                 text = subjects.nameOf(group.booking.subject),
                 style = MaterialTheme.typography.bodySmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
                 text = group.subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -363,7 +417,7 @@ private fun nowLine(state: RoomDetailUiState): String? = when {
     // it, because both would be the weekly grid answering for a day it cannot see.
     state.isNonTeachingToday ->
         "Not a teaching day" +
-            (state.nonTeachingReason.takeIf { it.isNotBlank() }?.let { ". ${it.lowercase()}" } ?: "")
+            (state.nonTeachingReason.takeIf { it.isNotBlank() }?.let { ". $it" } ?: "")
     state.statusNow != null -> "Now: ${state.statusNow.summary.replaceFirstChar(Char::lowercase)}"
     state.nextSlot != null -> "Nothing until ${state.nextSlot.dayOfWeek.shortLabel()}, " +
         state.nextSlot.slotLabel

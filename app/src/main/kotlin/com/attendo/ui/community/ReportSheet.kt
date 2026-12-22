@@ -3,8 +3,11 @@ package com.attendo.ui.community
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -25,6 +28,7 @@ import com.attendo.core.community.CommunityReportKind
 import com.attendo.core.community.CommunityRules
 import com.attendo.core.community.ReportPayload
 import com.attendo.core.model.TimeGrid
+import com.attendo.ui.components.AttendoPrimaryButton
 import com.attendo.ui.components.ChipChoice
 
 /**
@@ -150,10 +154,14 @@ fun ReportSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .imePadding()
                 .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -235,7 +243,10 @@ fun ReportSheet(
                 },
                 label = { Text("Note (optional)") },
                 supportingText = {
-                    Text("${note.length} / ${CommunityRules.NOTE_MAX_CHARS}")
+                    Text(
+                        text = "${note.length} / ${CommunityRules.NOTE_MAX_CHARS}",
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    )
                 },
                 singleLine = false,
                 modifier = Modifier.fillMaxWidth(),
@@ -252,7 +263,7 @@ fun ReportSheet(
             // Full-width and stacked, the Material bottom-sheet action pattern: the primary
             // action gets the whole width (a thumb-sized target however the sheet is held),
             // and Cancel sits under it as the quiet alternative to the scrim tap or swipe.
-            Button(
+            AttendoPrimaryButton(
                 enabled = !submitted && (!laterToday || claimHour in claimHours),
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
