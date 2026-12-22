@@ -47,6 +47,15 @@ interface CourseDao {
     @Query("UPDATE courses SET dirty = 0 WHERE id = :id AND clientUpdatedAt = :clientUpdatedAt")
     suspend fun clearDirtyIfUnchanged(id: Long, clientUpdatedAt: Long)
 
+    @Query("UPDATE courses SET dirty = 0, clientUpdatedAt = :syncedClientUpdatedAt WHERE id = :id AND clientUpdatedAt = :expectedClientUpdatedAt")
+    suspend fun clearDirtyAndSyncTimestamp(id: Long, expectedClientUpdatedAt: Long, syncedClientUpdatedAt: Long)
+
+    @Query("SELECT MAX(clientUpdatedAt) FROM courses")
+    suspend fun maxClientUpdatedAt(): Long?
+
+    @Query("SELECT * FROM courses WHERE LOWER(code) = LOWER(:code)")
+    suspend fun byCodeIgnoreCase(code: String): List<CourseEntity>
+
     @Query("SELECT id, cloudId FROM courses WHERE cloudId IS NOT NULL")
     suspend fun cloudIdentities(): List<CloudIdentity>
 
@@ -105,8 +114,8 @@ interface CourseDao {
      * silent write to attendance history. Doing it in the open, when the semester the student
      * confirmed is available, keeps the guess out of the database layer entirely.
      */
-    @Query("UPDATE courses SET semesterId = :semesterId WHERE semesterId IS NULL")
-    suspend fun adoptOrphans(semesterId: Long): Int
+    @Query("UPDATE courses SET semesterId = :semesterId, dirty = 1, clientUpdatedAt = :at WHERE semesterId IS NULL")
+    suspend fun adoptOrphans(semesterId: Long, at: Long): Int
 }
 
 @Dao
@@ -144,6 +153,12 @@ interface SemesterDao {
     /** See [CourseDao.clearDirtyIfUnchanged] for why this is not an unconditional clear. */
     @Query("UPDATE semesters SET dirty = 0 WHERE id = :id AND clientUpdatedAt = :clientUpdatedAt")
     suspend fun clearDirtyIfUnchanged(id: Long, clientUpdatedAt: Long)
+
+    @Query("UPDATE semesters SET dirty = 0, clientUpdatedAt = :syncedClientUpdatedAt WHERE id = :id AND clientUpdatedAt = :expectedClientUpdatedAt")
+    suspend fun clearDirtyAndSyncTimestamp(id: Long, expectedClientUpdatedAt: Long, syncedClientUpdatedAt: Long)
+
+    @Query("SELECT MAX(clientUpdatedAt) FROM semesters")
+    suspend fun maxClientUpdatedAt(): Long?
 
     @Query("SELECT id, cloudId FROM semesters WHERE cloudId IS NOT NULL")
     suspend fun cloudIdentities(): List<CloudIdentity>
@@ -219,6 +234,15 @@ interface PatternDao {
     /** See [CourseDao.clearDirtyIfUnchanged] for why this is not an unconditional clear. */
     @Query("UPDATE patterns SET dirty = 0 WHERE id = :id AND clientUpdatedAt = :clientUpdatedAt")
     suspend fun clearDirtyIfUnchanged(id: Long, clientUpdatedAt: Long)
+
+    @Query("UPDATE patterns SET dirty = 0, clientUpdatedAt = :syncedClientUpdatedAt WHERE id = :id AND clientUpdatedAt = :expectedClientUpdatedAt")
+    suspend fun clearDirtyAndSyncTimestamp(id: Long, expectedClientUpdatedAt: Long, syncedClientUpdatedAt: Long)
+
+    @Query("SELECT MAX(clientUpdatedAt) FROM patterns")
+    suspend fun maxClientUpdatedAt(): Long?
+
+    @Query("SELECT * FROM patterns WHERE courseId = :courseId")
+    suspend fun forCourse(courseId: Long): List<PatternEntity>
 
     @Query("SELECT id, cloudId FROM patterns WHERE cloudId IS NOT NULL")
     suspend fun cloudIdentities(): List<CloudIdentity>
@@ -296,6 +320,15 @@ interface SessionDao {
     /** See [CourseDao.clearDirtyIfUnchanged] for why this is not an unconditional clear. */
     @Query("UPDATE sessions SET dirty = 0 WHERE id = :id AND clientUpdatedAt = :clientUpdatedAt")
     suspend fun clearDirtyIfUnchanged(id: Long, clientUpdatedAt: Long)
+
+    @Query("UPDATE sessions SET dirty = 0, clientUpdatedAt = :syncedClientUpdatedAt WHERE id = :id AND clientUpdatedAt = :expectedClientUpdatedAt")
+    suspend fun clearDirtyAndSyncTimestamp(id: Long, expectedClientUpdatedAt: Long, syncedClientUpdatedAt: Long)
+
+    @Query("SELECT MAX(clientUpdatedAt) FROM sessions")
+    suspend fun maxClientUpdatedAt(): Long?
+
+    @Query("SELECT * FROM sessions WHERE patternId = :patternId")
+    suspend fun forPattern(patternId: Long): List<SessionEntity>
 
     @Query("SELECT id, cloudId FROM sessions WHERE cloudId IS NOT NULL")
     suspend fun cloudIdentities(): List<CloudIdentity>

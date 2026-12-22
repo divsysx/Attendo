@@ -10,9 +10,11 @@ import com.attendo.core.backup.BackupProblem
 import com.attendo.core.backup.BackupReadResult
 import com.attendo.core.backup.BackupSnapshot
 import com.attendo.core.backup.BackupSummary
+import com.attendo.core.sync.AttendanceSyncPolicy
 import com.attendo.data.db.AttendoDatabase
 import com.attendo.data.db.toEntity
 import com.attendo.data.db.toModel
+import com.attendo.data.sync.AttendanceSyncStore
 import java.time.Instant
 import java.time.LocalDate
 
@@ -81,6 +83,8 @@ class BackupRepository(
     private val settings: SettingsStore,
     private val appVersion: AppVersion,
     private val safety: SafetySnapshotStore,
+    private val withSyncPaused: suspend (suspend () -> RestoreResult) -> RestoreResult = { it() },
+    private val onRestored: () -> Unit = {},
     private val now: () -> Instant = Instant::now,
     private val today: () -> LocalDate = LocalDate::now,
 ) {
@@ -89,6 +93,8 @@ class BackupRepository(
     private val patternDao = database.patternDao()
     private val sessionDao = database.sessionDao()
     private val semesterDao = database.semesterDao()
+    private val syncDao = database.attendanceSyncDao()
+    private val syncStore by lazy { AttendanceSyncStore(database, now) }
 
     // ---- reading the install ------------------------------------------------
 
@@ -216,11 +222,42 @@ class BackupRepository(
 
     // ---- the write itself ---------------------------------------------------
 
-    private suspend fun write(incoming: BackupSnapshot): RestoreResult {
+    private suspend fun write(incoming: BackupSnapshot): RestoreResult = withSyncPaused {
         val plan = incoming.readyToWrite()
 
         val failure = runCatching {
             database.withTransaction {
+                val existingSemesters = semesterDao.all()
+                val existingCourses = courseDao.all()
+                val existingPatterns = patternDao.all()
+                val existingSessions = sessionDao.all()
+                val existingStates = syncDao.allStates()
+
+                val maxKnownRemote = listOfNotNull(
+                    semesterDao.maxClientUpdatedAt(),
+                    courseDao.maxClientUpdatedAt(),
+                    patternDao.maxClientUpdatedAt(),
+                    sessionDao.maxClientUpdatedAt(),
+                    existingStates.mapNotNull { it.accountsClientUpdatedAt }.maxOrNull(),
+                ).maxOrNull()
+                val restoreStamp = AttendanceSyncPolicy.effectiveMergeTimestamp(
+                    now().toEpochMilli(),
+                    maxKnownRemote,
+                )
+                val restoreInstant = Instant.ofEpochMilli(restoreStamp)
+
+                // Tombstone previously synced cloud rows so pull-before-push does not
+                // resurrect pre-restore data on top of the backup the student chose.
+                syncStore.recordDeleted(
+                    AttendanceSyncStore.DeletedRows(
+                        semesters = existingSemesters,
+                        courses = existingCourses,
+                        patterns = existingPatterns,
+                        sessions = existingSessions,
+                    ),
+                    restoreInstant,
+                )
+
                 sessionDao.deleteAll()
                 patternDao.deleteAll()
                 courseDao.deleteAll()
@@ -230,11 +267,22 @@ class BackupRepository(
                 // point at semester ids the file's own semesters were never given.
                 semesterDao.deleteAll()
 
-                semesterDao.insertAll(plan.semesters.map { it.toEntity() })
+                semesterDao.insertAll(plan.semesters.map { it.toEntity().copy(clientUpdatedAt = restoreStamp, dirty = true) })
                 // Courses next: sessions and patterns carry a foreign key to them.
-                courseDao.insertAll(plan.courses.map { it.toEntity() })
-                patternDao.insertAll(plan.patterns.map { it.toEntity() })
-                sessionDao.insertAll(plan.sessions.map { it.toEntity() })
+                courseDao.insertAll(plan.courses.map { it.toEntity().copy(clientUpdatedAt = restoreStamp, dirty = true) })
+                patternDao.insertAll(plan.patterns.map { it.toEntity().copy(clientUpdatedAt = restoreStamp, dirty = true) })
+                sessionDao.insertAll(plan.sessions.map { it.toEntity().copy(clientUpdatedAt = restoreStamp, dirty = true) })
+
+                // Clear accountsFingerprint so the restored settings are pushed cleanly and
+                // bump accountsClientUpdatedAt floor so the push beats any prior cloud copy.
+                for (state in existingStates) {
+                    syncDao.putState(
+                        state.copy(
+                            accountsFingerprint = null,
+                            accountsClientUpdatedAt = maxOf(state.accountsClientUpdatedAt ?: 0L, restoreStamp - 1L),
+                        ),
+                    )
+                }
 
                 // Read back inside the transaction, so a mismatch can still be undone by
                 // throwing. Compared as normalised snapshots: what has to match is the data,
@@ -258,7 +306,7 @@ class BackupRepository(
         }.exceptionOrNull()
 
         if (failure != null) {
-            return RestoreResult.Failed(
+            return@withSyncPaused RestoreResult.Failed(
                 "The restore was cancelled and your data was left as it was. " +
                     (failure.message?.trim()?.ifBlank { null } ?: "The backup could not be written."),
                 dataUnchanged = true,
@@ -277,6 +325,8 @@ class BackupRepository(
                 displayName = plan.preferences.displayName,
                 attendanceStart = plan.preferences.attendanceStart,
             ),
+            preservePromptDismissal = true,
+            notifyWrite = false,
         )
 
         val storedSettings = settings.current
@@ -288,14 +338,15 @@ class BackupRepository(
             storedSettings.displayName != plan.preferences.displayName ||
             storedSettings.attendanceStart != plan.preferences.attendanceStart
         ) {
-            return RestoreResult.Failed(
+            return@withSyncPaused RestoreResult.Failed(
                 "Your classes were restored, but the semester dates and targets were not. " +
                     "Check them in Settings.",
                 dataUnchanged = false,
             )
         }
 
-        return RestoreResult.Restored(Backup(meta = metaNow(), snapshot = plan).summary)
+        onRestored()
+        RestoreResult.Restored(Backup(meta = metaNow(), snapshot = plan).summary)
     }
 
     private fun metaNow() = BackupMeta(

@@ -388,37 +388,37 @@ SELECT is(
 
 -- Payload validation ---------------------------------------------------------
 SELECT is(
-  (pg_temp.submit_as('class_room_changed', null, current_date::date, 10::int,
+  (pg_temp.submit_as('class_room_changed', null, (now() at time zone 'Asia/Kolkata')::date, 10::int,
                      '{}'::jsonb, null, gen_random_uuid()) -> 'code'),
   '"invalid_payload"'::jsonb,
   'class_room_changed without new_room is rejected'
 );
 SELECT is(
-  (pg_temp.submit_as('class_room_changed', null, current_date::date, 10::int,
+  (pg_temp.submit_as('class_room_changed', null, (now() at time zone 'Asia/Kolkata')::date, 10::int,
                      '{"new_room": "211"}'::jsonb, null, gen_random_uuid()) -> 'ok'),
   'true'::jsonb,
   'class_room_changed with new_room is accepted'
 );
 SELECT is(
-  (pg_temp.submit_as('class_time_changed', null, current_date::date, 10::int,
+  (pg_temp.submit_as('class_time_changed', null, (now() at time zone 'Asia/Kolkata')::date, 10::int,
                      '{}'::jsonb, null, gen_random_uuid()) -> 'code'),
   '"invalid_payload"'::jsonb,
   'class_time_changed without new_start_hour is rejected'
 );
 SELECT is(
-  (pg_temp.submit_as('class_time_changed', null, current_date::date, 10::int,
+  (pg_temp.submit_as('class_time_changed', null, (now() at time zone 'Asia/Kolkata')::date, 10::int,
                      '{"new_start_hour": 12}'::jsonb, null, gen_random_uuid()) -> 'ok'),
   'true'::jsonb,
   'class_time_changed with a valid new_start_hour is accepted'
 );
 SELECT is(
-  (pg_temp.submit_as('class_time_changed', null, current_date::date, 10::int,
+  (pg_temp.submit_as('class_time_changed', null, (now() at time zone 'Asia/Kolkata')::date, 10::int,
                      '{"new_start_hour": 20}'::jsonb, null, gen_random_uuid()) -> 'code'),
   '"invalid_payload"'::jsonb,
   'class_time_changed with out-of-range new_start_hour is rejected'
 );
 SELECT is(
-  (pg_temp.submit_as('class_time_changed', null, current_date::date, 10::int,
+  (pg_temp.submit_as('class_time_changed', null, (now() at time zone 'Asia/Kolkata')::date, 10::int,
                      '{"new_start_hour": "abc"}'::jsonb, null, gen_random_uuid()) -> 'code'),
   '"invalid_payload"'::jsonb,
   'class_time_changed with a non-numeric new_start_hour is rejected (friendly code)'
@@ -444,13 +444,13 @@ SELECT is(
 
 -- Out-of-range start hour and date -------------------------------------------
 SELECT is(
-  (pg_temp.submit_as('class_cancelled', null, current_date::date, 8::int,
+  (pg_temp.submit_as('class_cancelled', null, (now() at time zone 'Asia/Kolkata')::date, 8::int,
                      '{}'::jsonb, null, gen_random_uuid()) -> 'code'),
   '"invalid_start_hour"'::jsonb,
   'start_hour below the teaching grid is rejected with invalid_start_hour'
 );
 SELECT is(
-  (pg_temp.submit_as('class_cancelled', null, (current_date + 10)::date, null::int,
+  (pg_temp.submit_as('class_cancelled', null, ((now() at time zone 'Asia/Kolkata')::date + 10)::date, null::int,
                      '{}'::jsonb, null, gen_random_uuid()) -> 'code'),
   '"date_out_of_range"'::jsonb,
   'class_date more than 1 day ahead is rejected'

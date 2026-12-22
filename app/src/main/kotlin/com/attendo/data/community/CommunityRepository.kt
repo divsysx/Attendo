@@ -92,13 +92,14 @@ class CommunityRepository(
         val error = CommunityRules.reportValidationError(kind, room, classDate, startHour, payload, note)
         if (error != null) return error
 
-        val today = LocalDate.now()
+        val nowInstant = now()
+        val today = CommunityRules.campusToday(nowInstant)
         if (observationType == CommunityObservationType.FUTURE) {
             val claimError = CommunityRules.futureClaimValidationError(
                 kind = kind,
                 room = room,
                 today = today,
-                now = java.time.LocalDateTime.now(),
+                now = CommunityRules.campusDateTime(nowInstant),
                 targetStartHour = targetStartHour,
             )
             if (claimError != null) return claimError
@@ -118,7 +119,7 @@ class CommunityRepository(
             observationType = observationType,
             eventDate = if (observationType == CommunityObservationType.FUTURE) today else null,
             targetStartHour = targetStartHour,
-            createdAt = now(),
+            createdAt = nowInstant,
         )
         scope.launch {
             dao.upsertOutbox(row)
@@ -483,9 +484,12 @@ class CommunityRepository(
     /** "Is this accurate?" — one verdict per user per observation. */
     fun verify(observationId: String, verdict: Boolean, onDone: (RemoteReportApi.SubmitResult) -> Unit) {
         scope.launch {
-            val result = client?.let {
-                rpcWithTransientRetry { RemoteReportApi(it).verify(observationId, verdict) }
-            } ?: RemoteReportApi.SubmitResult.Unreachable
+            val api = authenticatedApi()
+            val result = if (api != null) {
+                rpcWithTransientRetry { api.verify(observationId, verdict) }
+            } else {
+                RemoteReportApi.SubmitResult.Unreachable
+            }
             onDone(result)
         }
     }
@@ -666,22 +670,26 @@ class CommunityRepository(
         val api = authenticatedApi() ?: return AtidExportResult.Unreachable
         var code: String? = null
         var expiresAt = Instant.EPOCH
+        var mintedAt: Instant? = null
         try {
             when (val began = api.beginIdentityTransfer()) {
                 is RemoteReportApi.TransferResult.CodeMinted -> {
                     code = began.code
                     expiresAt = began.expiresAt
+                    mintedAt = began.serverNow
                 }
                 is RemoteReportApi.TransferResult.Rejected -> return AtidExportResult.Refused(began.code)
                 else -> return AtidExportResult.Unreachable
             }
-            val content = AtidCodec.encode(code!!, passphrase, now())
+            val content = AtidCodec.encode(code!!, passphrase, mintedAt ?: now())
             val written = AtidFileStore(context).writeTo(uri, content)
             return if (written) {
                 // The code dies with this frame; what the UI shows afterwards comes
                 // from expiresAt, which carries no secret.
                 AtidExportResult.Exported(expiresAt)
             } else {
+                // Release the server-side ARMED grant so the student is not blocked if writing failed.
+                runCatching { api.abortIdentityTransfer() }
                 AtidExportResult.WriteFailed
             }
         } finally {
@@ -742,10 +750,12 @@ class CommunityRepository(
                         // into the outbox, so they read as "Your report" instead
                         // of strangers' reports with buttons the server refuses.
                         if (claimed.replaced) {
-                            database.withTransaction {
-                                dao.clearOutbox()
-                                dao.clearCachedObservations()
-                                dao.clearDismissed()
+                            sync.withSendsBlocked {
+                                database.withTransaction {
+                                    dao.clearOutbox()
+                                    dao.clearCachedObservations()
+                                    dao.clearDismissed()
+                                }
                             }
                         }
                         refresh()
@@ -845,13 +855,15 @@ class CommunityRepository(
      */
     suspend fun startFreshIdentity(): Boolean {
         val c = client ?: return false
-        CommunityIdentityStore(context).signOutAndWipe(c)
-        database.withTransaction {
-            dao.clearCachedObservations()
-            dao.clearOutbox()
-            dao.clearDismissed()
+        return sync.withSendsBlocked {
+            CommunityIdentityStore(context).signOutAndWipe(c)
+            database.withTransaction {
+                dao.clearCachedObservations()
+                dao.clearOutbox()
+                dao.clearDismissed()
+            }
+            CommunityIdentityStore(context).ensureSession(c) != null
         }
-        return CommunityIdentityStore(context).ensureSession(c) != null
     }
 
     /**

@@ -17,6 +17,7 @@ import com.attendo.data.community.CommunityClient
 import com.attendo.data.db.AttendoDatabase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -119,7 +120,12 @@ class AttendanceSyncEngine(
     /** Bumped by every trigger; conflated, so a storm of them is one extra pass. */
     private val wakeups = MutableStateFlow(0L)
 
+    /** True while an app-scoped account/reconciliation transition is running. */
+    private val _transitioning = MutableStateFlow(false)
+    val transitioning: StateFlow<Boolean> = _transitioning
+
     private var job: Job? = null
+    private var localWriteWakeJob: Job? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     /**
@@ -177,6 +183,51 @@ class AttendanceSyncEngine(
     fun wake() {
         wakeups.update { it + 1 }
     }
+
+    /**
+     * Runs an account-switch or returning-account reconciliation transition on the
+     * application [scope] under [passGate], so pressing Back immediately after tapping
+     * Merge/Restore/Switch never cancels the database work mid-flight and rapid double-taps
+     * are ignored.
+     */
+    fun launchTransition(block: suspend () -> Unit) {
+        if (!_transitioning.compareAndSet(false, true)) return
+        scope.launch {
+            try {
+                passGate.withLock { block() }
+            } finally {
+                _transitioning.value = false
+            }
+        }
+    }
+
+    /**
+     * Runs [block] while holding [passGate] so no sync pass can interleave with a
+     * local backup restore, sign-out, or reset.
+     */
+    suspend fun <T> withSyncPaused(block: suspend () -> T): T = passGate.withLock { block() }
+
+    /**
+     * Records a local attendance or settings write: if the phone is owned by a live account
+     * that is currently signed out, stamps `loggedOutEditsForUserId`; if currently linked,
+     * schedules a debounced sync wake-up.
+     */
+    fun notifyLocalWrite() {
+        scope.launch {
+            val linkedUid = (accountState.value as? AccountState.Linked)?.uid
+            runCatching { store.markLoggedOutEditIfUnsigned(linkedUid) }
+            if (linkedUid != null) {
+                localWriteWakeJob?.cancel()
+                localWriteWakeJob = scope.launch {
+                    delay(LOCAL_WRITE_WAKE_DEBOUNCE_MS)
+                    wake()
+                }
+            }
+        }
+    }
+
+    suspend fun prepareKeepLocalAndMerge(userId: String) =
+        store.prepareKeepLocalAndMerge(userId, settings.current, now())
 
     /**
      * The account this device's attendance belongs to, or null when none has claimed it.
@@ -393,6 +444,18 @@ class AttendanceSyncEngine(
             }
         }
 
+        // Do not auto-pull or auto-push while the returning student has un-reconciled
+        // signed-out edits awaiting their Merge / Restore choice.
+        if (AttendanceSyncPolicy.isSyncBlockedForReconciliation(
+                ownerUserId = owner?.userId,
+                loggedOutEditsForUserId = store.loggedOutEditsForUserId(),
+                currentUserId = userId,
+            )
+        ) {
+            Log.d(TAG, "operation: runPass, blocked awaiting returning-account reconciliation -> Refused")
+            return SyncPassResult.Refused
+        }
+
         val at = now()
         val state = try {
             store.ensureState(userId)
@@ -527,9 +590,20 @@ class AttendanceSyncEngine(
         val floor = AttendanceSyncPolicy.pullFloor(cursor, scope)
         Log.d(TAG, "operation: pullAll, scope: $scope, cursor: $cursor, floor: $floor")
 
+        val supersededSemesters = mutableMapOf<String, Long>()
+        val supersededCourses = mutableMapOf<String, Long>()
+        val supersededPatterns = mutableMapOf<String, Long>()
+
         val pulls = SyncTable.entries.map { table ->
             try {
-                pullTable(api, table, floor)
+                pullTable(
+                    api = api,
+                    table = table,
+                    floor = floor,
+                    supersededSemesters = supersededSemesters,
+                    supersededCourses = supersededCourses,
+                    supersededPatterns = supersededPatterns,
+                )
             } catch (t: Throwable) {
                 Log.e(TAG, "operation: pullAll, pullTable(${table.wireName}) exception class: ${t::class.qualifiedName}, message: ${t.message}", t)
                 throw t
@@ -572,22 +646,35 @@ class AttendanceSyncEngine(
     )
 
     /** The four tables, each read through the same loop with its own row type and apply step. */
-    private suspend fun pullTable(api: AttendanceSyncApi, table: SyncTable, floor: Long): TablePull =
+    private suspend fun pullTable(
+        api: AttendanceSyncApi,
+        table: SyncTable,
+        floor: Long,
+        supersededSemesters: MutableMap<String, Long>,
+        supersededCourses: MutableMap<String, Long>,
+        supersededPatterns: MutableMap<String, Long>,
+    ): TablePull =
         when (table) {
             SyncTable.SEMESTERS -> pullPages(api, table, floor, SemesterRow.serializer(), { it.revision }) {
-                store.applySemesters(it)
+                store.applySemesters(it).also { applied ->
+                    supersededSemesters += applied.supersededSemesters
+                }
             }
 
             SyncTable.COURSES -> pullPages(api, table, floor, CourseRow.serializer(), { it.revision }) {
-                store.applyCourses(it)
+                store.applyCourses(it, supersededSemesters).also { applied ->
+                    supersededCourses += applied.supersededCourses
+                }
             }
 
             SyncTable.PATTERNS -> pullPages(api, table, floor, PatternRow.serializer(), { it.revision }) {
-                store.applyPatterns(it)
+                store.applyPatterns(it, supersededCourses).also { applied ->
+                    supersededPatterns += applied.supersededPatterns
+                }
             }
 
             SyncTable.SESSIONS -> pullPages(api, table, floor, SessionRow.serializer(), { it.revision }) {
-                store.applySessions(it)
+                store.applySessions(it, supersededCourses, supersededPatterns)
             }
         }
 
@@ -691,7 +778,7 @@ class AttendanceSyncEngine(
             Log.d(TAG, "operation: pullAccounts, settingsFromAccount declined the row (unreadable, not newer than what was agreed, or local settings changed since) -> read, nothing to apply")
             return true
         }
-        settings.replaceAll(applied)
+        settings.replaceAll(applied, preservePromptDismissal = true, notifyWrite = false)
         // Recorded after the settings are in place, never before. A crash between the two
         // leaves the row to be re-decided — the local settings now match it, so it is a
         // no-op next pass. The other order would leave this device believing it had agreed
@@ -728,14 +815,19 @@ class AttendanceSyncEngine(
         )
 
         val accepted = mutableMapOf<SyncTable, MutableList<AttendanceSyncStore.Outgoing>>()
+        val clampedTimestamps = mutableMapOf<SyncTable, MutableMap<String, Long>>()
         var tablesOk = true
         for ((table, rows) in batch.bodies) {
             var tableOk = true
             for (chunk in rows.chunked(AttendanceSyncPolicy.PUSH_CHUNK_SIZE)) {
                 Log.d(TAG, "operation: push, table: ${table.wireName}, sending chunk size: ${chunk.size}")
                 when (val res = api.push(table, chunk.map { it.body })) {
-                    AttendanceSyncApi.PushResult.Ok ->
+                    is AttendanceSyncApi.PushResult.Ok -> {
                         accepted.getOrPut(table) { mutableListOf() } += chunk
+                        if (res.clampedTimestamps.isNotEmpty()) {
+                            clampedTimestamps.getOrPut(table) { mutableMapOf() } += res.clampedTimestamps
+                        }
+                    }
 
                     // Refused is not retryable in this pass — the server will say the same
                     // thing again — but it is not fatal either: the rows keep their `dirty`
@@ -761,7 +853,7 @@ class AttendanceSyncEngine(
         for ((table, group) in batch.tombstones.groupBy { it.table }) {
             for (chunk in group.chunked(AttendanceSyncPolicy.PUSH_CHUNK_SIZE)) {
                 when (api.push(table, chunk.map { it.body })) {
-                    AttendanceSyncApi.PushResult.Ok -> acceptedTombstones += chunk.map { it.key }
+                    is AttendanceSyncApi.PushResult.Ok -> acceptedTombstones += chunk.map { it.key }
                     else -> {
                         tombstonesOk = false
                         break
@@ -772,9 +864,12 @@ class AttendanceSyncEngine(
 
         var accountsAgreed: AttendanceSyncStore.AccountsAgreed? = null
         batch.accounts?.let { body ->
-            if (api.pushAccounts(body) == AttendanceSyncApi.PushResult.Ok) {
+            val res = api.pushAccounts(body)
+            if (res is AttendanceSyncApi.PushResult.Ok) {
                 accountsAgreed = AttendanceSyncStore.AccountsAgreed(
-                    clientUpdatedAt = batch.accountsClientUpdatedAt ?: at.toEpochMilli(),
+                    clientUpdatedAt = res.clampedTimestamps[userId]
+                        ?: batch.accountsClientUpdatedAt
+                        ?: at.toEpochMilli(),
                     fingerprint = batch.accountsFingerprint.orEmpty(),
                 )
             }
@@ -792,6 +887,7 @@ class AttendanceSyncEngine(
             accountsAgreed = accountsAgreed,
             initialDone = batch.initial && tablesOk && tombstonesOk,
             at = at,
+            clampedTimestamps = clampedTimestamps,
         )
 
         return accepted.isNotEmpty() || acceptedTombstones.isNotEmpty() || accountsAgreed != null
@@ -824,6 +920,9 @@ class AttendanceSyncEngine(
          * continues from there.
          */
         const val MAX_RECONCILE_ROUNDS = 20
+
+        /** Brief debounce so rapid attendance taps coalesce into one sync wake-up. */
+        const val LOCAL_WRITE_WAKE_DEBOUNCE_MS = 1_500L
     }
 }
 

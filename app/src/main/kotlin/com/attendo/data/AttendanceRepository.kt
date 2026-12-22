@@ -40,6 +40,7 @@ import java.time.LocalDateTime
  */
 class AttendanceRepository(
     private val database: AttendoDatabase,
+    private val onLocalWrite: () -> Unit = {},
     private val now: () -> Instant = Instant::now,
 ) {
 
@@ -83,12 +84,16 @@ class AttendanceRepository(
      * synced". Stamping the mapper would put a cloud identity on rows that never had one.
      */
     private fun CourseEntity.owed(at: Long): CourseEntity =
-        copy(clientUpdatedAt = at, dirty = true)
+        copy(clientUpdatedAt = at, dirty = true).also { onLocalWrite() }
 
     private fun PatternEntity.owed(at: Long): PatternEntity =
-        copy(clientUpdatedAt = at, dirty = true)
+        copy(clientUpdatedAt = at, dirty = true).also { onLocalWrite() }
 
     private fun SessionEntity.owed(at: Long): SessionEntity =
+        copy(clientUpdatedAt = at, dirty = true).also { onLocalWrite() }
+
+    /** Automatic draft generation: dirty for sync, but not a deliberate signed-out user edit. */
+    private fun SessionEntity.owedFromGenerator(at: Long): SessionEntity =
         copy(clientUpdatedAt = at, dirty = true)
 
     /**
@@ -197,7 +202,7 @@ class AttendanceRepository(
         // the same account would see a timetable with holes in it. `insertGenerated` ignores
         // conflicts, so re-running this over an existing row still writes nothing.
         val stamp = nowInstant().toEpochMilli()
-        sessionDao.insertGenerated(drafts.map { it.toSession().toEntity().owed(stamp) })
+        sessionDao.insertGenerated(drafts.map { it.toSession().toEntity().owedFromGenerator(stamp) })
             .count { it != -1L }
     }
 
@@ -577,6 +582,7 @@ class AttendanceRepository(
         syncStore.recordDeleted(AttendanceSyncStore.DeletedRows(sessions = removed), at)
         session.movedToSessionId?.let { sessionDao.deleteById(it) }
         sessionDao.deleteById(session.id)
+        onLocalWrite()
     }
 
     // ---- courses ------------------------------------------------------------
@@ -626,6 +632,7 @@ class AttendanceRepository(
             at,
         )
         courseDao.deleteById(course.id)
+        onLocalWrite()
     }
 
     // ---- patterns -----------------------------------------------------------
@@ -642,8 +649,10 @@ class AttendanceRepository(
      * the ordering that makes it safe — tombstones committed with the delete, in one
      * transaction — has to be the caller's too. See [com.attendo.data.RolloverRepository].
      */
-    suspend fun recordRemoval(rows: AttendanceSyncStore.DeletedRows, at: Instant) =
+    suspend fun recordRemoval(rows: AttendanceSyncStore.DeletedRows, at: Instant) {
         syncStore.recordDeleted(rows, at)
+        onLocalWrite()
+    }
 
     suspend fun addPattern(pattern: SessionPattern): Long =
         patternDao.insert(pattern.toEntity().owed(nowInstant().toEpochMilli()))

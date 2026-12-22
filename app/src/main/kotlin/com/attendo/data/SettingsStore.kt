@@ -80,7 +80,10 @@ data class AppSettings(
  * needs the target, and a flow lets those screens recompose when it changes without
  * anything having to remember to tell them.
  */
-class SettingsStore(context: Context) {
+class SettingsStore(
+    context: Context,
+    private val onLocalWrite: () -> Unit = {},
+) {
 
     private val prefs: SharedPreferences =
         context.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
@@ -172,19 +175,29 @@ class SettingsStore(context: Context) {
      * default instead of surviving from the install being replaced — a restore that left
      * last term's holidays in place would generate classes on the wrong days.
      */
-    fun replaceAll(settings: AppSettings) = edit {
-        clear()
-        putInt(KEY_OVERALL_TARGET, settings.overallTarget.basisPoints)
-        putInt(KEY_COURSE_TARGET, settings.courseTarget.basisPoints)
-        putString(KEY_TERM_START, settings.calendar.termStart.toString())
-        putString(KEY_TERM_END, settings.calendar.termEnd.toString())
-        putString(KEY_HOLIDAYS, joinDates(settings.calendar.holidays))
-        putString(KEY_WORKING_SATURDAYS, joinDates(settings.calendar.workingSaturdays))
-        putString(KEY_SECTION, settings.section)
-        putString(KEY_BATCH, settings.batch)
-        putString(KEY_DISPLAY_NAME, settings.displayName?.trim()?.ifEmpty { null })
-        putString(KEY_ATTENDANCE_BASIS, settings.attendanceStart.basis.name)
-        putString(KEY_JOINED_ON, settings.attendanceStart.joinedOn?.toString())
+    fun replaceAll(
+        settings: AppSettings,
+        preservePromptDismissal: Boolean = false,
+        notifyWrite: Boolean = false,
+    ) {
+        val dismissedKey = if (preservePromptDismissal) readDismissedPromptKey() else null
+        edit(notifyWrite = notifyWrite) {
+            clear()
+            if (dismissedKey != null) {
+                putString(KEY_POST_TERM_CSV_PROMPT_DISMISSED_KEY, dismissedKey)
+            }
+            putInt(KEY_OVERALL_TARGET, settings.overallTarget.basisPoints)
+            putInt(KEY_COURSE_TARGET, settings.courseTarget.basisPoints)
+            putString(KEY_TERM_START, settings.calendar.termStart.toString())
+            putString(KEY_TERM_END, settings.calendar.termEnd.toString())
+            putString(KEY_HOLIDAYS, joinDates(settings.calendar.holidays))
+            putString(KEY_WORKING_SATURDAYS, joinDates(settings.calendar.workingSaturdays))
+            putString(KEY_SECTION, settings.section)
+            putString(KEY_BATCH, settings.batch)
+            putString(KEY_DISPLAY_NAME, settings.displayName?.trim()?.ifEmpty { null })
+            putString(KEY_ATTENDANCE_BASIS, settings.attendanceStart.basis.name)
+            putString(KEY_JOINED_ON, settings.attendanceStart.joinedOn?.toString())
+        }
     }
 
     /**
@@ -199,12 +212,13 @@ class SettingsStore(context: Context) {
         _postTermCsvPromptDismissedKey.value = readDismissedPromptKey()
     }
 
-    private inline fun edit(block: SharedPreferences.Editor.() -> Unit) {
+    private inline fun edit(notifyWrite: Boolean = true, block: SharedPreferences.Editor.() -> Unit) {
         prefs.edit().apply(block).apply()
         // Re-read rather than patching the cached copy, so the flow can never drift from
         // what is actually stored.
         _settings.value = read()
         _postTermCsvPromptDismissedKey.value = readDismissedPromptKey()
+        if (notifyWrite) onLocalWrite()
     }
 
     private fun readDismissedPromptKey(): String? =

@@ -532,7 +532,7 @@ class CommunityViewModel(
      */
     private fun contextDateError(context: ReportContext): String? {
         val date = context.classDate ?: return null
-        return if (!CommunityRules.isReportDateInRange(LocalDate.now(), date)) {
+        return if (!CommunityRules.isReportDateInRange(CommunityRules.campusToday(java.time.Instant.now()), date)) {
             "reports and polls can only be about today, yesterday or tomorrow"
         } else null
     }

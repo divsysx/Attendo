@@ -556,6 +556,7 @@ internal fun reportFailureLine(code: String): String = when (code) {
     // not a verdict on the report, a pause on the phone.
     "identity_frozen" -> "Your identity is moving phones. Check Reporting identity in Settings. " +
         "This report is kept and will send when the move is decided."
+    "expired_offline" -> "This report expired before it could be sent."
     else -> code
 }
 

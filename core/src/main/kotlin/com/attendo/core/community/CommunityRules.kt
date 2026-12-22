@@ -3,7 +3,8 @@ package com.attendo.core.community
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneOffset
+import java.time.LocalDateTime
+import java.time.ZoneId
 
 /**
  * The community feature's pure logic, mirrored from the Postgres contract it talks to.
@@ -16,6 +17,19 @@ import java.time.ZoneOffset
  * the failing test is what says so.
  */
 object CommunityRules {
+
+    /**
+     * Campus timezone — mirrors `community.campus_timezone()` ('Asia/Kolkata', UTC+5:30).
+     * All campus day boundaries, teaching-grid hours, and report/poll/claim expiries
+     * are computed in this zone so midnight..05:30 IST never drifts by one day.
+     */
+    val CAMPUS_ZONE: ZoneId = ZoneId.of("Asia/Kolkata")
+
+    /** The campus calendar date at [instant]. */
+    fun campusToday(instant: Instant): LocalDate = instant.atZone(CAMPUS_ZONE).toLocalDate()
+
+    /** The campus local date-time at [instant]. */
+    fun campusDateTime(instant: Instant): LocalDateTime = instant.atZone(CAMPUS_ZONE).toLocalDateTime()
 
     // ---------------------------------------------------------------- bounds
 
@@ -164,9 +178,8 @@ object CommunityRules {
      * `make_timestamptz(..., 'UTC')`, so both sides compute the same instant.
      */
     fun claimExpiresAt(eventDate: LocalDate, targetStartHour: Int): Instant =
-        eventDate.atStartOfDay(ZoneOffset.UTC)
-            .plusSeconds((targetStartHour + 1) * 3600L)
-            .plusSeconds(30 * 60L)
+        eventDate.atTime(targetStartHour + 1, 30)
+            .atZone(CAMPUS_ZONE)
             .toInstant()
 
     // ---------------------------------------------------------------- undo/withdraw
@@ -212,7 +225,7 @@ object CommunityRules {
      */
     fun reportExpiresAt(now: Instant, classDate: LocalDate?): Instant =
         if (classDate != null) {
-            classDate.atStartOfDay(ZoneOffset.UTC).toInstant().plusSeconds(20 * 3600)
+            classDate.atTime(20, 0).atZone(CAMPUS_ZONE).toInstant()
         } else {
             now.plusSeconds(3 * 3600)
         }
@@ -220,13 +233,14 @@ object CommunityRules {
     /**
      * When a poll closes — the twin of the `closes_at` block in `create_poll`.
      *
-     * A class-bound poll closes 30 minutes after the teaching day (18:30 UTC). Otherwise
-     * three hours. Never more than 24 hours out, and never in the past — a class-bound
-     * poll asked about yesterday would otherwise be born closed, so it gets 30 minutes.
+     * A class-bound poll closes 30 minutes after the teaching day (18:30 campus time).
+     * Otherwise three hours. Never more than 24 hours out, and never in the past — a
+     * class-bound poll asked about yesterday would otherwise be born closed, so it gets
+     * 30 minutes.
      */
     fun pollClosesAt(now: Instant, classDate: LocalDate?): Instant {
         val slotEnd = if (classDate != null) {
-            classDate.atStartOfDay(ZoneOffset.UTC).toInstant().plusSeconds((18 * 3600) + 1800)
+            classDate.atTime(18, 30).atZone(CAMPUS_ZONE).toInstant()
         } else {
             now.plusSeconds(3 * 3600)
         }

@@ -3,6 +3,8 @@ package com.attendo.data.community
 import android.content.Context
 import io.github.jan.supabase.auth.auth
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -32,14 +34,22 @@ class CommunityIdentityStore(private val context: Context) {
      * never an exception into the UI.
      */
     suspend fun ensureSession(client: CommunityClient): String? = withContext(Dispatchers.IO) {
-        val auth = client.client.auth
-        runCatching {
-            // Loads the stored session (refreshing it if expired); null when there is
-            // none to load or it cannot be revived.
-            val restored = runCatching { auth.loadFromStorage() }.getOrDefault(false)
-            if (!restored) auth.signInAnonymously()
-            auth.currentUserOrNull()?.id
-        }.getOrNull()
+        sessionGate.withLock {
+            val auth = client.client.auth
+            runCatching {
+                // Inspect stored session before attempting refresh/mint: if this phone holds a
+                // linked GitHub account session and refresh fails transiently (offline / 5xx),
+                // NEVER clobber the linked account by minting a fresh anonymous user.
+                val stored = runCatching { auth.sessionManager.loadSession() }.getOrNull()
+                val hasLinkedAccount = !stored?.user?.identities.isNullOrEmpty()
+                val restored = runCatching { auth.loadFromStorage() }.getOrDefault(false)
+                if (!restored) {
+                    if (hasLinkedAccount) return@runCatching null
+                    auth.signInAnonymously()
+                }
+                auth.currentUserOrNull()?.id
+            }.getOrNull()
+        }
     }
 
     /**
@@ -54,6 +64,9 @@ class CommunityIdentityStore(private val context: Context) {
     }
 
     companion object {
+        /** Serializes session restore/mint so concurrent callers never mint two anonymous users. */
+        private val sessionGate = Mutex()
+
         /**
          * The dedicated preferences file holding only the anonymous session. Never in
          * any backup include-list (statically guarded by

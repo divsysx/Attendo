@@ -131,7 +131,7 @@ fun ReportSheet(
     var laterToday by rememberSaveable { mutableStateOf(false) }
     var claimHour by rememberSaveable { mutableStateOf(-1) }
     val claimHours = remember {
-        val nowHour = java.time.LocalTime.now().hour
+        val nowHour = com.attendo.core.community.CommunityRules.campusDateTime(java.time.Instant.now()).hour
         TimeGrid.startHours.filter { it > nowHour }
     }
     // Claims are offered only where they mean something: a room the student is looking

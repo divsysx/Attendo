@@ -134,6 +134,12 @@ object AttendanceSyncPolicy {
     private val SESSION_NAMESPACE: UUID = UUID.fromString("6f1e0c2a-9b3d-4f57-8a21-5c7d0e9f4b13")
 
     /**
+     * Frozen namespace for retired-slot sessions (sessions whose originating weekly pattern
+     * no longer exists, e.g. restored from backup with `patternId < 0`).
+     */
+    private val RETIRED_SESSION_NAMESPACE: UUID = UUID.fromString("8a4d7c2e-5f19-4b83-9c6e-2d1a7e4b8f09")
+
+    /**
      * The cloud id of a session generated from a recurring slot on a date.
      *
      * Migration 0020: *"Clients MUST use a deterministic id (e.g. UUIDv5 of pattern_id +
@@ -150,6 +156,21 @@ object AttendanceSyncPolicy {
      */
     fun cloudSessionId(patternCloudId: String, date: LocalDate): String =
         uuidV5(SESSION_NAMESPACE, "$patternCloudId|$date").toString()
+
+    /**
+     * Deterministic cloud id for a session whose weekly pattern was retired (no live
+     * pattern row exists; pushed with `pattern_id = null` so no phantom weekly slots
+     * are synthesized on other devices).
+     */
+    fun retiredSessionCloudId(
+        courseCloudId: String,
+        date: LocalDate,
+        startHour: Int?,
+        kind: String,
+    ): String = uuidV5(
+        RETIRED_SESSION_NAMESPACE,
+        "$courseCloudId|$date|${startHour ?: -1}|$kind",
+    ).toString()
 
     /** A fresh identity for a row with no deterministic derivation — an ad-hoc class, a course. */
     fun newCloudId(): String = UUID.randomUUID().toString()
@@ -392,6 +413,109 @@ object AttendanceSyncPolicy {
             remoteCloudId > localCloudId
         }
     }
+
+    /** Where an applying course row lands, given semantic `(semesterId, lower(code))` lookup. */
+    enum class CoursePlacement {
+        /** A local row already carries the incoming cloud id. */
+        UPDATE,
+        /** No local row carries this cloud id or semantic `(semesterId, lower(code))`. */
+        INSERT,
+        /** A local row matches `(semesterId, lower(code))` with no cloud id yet. */
+        ADOPT,
+        /** A local row matches `(semesterId, lower(code))` under a different cloud id; incoming wins. */
+        SUPERSEDE,
+        /** A local row matches `(semesterId, lower(code))` under a different cloud id; local wins. */
+        KEEP_LOCAL,
+    }
+
+    /**
+     * Deterministic semantic placement for courses sharing `(semesterId, lower(code))`.
+     * Uses the same total order as [semesterIdentitySurvives] so every device converges
+     * on the exact same surviving `cloudId` and tombstones the duplicate.
+     */
+    fun coursePlacement(
+        hasCloudRow: Boolean,
+        codeIsFree: Boolean,
+        occupantCloudId: String?,
+        occupantClientUpdatedAt: Long?,
+        remoteCloudId: String,
+        remoteClientUpdatedAt: Long,
+    ): CoursePlacement = when {
+        hasCloudRow -> CoursePlacement.UPDATE
+        codeIsFree -> CoursePlacement.INSERT
+        occupantCloudId == null -> CoursePlacement.ADOPT
+        semesterIdentitySurvives(
+            remoteCloudId = remoteCloudId,
+            remoteClientUpdatedAt = remoteClientUpdatedAt,
+            localCloudId = occupantCloudId,
+            localClientUpdatedAt = occupantClientUpdatedAt,
+        ) -> CoursePlacement.SUPERSEDE
+        else -> CoursePlacement.KEEP_LOCAL
+    }
+
+    /** Where an applying pattern row lands, given semantic `(courseId, dayOfWeek, startHour, kind)`. */
+    enum class PatternPlacement {
+        UPDATE,
+        INSERT,
+        ADOPT,
+        SUPERSEDE,
+        KEEP_LOCAL,
+    }
+
+    /**
+     * Deterministic semantic placement for weekly patterns sharing
+     * `(courseId, dayOfWeek, startHour, kind)`.
+     */
+    fun patternPlacement(
+        hasCloudRow: Boolean,
+        slotIsFree: Boolean,
+        occupantCloudId: String?,
+        occupantClientUpdatedAt: Long?,
+        remoteCloudId: String,
+        remoteClientUpdatedAt: Long,
+    ): PatternPlacement = when {
+        hasCloudRow -> PatternPlacement.UPDATE
+        slotIsFree -> PatternPlacement.INSERT
+        occupantCloudId == null -> PatternPlacement.ADOPT
+        semesterIdentitySurvives(
+            remoteCloudId = remoteCloudId,
+            remoteClientUpdatedAt = remoteClientUpdatedAt,
+            localCloudId = occupantCloudId,
+            localClientUpdatedAt = occupantClientUpdatedAt,
+        ) -> PatternPlacement.SUPERSEDE
+        else -> PatternPlacement.KEEP_LOCAL
+    }
+
+    /**
+     * True while a returning account has unresolved logged-out edits waiting on the user's
+     * merge/restore decision. Background/automatic sync MUST NOT run while this is true,
+     * otherwise a background pull/push races the modal and silently alters local or cloud state.
+     */
+    fun isSyncBlockedForReconciliation(
+        ownerUserId: String?,
+        loggedOutEditsForUserId: String?,
+        currentUserId: String?,
+    ): Boolean =
+        ownerUserId != null &&
+            currentUserId != null &&
+            ownerUserId == currentUserId &&
+            loggedOutEditsBelongTo(loggedOutEditsForUserId, currentUserId)
+
+    /**
+     * Timestamp guaranteed to strictly beat [maxKnownRemote] (if any) when the user explicitly
+     * chooses "Keep local & merge" or restores a local backup while signed in.
+     */
+    fun effectiveMergeTimestamp(now: Long, maxKnownRemote: Long?): Long =
+        if (maxKnownRemote == null || now > maxKnownRemote) now else maxKnownRemote + 1L
+
+    /**
+     * Collision-free length-prefixed fingerprint encoding for `AccountRow` fields,
+     * replacing raw `|` concatenation so embedded `|` characters cannot collide.
+     */
+    fun canonicalAccountFingerprint(fields: List<String?>): String =
+        fields.joinToString(separator = ";") { value ->
+            if (value == null) "-" else "${value.length}:$value"
+        }
 
     /**
      * The account this device's attendance belongs to, as the owner row records it.

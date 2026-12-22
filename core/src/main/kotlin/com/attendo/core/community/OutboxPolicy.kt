@@ -2,6 +2,7 @@ package com.attendo.core.community
 
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 
 /**
  * When and whether a pending community submission gets retried.
@@ -19,6 +20,12 @@ import java.time.Instant
 object OutboxPolicy {
 
     const val MAX_ATTEMPTS: Int = 5
+
+    /** A PRESENT ("right now") room report queued offline for longer than this is stale. */
+    val PRESENT_MAX_STALENESS: Duration = Duration.ofHours(2)
+
+    /** Fixed recheck interval while a replacement claimant's identity is server-frozen. */
+    val FROZEN_CHECK_DELAY: Duration = Duration.ofMinutes(15)
 
     private val BASE_DELAY: Duration = Duration.ofSeconds(30)
     private val MAX_DELAY: Duration = Duration.ofMinutes(15)
@@ -40,8 +47,47 @@ object OutboxPolicy {
     /**
      * The instant a row becomes due, given when it last failed. Null when the row is
      * terminal — past the cap — and waiting longer will not help.
+     *
+     * When [now] is provided and [lastFailureAt] is ahead of [now] (the device clock jumped
+     * backward), [lastFailureAt] is clamped to [now] so the row is not trapped waiting until
+     * a far-future timestamp.
      */
-    fun nextDueAt(lastFailureAt: Instant, failedAttempts: Int): Instant? =
-        if (!shouldRetry(failedAttempts)) null
-        else lastFailureAt.plus(delayBeforeAttempt(failedAttempts + 1))
+    fun nextDueAt(lastFailureAt: Instant, failedAttempts: Int, now: Instant? = null): Instant? {
+        if (!shouldRetry(failedAttempts)) return null
+        val anchor = if (now != null && lastFailureAt.isAfter(now)) now else lastFailureAt
+        return anchor.plus(delayBeforeAttempt(failedAttempts + 1))
+    }
+
+    /**
+     * Next recheck instant for a row paused by `identity_frozen`. Never capped by
+     * [MAX_ATTEMPTS] so a 24h transfer freeze does not permanently fail queued reports.
+     */
+    fun nextFrozenCheckAt(now: Instant): Instant = now.plus(FROZEN_CHECK_DELAY)
+
+    /**
+     * True when a queued outbox submission has gone stale while offline and must be marked
+     * `expired_offline` locally instead of being broadcast as live.
+     */
+    fun isStaleBeforeSend(
+        observationType: CommunityObservationType,
+        createdAt: Instant,
+        eventDate: LocalDate?,
+        targetStartHour: Int?,
+        now: Instant,
+    ): Boolean = when (observationType) {
+        CommunityObservationType.PRESENT ->
+            Duration.between(createdAt, now) > PRESENT_MAX_STALENESS
+        CommunityObservationType.FUTURE -> {
+            if (eventDate == null || targetStartHour == null) {
+                false
+            } else {
+                val slotStart = eventDate.atTime(targetStartHour, 0)
+                    .atZone(CommunityRules.CAMPUS_ZONE)
+                    .toInstant()
+                !now.isBefore(slotStart)
+            }
+        }
+        CommunityObservationType.HISTORICAL,
+        CommunityObservationType.UNRECOGNIZED -> false
+    }
 }

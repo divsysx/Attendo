@@ -108,6 +108,7 @@ class AccountManager(
      */
     private val terminateLocalAttendanceClaim: suspend (String) -> Unit,
     private val scope: CoroutineScope,
+    private val withAttendanceSyncPaused: suspend (suspend () -> SignOutcome) -> SignOutcome = { it() },
 ) {
 
     /**
@@ -170,6 +171,9 @@ class AccountManager(
     /** The deleted account already announced, so one deletion produces one sentence. */
     private var announcedDeletionFor: String? = null
 
+    /** Last handled OAuth callback fragment, to ignore duplicate intent deliveries. */
+    private var lastHandledFragment: String? = null
+
     /** What the browser round-trip concluded on its own, without a second press. */
     private val handoffNotices = MutableSharedFlow<HandoffNotice>(extraBufferCapacity = 1)
 
@@ -220,15 +224,23 @@ class AccountManager(
             // correct on a cold start (the status is still initializing while the file
             // already names the account) and during a callback, when the live status is
             // transiently unauthenticated but the session on disk is real.
-            val session = (auth.sessionStatus.value as? SessionStatus.Authenticated)?.session
+            val storedSession = (auth.sessionStatus.value as? SessionStatus.Authenticated)?.session
                 ?: runCatching { auth.sessionManager.loadSession() }.getOrNull()
 
-            val state = if (session == null) {
-                // No session to ask about. Not a failure and not a deletion — the student
-                // signed out, or never signed in. Asking the server here would be asking
-                // it about nobody.
+            // Only linked accounts participate in server-deletion lifecycle validation;
+            // anonymous community reporters are never treated as a deleted Attendo account.
+            val isLinkedSession = !storedSession?.user?.identities.isNullOrEmpty()
+            val state = if (storedSession == null || !isLinkedSession) {
                 AuthLifecycleState.NORMAL_SIGNED_OUT
             } else {
+                // Refresh an expired access token before probing GET /auth/v1/user so an
+                // ordinary expired token does not masquerade as an auth failure.
+                val session = if (storedSession.expiresAt <= kotlinx.datetime.Clock.System.now()) {
+                    runCatching { auth.refreshCurrentSession() }
+                    (auth.sessionStatus.value as? SessionStatus.Authenticated)?.session ?: storedSession
+                } else {
+                    storedSession
+                }
                 val probe = runCatching {
                     auth.retrieveUser(session.accessToken)
                     AccountProbe.UserReturned
@@ -238,10 +250,6 @@ class AccountManager(
                     probeOf(error)
                 }
                 AuthLifecyclePolicy.stateOf(probe).also {
-                    // Temporary diagnostic. The verdict is what the whole pass turns on, and
-                    // until now the probe's answer was not recorded anywhere: a lifecycle
-                    // state that forbids work and one that permits it left identical traces.
-                    // Presence only — the token is never named, and neither is its value.
                     android.util.Log.d(
                         "AttendanceSyncDiag",
                         "operation: validateAccount, probe: $probe, lifecycle verdict: $it " +
@@ -251,7 +259,7 @@ class AccountManager(
                 }
             }
 
-            applyLifecycle(state, session?.user?.id)
+            applyLifecycle(state, if (isLinkedSession) storedSession?.user?.id else null)
             state
         }
     }
@@ -404,26 +412,22 @@ class AccountManager(
      */
     fun importCallbackSession(fragment: String) {
         scope.launch {
-            runCatching {
-                val auth = client.client.auth
-                val session = auth.parseSessionFromFragment(fragment)
-                val user = auth.retrieveUser(session.accessToken)
-                // The import window — the one moment this phone holds both identities
-                // at once: the callback's session for the account is parsed and its
-                // user fetched (the sign-in positively succeeded), while the session
-                // the client still runs on is the outgoing one. The swap and the
-                // import are one gated sequence: from the first line inside
-                // withSendsBlocked to the last, no outbox drain may send, re-check, or
-                // mint anything, so no row can leave this phone under the wrong
-                // identity and no identity can be minted mid-swap.
-                withSendsBlocked {
-                    retireTheOutgoingIdentityIfTheUserChanges(auth, user.id)
-                    auth.importSession(session.copy(user = user), source = SessionSource.External)
+            validationGate.withLock {
+                if (fragment == lastHandledFragment) return@withLock
+                lastHandledFragment = fragment
+                runCatching {
+                    val auth = client.client.auth
+                    val session = auth.parseSessionFromFragment(fragment)
+                    val user = auth.retrieveUser(session.accessToken)
+                    withSendsBlocked {
+                        retireTheOutgoingIdentityIfTheUserChanges(auth, user.id)
+                        auth.importSession(session.copy(user = user), source = SessionSource.External)
+                    }
+                }.onFailure { error ->
+                    // Allow retry if import failed before committing the new session.
+                    if (lastHandledFragment == fragment) lastHandledFragment = null
+                    handoffNotices.tryEmit(handoffNoticeOfFailure(error))
                 }
-            }.onFailure { error ->
-                // Which of the import's two sentences this failure earned — and the
-                // cancellation check happens inside, before anything is classified.
-                handoffNotices.tryEmit(handoffNoticeOfFailure(error))
             }
         }
     }
@@ -473,6 +477,12 @@ class AccountManager(
             ?.session?.user?.id
             ?: runCatching { auth.sessionManager.loadSession()?.user?.id }.getOrNull()
         if (previousUserId == null || previousUserId == incomingUserId) return
+        // On a cold-start OAuth callback the process died in the browser and auth has not
+        // yet loaded the outgoing session into memory; load it so the retirement RPC carries
+        // the outgoing anonymous JWT instead of failing with not_authenticated.
+        if (auth.sessionStatus.value !is SessionStatus.Authenticated) {
+            runCatching { auth.loadFromStorage() }
+        }
         when (val outcome = retireOutgoingIdentity(incomingUserId)) {
             // Retired: the server rows are gone. Declined: the server definitively
             // deleted nothing and never will — both are answers, and both leave the
@@ -506,13 +516,15 @@ class AccountManager(
      * told it did not happen rather than left half-signed-out.
      */
     suspend fun signOut(): SignOutcome = withContext(Dispatchers.IO) {
-        runCatching { client.client.auth.signOut() }.fold(
-            onSuccess = { SignOutcome.SignedOut },
-            onFailure = { error ->
-                if (error is CancellationException) throw error
-                SignOutcome.Failed
-            },
-        )
+        withAttendanceSyncPaused {
+            runCatching { client.client.auth.signOut() }.fold(
+                onSuccess = { SignOutcome.SignedOut },
+                onFailure = { error ->
+                    if (error is CancellationException) throw error
+                    SignOutcome.Failed
+                },
+            )
+        }
     }
 
     /**

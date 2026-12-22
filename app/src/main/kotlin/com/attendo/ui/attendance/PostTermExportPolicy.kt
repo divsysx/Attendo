@@ -8,7 +8,7 @@ import java.time.LocalDate
  * Pure gating and copy for the post-semester CSV export prompt and calm Dashboard quick action.
  */
 internal fun postTermPromptKey(semester: Semester?, termEnd: LocalDate): String =
-    if (semester != null && semester.id > 0L) "sem:${semester.id}:$termEnd" else "end:$termEnd"
+    if (semester != null) "sem:${semester.year}:${semester.type.name}:$termEnd" else "end:$termEnd"
 
 internal fun shouldShowPostTermCsvAction(
     today: LocalDate,

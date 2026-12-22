@@ -316,8 +316,8 @@ fun AccountSettingsScreen(
             is AccountTransitionPrompt.ReconcileReturning -> {
                 AlertDialog(
                     onDismissRequest = {
-                        // Dismiss defaults to non-destructive merge
-                        viewModel.reconcileReturningAccount(ReturningReconciliation.KEEP_LOCAL_AND_MERGE)
+                        // Require an explicit choice; outside-tap or Back must not silently
+                        // pick a reconciliation strategy.
                     },
                     containerColor = MaterialTheme.colorScheme.surface,
                     title = { Text("Local changes detected") },

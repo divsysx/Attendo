@@ -58,20 +58,28 @@ class AppContainer(context: Context) {
     // database was ever opened, instead of opening it in order to find out.
     private val databaseDelegate = lazy { AttendoDatabase.build(appContext) }
 
-    /** Outlives every screen, so a checkpoint is not cancelled by the activity going away. */
+    /** Outlives every screen, so a checkpoint or restore is not cancelled by the activity going away. */
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    internal val appScope: CoroutineScope get() = ioScope
 
     val database: AttendoDatabase by databaseDelegate
 
-    val attendance: AttendanceRepository by lazy { AttendanceRepository(database) }
+    val attendance: AttendanceRepository by lazy {
+        AttendanceRepository(database, onLocalWrite = { attendanceSync?.notifyLocalWrite() })
+    }
 
-    val semesters: SemesterRepository by lazy { SemesterRepository(database) }
+    val semesters: SemesterRepository by lazy {
+        SemesterRepository(database, onLocalWrite = { attendanceSync?.notifyLocalWrite() })
+    }
 
     val timetable: TimetableRepository by lazy {
         TimetableRepository(appContext.assets)
     }
 
-    val settings: SettingsStore by lazy { SettingsStore(appContext) }
+    val settings: SettingsStore by lazy {
+        SettingsStore(appContext, onLocalWrite = { attendanceSync?.notifyLocalWrite() })
+    }
 
     /**
      * The "Automatic backup" toggle — read by this app's screens through the flow, and
@@ -122,6 +130,13 @@ class AppContainer(context: Context) {
             // Private storage: the pre-restore copy is an undo for the next minute, not a file
             // the student manages. Exports are what leave the app.
             safety = SafetySnapshotStore(File(appContext.filesDir, "backup")),
+            withSyncPaused = { block ->
+                attendanceSync?.withSyncPaused { block() } ?: block()
+            },
+            onRestored = {
+                attendanceSync?.notifyLocalWrite()
+                attendanceSync?.wake()
+            },
         )
     }
 
@@ -248,6 +263,9 @@ class AppContainer(context: Context) {
                     attendanceSync?.terminateAttendanceClaim(uid)
                 },
                 scope = ioScope,
+                withAttendanceSyncPaused = { block ->
+                    attendanceSync?.withSyncPaused { block() } ?: block()
+                },
             )
         }
     }

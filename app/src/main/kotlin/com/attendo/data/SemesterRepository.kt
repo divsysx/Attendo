@@ -27,6 +27,7 @@ import java.time.Instant
  */
 class SemesterRepository(
     private val database: AttendoDatabase,
+    private val onLocalWrite: () -> Unit = {},
     private val now: () -> Instant = Instant::now,
 ) {
 
@@ -41,6 +42,11 @@ class SemesterRepository(
     /** The semester in use: the newest unarchived one, or null on an install that has none. */
     val current: Flow<Semester?> = semesterDao.observeCurrent().map { it?.toModel() }
 
-    suspend fun setArchived(semesterId: Long, archived: Boolean) =
+    /** One-shot read of the active semester, for write flows that need its id. */
+    suspend fun currentSemester(): Semester? = semesterDao.current()?.toModel()
+
+    suspend fun setArchived(semesterId: Long, archived: Boolean) {
         semesterDao.setArchivedOwed(semesterId, archived, now().toEpochMilli())
+        onLocalWrite()
+    }
 }

@@ -118,7 +118,7 @@ class RolloverRepository(
             val id = semesterDao.insert(bundled.copy(id = 0L, archived = false).toEntity().owed(now()))
             bundled.copy(id = id, archived = false)
         }
-        courseDao.adoptOrphans(established.id)
+        courseDao.adoptOrphans(established.id, now().toEpochMilli())
         established
     }
 

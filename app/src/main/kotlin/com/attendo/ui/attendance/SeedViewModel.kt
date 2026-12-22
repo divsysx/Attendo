@@ -11,6 +11,7 @@ import com.attendo.core.data.SectionSeeder
 import com.attendo.core.data.TimetableMigration
 import com.attendo.core.engine.RoomAvailability
 import com.attendo.data.AttendanceRepository
+import com.attendo.data.SemesterRepository
 import com.attendo.data.SettingsStore
 import com.attendo.data.Timetable
 import com.attendo.data.TimetableRepository
@@ -62,6 +63,7 @@ class SeedViewModel(
     private val attendance: AttendanceRepository,
     private val timetables: TimetableRepository,
     private val settings: SettingsStore,
+    private val semesters: SemesterRepository? = null,
     private val clock: () -> LocalDate = LocalDate::now,
 ) : ViewModel() {
 
@@ -72,6 +74,7 @@ class SeedViewModel(
     /** Null means "the student has not touched the ticks", which is what [defaultFor] fills. */
     private val selection = MutableStateFlow<Set<String>?>(null)
     private val created = MutableStateFlow<Int?>(null)
+    private val applying = MutableStateFlow(false)
 
     init {
         viewModelScope.launch { timetable.value = timetables.timetable() }
@@ -156,13 +159,19 @@ class SeedViewModel(
     fun apply() {
         val chosen = state.value.chosen
         if (chosen.isEmpty()) return
+        if (!applying.compareAndSet(false, true)) return
         val current = choice.value
 
         viewModelScope.launch {
-            val count = attendance.applySeed(chosen)
-            settings.setSection(current.section, current.batch)
-            attendance.syncSessions(settings.current.effectiveCalendar, clock())
-            created.value = count
+            try {
+                val activeSemesterId = semesters?.currentSemester()?.id
+                val count = attendance.applySeed(chosen, semesterId = activeSemesterId)
+                settings.setSection(current.section, current.batch)
+                attendance.syncSessions(settings.current.effectiveCalendar, clock())
+                created.value = count
+            } finally {
+                applying.value = false
+            }
         }
     }
 
@@ -181,7 +190,7 @@ class SeedViewModel(
 
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
-                SeedViewModel(container.attendance, container.timetable, container.settings)
+                SeedViewModel(container.attendance, container.timetable, container.settings, container.semesters)
             }
         }
     }

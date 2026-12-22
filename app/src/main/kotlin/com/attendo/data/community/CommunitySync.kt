@@ -15,6 +15,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -53,9 +54,10 @@ class CommunitySync(
 ) {
     private val dao get() = database.communityDao()
 
-    /** One drain at a time; a second trigger joins by cancelling the wait, not the send. */
+    /** One persistent drain loop; triggers bump [wakeups] instead of cancelling an in-flight RPC. */
     private var drainJob: Job? = null
-    private val wakingUp = MutableStateFlow(false)
+    private var sleepJob: Job? = null
+    private val wakeups = MutableStateFlow(0L)
 
     /**
      * The send gate: no outbox send runs, starts, or decides anything unless it holds
@@ -116,29 +118,48 @@ class CommunitySync(
             runCatching { manager?.unregisterNetworkCallback(it) }
         }
         networkCallback = null
+        sleepJob?.cancel()
+        sleepJob = null
         drainJob?.cancel()
+        drainJob = null
     }
 
     /**
      * Wakes the engine: starts a drain pass now (or, if one is already sending, makes
-     * sure a fresh pass follows it).
+     * sure a fresh pass follows it without cancelling an in-flight RPC).
      */
     fun drain() {
-        drainJob?.cancel()
-        drainJob = scope.launch {
-            drainOnce()
-            // Then sleep-walk: while not-yet-due rows exist, wake up when the earliest
-            // becomes due. A row with no failures is never "not yet due" (it is always
-            // sendable — see sendRows), so only backoff schedules keep the loop alive;
-            // a pass that sends everything simply does not reschedule.
+        sleepJob?.cancel()
+        if (drainJob == null || drainJob?.isActive != true) {
+            drainJob = scope.launch {
+                wakeups.collect {
+                    runCatching { drainOnce() }
+                    scheduleNextWakeup()
+                }
+            }
+        }
+        wakeups.update { it + 1 }
+    }
+
+    private suspend fun scheduleNextWakeup() {
+        sleepJob?.cancel()
+        sleepJob = scope.launch {
             while (true) {
+                val nowInstant = now()
                 val pending = pendingRows().filter { it.failedAttempts > 0 }
-                val due = pending
-                    .mapNotNull { OutboxPolicy.nextDueAt(it.lastFailureAt ?: it.createdAt, it.failedAttempts) }
-                    .minOrNull() ?: break
-                val wait = java.time.Duration.between(now(), due).toMillis().coerceAtLeast(1000)
+                val frozenDue = pendingRows().mapNotNull { row ->
+                    row.frozenAt?.let { OutboxPolicy.nextFrozenCheckAt(it) }
+                }
+                val retryDue = pending
+                    .filter { it.frozenAt == null }
+                    .mapNotNull {
+                        OutboxPolicy.nextDueAt(it.lastFailureAt ?: it.createdAt, it.failedAttempts, nowInstant)
+                    }
+                val due = (retryDue + frozenDue).minOrNull() ?: break
+                val wait = java.time.Duration.between(nowInstant, due).toMillis().coerceAtLeast(1000)
                 delay(wait)
-                drainOnce()
+                wakeups.update { it + 1 }
+                break
             }
         }
     }
@@ -184,14 +205,33 @@ class CommunitySync(
             // transaction, so the count is zero and this row is skipped, whatever the
             // in-memory list still holds.
             if (dao.outboxPendingCount(row.idempotencyKey) == 0) continue
-            // The first attempt is due now — a report the student just filed sends
-            // immediately, online or not. Backoff is for *retries*: it begins after
-            // the first failure, judged from that failure's timestamp, never from
-            // createdAt (the old behavior: even attempt zero waited 30 seconds,
-            // which read on screen as a stuck "Waiting to send").
-            if (row.failedAttempts > 0) {
-                val dueAt = OutboxPolicy.nextDueAt(row.lastFailureAt ?: row.createdAt, row.failedAttempts)
-                if (dueAt != null && dueAt > now()) continue
+
+            val currentNow = now()
+            // Drop stale offline observations before broadcasting them as live.
+            if (OutboxPolicy.isStaleBeforeSend(
+                    observationType = row.observationType,
+                    createdAt = row.createdAt,
+                    eventDate = row.eventDate,
+                    targetStartHour = row.targetStartHour,
+                    now = currentNow,
+                )
+            ) {
+                dao.markOutboxRejected(row.idempotencyKey, "expired_offline")
+                continue
+            }
+
+            // Frozen rows re-probe on their own 15-minute cadence without aging into FAILED.
+            if (row.frozenAt != null) {
+                if (OutboxPolicy.nextFrozenCheckAt(row.frozenAt) > currentNow) continue
+            } else {
+                if (row.failedAttempts > 0) {
+                    val dueAt = OutboxPolicy.nextDueAt(
+                        lastFailureAt = row.lastFailureAt ?: row.createdAt,
+                        failedAttempts = row.failedAttempts,
+                        now = currentNow,
+                    ) ?: continue
+                    if (dueAt > currentNow) continue
+                }
             }
 
             val payload = runCatching {
@@ -224,16 +264,8 @@ class CommunitySync(
                 is RemoteReportApi.SubmitResult.Rejected ->
                     when {
                         result.code == "identity_frozen" -> {
-                            // This install holds a pending replacement claim: the server
-                            // refuses its writes for the window, and the refusal is a
-                            // *state*, not a verdict on the report. The row keeps its
-                            // schedule: it sends when the claim completes (and is then
-                            // the new identity's) or when the claim dies and the freeze
-                            // lifts — never marked rejected, never lost. The frozen
-                            // stamp is what "My Reports" renders as the identity-move
-                            // sentence, instead of letting the attempt cap age the row
-                            // into a network failure it never was.
-                            dao.markOutboxFrozen(row.idempotencyKey, row.failedAttempts + 1, now())
+                            // Keep failedAttempts unchanged so a frozen row never exhausts MAX_ATTEMPTS.
+                            dao.markOutboxFrozen(row.idempotencyKey, row.failedAttempts, now())
                         }
 
                         // A duplicate means the report is already on the server under

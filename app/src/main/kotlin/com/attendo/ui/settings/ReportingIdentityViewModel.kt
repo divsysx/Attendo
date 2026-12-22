@@ -563,8 +563,8 @@ class ReportingIdentityViewModel(
                     } else {
                         IdentityNotice(
                             title = "Couldn't start fresh",
-                            message = "The new identity could not be created. The moved " +
-                                "one is still signed in, and still cannot report.",
+                            message = "The moved identity was signed out, but a new identity could " +
+                                "not be created yet.",
                             ok = false,
                             hint = "Check your connection and try again.",
                         )
@@ -616,6 +616,9 @@ internal fun exportRefusalLine(code: String): String = when (code) {
         "screen first."
     "identity_superseded" ->
         "This identity has already moved to another phone, so it has nothing to export."
+    "account_uses_sign_in" ->
+        "This phone is signed in with GitHub. Sign in with the same GitHub account on your " +
+            "other phone instead of exporting an identity file."
     "not_authenticated" -> "You're signed out. Reopen the app and try again."
     else -> "The server refused ($code)."
 }
@@ -655,6 +658,9 @@ internal fun claimRefusalLine(code: String): String = when (code) {
     "transfer_not_ready" ->
         "There is no move waiting on this file right now. It may have completed or been " +
             "cancelled already."
+    "account_uses_sign_in" ->
+        "This phone is signed in with GitHub. Sign in with the same GitHub account on your " +
+            "other phone instead of exporting an identity file."
     "not_authenticated" -> "You're signed out. Reopen the app and try again."
     else -> "The server refused ($code)."
 }
@@ -664,6 +670,9 @@ internal fun transferDecisionFailureLine(code: String): String = when (code) {
     "transfer_not_ready" ->
         "There is no move waiting any more. It may have completed, expired or been " +
             "cancelled already. The status above is the truth."
+    "account_uses_sign_in" ->
+        "This phone is signed in with GitHub. Sign in with the same GitHub account on your " +
+            "other phone instead of exporting an identity file."
     "not_authenticated" -> "You're signed out. Reopen the app and try again."
     else -> "The server refused ($code)."
 }

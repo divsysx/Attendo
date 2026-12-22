@@ -8,6 +8,7 @@ import com.attendo.core.model.SemesterType
 import com.attendo.core.model.SessionKind
 import com.attendo.core.model.SessionStatus
 import com.attendo.core.model.UnitMask
+import com.attendo.core.sync.AttendanceSyncPolicy
 import com.attendo.core.sync.SyncTable
 import com.attendo.data.AppSettings
 import com.attendo.data.db.CourseEntity
@@ -452,22 +453,39 @@ internal fun SessionRow.toEntity(
 internal inline fun <reified T> wireBodyOf(row: T): JsonObject =
     JsonObject(wireJson.encodeToJsonElement(row).jsonObject - SERVER_COLUMNS)
 
+@kotlinx.serialization.Serializable
+internal data class PushedStamp(
+    val id: String,
+    @SerialName("client_updated_at") val clientUpdatedAt: String,
+)
+
+@kotlinx.serialization.Serializable
+internal data class PushedAccountStamp(
+    @SerialName("user_id") val userId: String,
+    @SerialName("client_updated_at") val clientUpdatedAt: String,
+)
+
 /**
  * The row's columns as a stable string, for the accounts settings checkpoint.
  *
- * Only ever compared against another value of itself, never parsed — so the exact
- * encoding does not matter, only that the same settings always produce the same string
- * and different settings never do.
+ * Delegates to [AttendanceSyncPolicy.canonicalAccountFingerprint] so date lists are
+ * sorted/deduplicated and whitespace-only strings normalize identically across devices.
  */
-internal fun AccountRow.fingerprint(): String = buildString {
-    append(termStart).append('|').append(termEnd)
-    append('|').append(holidays.joinToString(","))
-    append('|').append(workingSaturdays.joinToString(","))
-    append('|').append(overallTargetBp).append('|').append(defaultTargetBp)
-    append('|').append(section.orEmpty()).append('|').append(batch.orEmpty())
-    append('|').append(displayName.orEmpty())
-    append('|').append(attendanceBasis).append('|').append(joinedOn.orEmpty())
-}
+internal fun AccountRow.fingerprint(): String = AttendanceSyncPolicy.canonicalAccountFingerprint(
+    listOf(
+        termStart,
+        termEnd,
+        holidays.sorted().distinct().joinToString(","),
+        workingSaturdays.sorted().distinct().joinToString(","),
+        overallTargetBp.toString(),
+        defaultTargetBp.toString(),
+        section?.trim()?.ifEmpty { null },
+        batch?.trim()?.ifEmpty { null },
+        displayName?.trim()?.ifEmpty { null },
+        attendanceBasis,
+        joinedOn,
+    ),
+)
 
 /** Every table's wire name, for the paths that iterate rather than name one. */
 internal val SyncTable.entityName: String

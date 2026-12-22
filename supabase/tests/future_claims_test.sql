@@ -102,18 +102,19 @@ begin
 end;
 $$;
 
--- A slot strictly later than now, on the 9..17 grid — or null when the
--- teaching day has no such slot left (evening runs).
+-- A slot strictly later than now, on the 9..17 campus (Asia/Kolkata) grid — or null
+-- when the teaching day has no such slot left (evening runs).
 create or replace function pg_temp.later_slot() returns int
 language plpgsql as $$
 declare
-  h int := extract(hour from now())::int;
+  campus_today date := (now() at time zone 'Asia/Kolkata')::date;
+  h int := extract(hour from (now() at time zone 'Asia/Kolkata'))::int;
   target int := least(greatest(h + 1, 9), 17);
 begin
-  if now() < make_timestamptz(extract(year from current_date)::int,
-                              extract(month from current_date)::int,
-                              extract(day from current_date)::int,
-                              target, 0, 0, 'UTC') then
+  if now() < make_timestamptz(extract(year from campus_today)::int,
+                              extract(month from campus_today)::int,
+                              extract(day from campus_today)::int,
+                              target, 0, 0, 'Asia/Kolkata') then
     return target;
   end if;
   return null;
@@ -126,6 +127,7 @@ create or replace function pg_temp.canonical_claim() returns jsonb
 language plpgsql as $$
 declare
   uid uuid := pg_temp.begin_claim_user();
+  campus_today date := (now() at time zone 'Asia/Kolkata')::date;
   target int := pg_temp.later_slot();
   r jsonb;
   obs_type text;
@@ -136,16 +138,16 @@ declare
   want timestamptz;
 begin
   r := pg_temp.claim_as_specific(uid, 'room_occupied_despite_free', '203', 'future',
-                                 current_date, coalesce(target, 17),
+                                 campus_today, coalesce(target, 17),
                                  gen_random_uuid());
   if target is not null then
     select observation_type::text, event_date, target_start_hour, target_end_hour, expires_at
       into obs_type, ed, ts, te, exp
       from community.observations where room = '203' and reporter_id = uid;
-    want := make_timestamptz(extract(year from current_date)::int,
-                             extract(month from current_date)::int,
-                             extract(day from current_date)::int,
-                             target + 1, 0, 0, 'UTC') + interval '30 minutes';
+    want := make_timestamptz(extract(year from campus_today)::int,
+                             extract(month from campus_today)::int,
+                             extract(day from campus_today)::int,
+                             target + 1, 0, 0, 'Asia/Kolkata') + interval '30 minutes';
     return jsonb_build_object(
       'case', 'accepted',
       'ok', r->>'ok',
@@ -168,7 +170,7 @@ SELECT CASE result->>'case'
     ok(
       (result->>'ok')::boolean
       and result->>'type' = 'future'
-      and result->>'event_date' = current_date::text
+      and result->>'event_date' = ((now() at time zone 'Asia/Kolkata')::date)::text
       and result->>'target_start' = pg_temp.later_slot()::text
       and result->>'target_end' = (pg_temp.later_slot() + 1)::text
       and (result->>'expiry_matches')::boolean,
@@ -202,7 +204,7 @@ SELECT is(
   pg_temp.as_specific(
     (SELECT pg_temp.begin_claim_user()),
     format('community.submit_report(%L::text, null::text, null::text, null::text, %L::date, %s::smallint, %L::jsonb, null::text, %L::uuid)',
-           'class_cancelled', current_date, 10, '{}', gen_random_uuid())
+           'class_cancelled', (now() at time zone 'Asia/Kolkata')::date, 10, '{}', gen_random_uuid())
   )->>'ok',
   'true',
   'an old client''s class report is still accepted');
@@ -215,7 +217,7 @@ SELECT is(
 
 -- 3. A present report may not smuggle claim fields.
 SELECT is(
-  pg_temp.claim_as('room_other', 'smuggle-room', 'present', current_date, 14,
+  pg_temp.claim_as('room_other', 'smuggle-room', 'present', (now() at time zone 'Asia/Kolkata')::date, 14,
                    gen_random_uuid())->>'code',
   'invalid_payload',
   'a present report carrying a target slot is refused');
@@ -229,7 +231,7 @@ SELECT is(
 
 -- 5. Claims are about rooms: a class kind cannot be a claim.
 SELECT is(
-  pg_temp.claim_as('class_cancelled', '203', 'future', current_date, 14,
+  pg_temp.claim_as('class_cancelled', '203', 'future', (now() at time zone 'Asia/Kolkata')::date, 14,
                    gen_random_uuid())->>'code',
   'invalid_payload',
   'a class-kind claim is refused — claims are about rooms');
@@ -237,13 +239,13 @@ SELECT is(
 -- 6. Tomorrow is out of scope; yesterday is impossible.
 SELECT is(
   pg_temp.claim_as('room_occupied_despite_free', '203', 'future',
-                   current_date + 1, 14, gen_random_uuid())->>'code',
+                   (now() at time zone 'Asia/Kolkata')::date + 1, 14, gen_random_uuid())->>'code',
   'date_out_of_range',
   'a claim about tomorrow is refused (later slot today is the whole scope)');
 
 SELECT is(
   pg_temp.claim_as('room_occupied_despite_free', '203', 'future',
-                   current_date - 1, 14, gen_random_uuid())->>'code',
+                   (now() at time zone 'Asia/Kolkata')::date - 1, 14, gen_random_uuid())->>'code',
   'date_out_of_range',
   'a claim about yesterday is refused');
 
@@ -256,13 +258,13 @@ SELECT is(
 
 -- 8. The target hour must be on the teaching grid.
 SELECT is(
-  pg_temp.claim_as('room_occupied_despite_free', '203', 'future', current_date, 8,
+  pg_temp.claim_as('room_occupied_despite_free', '203', 'future', (now() at time zone 'Asia/Kolkata')::date, 8,
                    gen_random_uuid())->>'code',
   'invalid_start_hour',
   'a claim about 8 AM is refused — the grid starts at 9');
 
 SELECT is(
-  pg_temp.claim_as('room_occupied_despite_free', '203', 'future', current_date, 18,
+  pg_temp.claim_as('room_occupied_despite_free', '203', 'future', (now() at time zone 'Asia/Kolkata')::date, 18,
                    gen_random_uuid())->>'code',
   'invalid_start_hour',
   'a claim about 6 PM is refused — the grid ends at 17');
@@ -274,6 +276,7 @@ CREATE OR REPLACE FUNCTION pg_temp.claim_dedup_scenario() returns jsonb
 language plpgsql as $$
 declare
   uid uuid := pg_temp.begin_claim_user();
+  campus_today date := (now() at time zone 'Asia/Kolkata')::date;
   target int := pg_temp.later_slot();
   other int;
   r1 jsonb; r_same jsonb; r_other jsonb;
@@ -285,12 +288,12 @@ begin
   -- against the same target only (the duplicate half still holds).
   other := case when target + 1 <= 17 then target + 1 end;
   r1 := pg_temp.claim_as_specific(uid, 'room_occupied_despite_free', 'dedup-room', 'future',
-                                  current_date, target, gen_random_uuid());
+                                  campus_today, target, gen_random_uuid());
   r_same := pg_temp.claim_as_specific(uid, 'room_occupied_despite_free', 'dedup-room', 'future',
-                                      current_date, target, gen_random_uuid());
+                                      campus_today, target, gen_random_uuid());
   if other is not null then
     r_other := pg_temp.claim_as_specific(uid, 'room_occupied_despite_free', 'dedup-room', 'future',
-                                         current_date, other, gen_random_uuid());
+                                         campus_today, other, gen_random_uuid());
   end if;
   return jsonb_build_object(
     'case', 'day',

@@ -293,10 +293,19 @@ class CommunityRulesTest {
     // ------------------------------------------------------------------ expiry
 
     @Test
-    fun `a class-bound report expires 20 hours into its class date, UTC`() {
-        // 2026-09-04 00:00 UTC + 20h = 20:00 UTC — two hours after the 18:00 day end.
+    fun `campusToday converts instants using Asia Kolkata timezone`() {
+        // 2026-09-04T19:00:00Z is 2026-09-05 00:30 IST — already the next campus day!
+        val afterIstMidnight = Instant.parse("2026-09-04T19:00:00Z")
+        assertEquals(LocalDate.of(2026, 9, 5), CommunityRules.campusToday(afterIstMidnight))
+        assertEquals(0, CommunityRules.campusDateTime(afterIstMidnight).hour)
+        assertEquals(30, CommunityRules.campusDateTime(afterIstMidnight).minute)
+    }
+
+    @Test
+    fun `a class-bound report expires 20 hours into its class date in Asia Kolkata`() {
+        // 2026-09-04 20:00 IST = 2026-09-04T14:30:00Z — two hours after the 18:00 IST day end.
         assertEquals(
-            Instant.parse("2026-09-04T20:00:00Z"),
+            Instant.parse("2026-09-04T14:30:00Z"),
             CommunityRules.reportExpiresAt(now, today)
         )
     }
@@ -310,9 +319,10 @@ class CommunityRulesTest {
     }
 
     @Test
-    fun `a class-bound poll closes at 1830 UTC on its class date`() {
+    fun `a class-bound poll closes at 1830 IST on its class date`() {
+        // 2026-09-04 18:30 IST = 2026-09-04T13:00:00Z
         assertEquals(
-            Instant.parse("2026-09-04T18:30:00Z"),
+            Instant.parse("2026-09-04T13:00:00Z"),
             CommunityRules.pollClosesAt(now, today)
         )
     }
@@ -437,15 +447,15 @@ class CommunityRulesTest {
     }
 
     @Test
-    fun `a claim dies thirty minutes after its target slot ends, UTC`() {
-        // The twin of community.claim_expiry: 14–15 slot on 2026-09-04 → 15:30 UTC.
+    fun `a claim dies thirty minutes after its target slot ends in Asia Kolkata`() {
+        // The twin of community.claim_expiry: 14–15 IST slot on 2026-09-04 → 15:30 IST = 10:00 UTC.
         assertEquals(
-            Instant.parse("2026-09-04T15:30:00Z"),
+            Instant.parse("2026-09-04T10:00:00Z"),
             CommunityRules.claimExpiresAt(today, 14)
         )
-        // The day's last slot (17–18) expires at 18:30 — nothing lingers into the evening.
+        // The day's last slot (17–18 IST) expires at 18:30 IST = 13:00 UTC.
         assertEquals(
-            Instant.parse("2026-09-04T18:30:00Z"),
+            Instant.parse("2026-09-04T13:00:00Z"),
             CommunityRules.claimExpiresAt(today, 17)
         )
     }

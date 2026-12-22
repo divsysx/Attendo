@@ -776,4 +776,144 @@ class AttendanceSyncPolicyTest {
         assertTrue(order.indexOf("courses") < order.indexOf("patterns"))
         assertTrue(order.indexOf("courses") < order.indexOf("sessions"))
     }
+
+    // ---- reconciliation blocking, merge timestamps, dedup & retired sessions --
+
+    @Test
+    fun `sync is blocked while returning account has unresolved logged-out edits`() {
+        assertTrue(
+            AttendanceSyncPolicy.isSyncBlockedForReconciliation(
+                ownerUserId = "uid-a",
+                loggedOutEditsForUserId = "uid-a",
+                currentUserId = "uid-a",
+            )
+        )
+        assertFalse(
+            AttendanceSyncPolicy.isSyncBlockedForReconciliation(
+                ownerUserId = "uid-a",
+                loggedOutEditsForUserId = null,
+                currentUserId = "uid-a",
+            )
+        )
+        assertFalse(
+            AttendanceSyncPolicy.isSyncBlockedForReconciliation(
+                ownerUserId = "uid-a",
+                loggedOutEditsForUserId = "uid-a",
+                currentUserId = "uid-b",
+            )
+        )
+    }
+
+    @Test
+    fun `effectiveMergeTimestamp strictly beats max known remote timestamp`() {
+        assertEquals(10_000L, AttendanceSyncPolicy.effectiveMergeTimestamp(now = 10_000L, maxKnownRemote = 5_000L))
+        assertEquals(10_001L, AttendanceSyncPolicy.effectiveMergeTimestamp(now = 10_000L, maxKnownRemote = 10_000L))
+        assertEquals(20_001L, AttendanceSyncPolicy.effectiveMergeTimestamp(now = 10_000L, maxKnownRemote = 20_000L))
+        assertEquals(10_000L, AttendanceSyncPolicy.effectiveMergeTimestamp(now = 10_000L, maxKnownRemote = null))
+    }
+
+    @Test
+    fun `course placement deduplicates same semantic course deterministically`() {
+        val a = "00000000-0000-4000-8000-000000000001"
+        val b = "ffffffff-ffff-4fff-bfff-ffffffffffff"
+
+        assertEquals(
+            AttendanceSyncPolicy.CoursePlacement.UPDATE,
+            AttendanceSyncPolicy.coursePlacement(
+                hasCloudRow = true, codeIsFree = false,
+                occupantCloudId = a, occupantClientUpdatedAt = 1_000L,
+                remoteCloudId = a, remoteClientUpdatedAt = 2_000L,
+            ),
+        )
+        assertEquals(
+            AttendanceSyncPolicy.CoursePlacement.INSERT,
+            AttendanceSyncPolicy.coursePlacement(
+                hasCloudRow = false, codeIsFree = true,
+                occupantCloudId = null, occupantClientUpdatedAt = null,
+                remoteCloudId = a, remoteClientUpdatedAt = 1_000L,
+            ),
+        )
+        assertEquals(
+            AttendanceSyncPolicy.CoursePlacement.ADOPT,
+            AttendanceSyncPolicy.coursePlacement(
+                hasCloudRow = false, codeIsFree = false,
+                occupantCloudId = null, occupantClientUpdatedAt = 500L,
+                remoteCloudId = a, remoteClientUpdatedAt = 1_000L,
+            ),
+        )
+        // Both devices agree when two distinct cloudIds collide on (semesterId, lower(code)):
+        assertEquals(
+            AttendanceSyncPolicy.CoursePlacement.SUPERSEDE,
+            AttendanceSyncPolicy.coursePlacement(
+                hasCloudRow = false, codeIsFree = false,
+                occupantCloudId = a, occupantClientUpdatedAt = 1_000L,
+                remoteCloudId = b, remoteClientUpdatedAt = 1_000L,
+            ),
+        )
+        assertEquals(
+            AttendanceSyncPolicy.CoursePlacement.KEEP_LOCAL,
+            AttendanceSyncPolicy.coursePlacement(
+                hasCloudRow = false, codeIsFree = false,
+                occupantCloudId = b, occupantClientUpdatedAt = 1_000L,
+                remoteCloudId = a, remoteClientUpdatedAt = 1_000L,
+            ),
+        )
+    }
+
+    @Test
+    fun `pattern placement deduplicates same weekly slot deterministically`() {
+        val a = "00000000-0000-4000-8000-000000000001"
+        val b = "ffffffff-ffff-4fff-bfff-ffffffffffff"
+
+        assertEquals(
+            AttendanceSyncPolicy.PatternPlacement.ADOPT,
+            AttendanceSyncPolicy.patternPlacement(
+                hasCloudRow = false, slotIsFree = false,
+                occupantCloudId = null, occupantClientUpdatedAt = null,
+                remoteCloudId = a, remoteClientUpdatedAt = 1_000L,
+            ),
+        )
+        assertEquals(
+            AttendanceSyncPolicy.PatternPlacement.SUPERSEDE,
+            AttendanceSyncPolicy.patternPlacement(
+                hasCloudRow = false, slotIsFree = false,
+                occupantCloudId = a, occupantClientUpdatedAt = 1_000L,
+                remoteCloudId = b, remoteClientUpdatedAt = 2_000L,
+            ),
+        )
+        assertEquals(
+            AttendanceSyncPolicy.PatternPlacement.KEEP_LOCAL,
+            AttendanceSyncPolicy.patternPlacement(
+                hasCloudRow = false, slotIsFree = false,
+                occupantCloudId = b, occupantClientUpdatedAt = 2_000L,
+                remoteCloudId = a, remoteClientUpdatedAt = 1_000L,
+            ),
+        )
+    }
+
+    @Test
+    fun `retired session cloud id is deterministic UUIDv5 independent of pattern id`() {
+        val course = "6b1f0d3a-8c4e-4a2b-9f7d-1e5c2a8b40d1"
+        val date = LocalDate.of(2026, 9, 19)
+        val id1 = AttendanceSyncPolicy.retiredSessionCloudId(course, date, startHour = 10, kind = "LECTURE")
+        val id2 = AttendanceSyncPolicy.retiredSessionCloudId(course, date, startHour = 10, kind = "LECTURE")
+        val differentHour = AttendanceSyncPolicy.retiredSessionCloudId(course, date, startHour = 11, kind = "LECTURE")
+        val differentKind = AttendanceSyncPolicy.retiredSessionCloudId(course, date, startHour = 10, kind = "LAB")
+
+        assertEquals(id1, id2)
+        assertEquals(5, UUID.fromString(id1).version())
+        assertNotEquals(id1, differentHour)
+        assertNotEquals(id1, differentKind)
+    }
+
+    @Test
+    fun `canonicalAccountFingerprint cannot collide across pipe characters in fields`() {
+        val first = AttendanceSyncPolicy.canonicalAccountFingerprint(
+            listOf("a|b", "c"),
+        )
+        val second = AttendanceSyncPolicy.canonicalAccountFingerprint(
+            listOf("a", "b|c"),
+        )
+        assertNotEquals(first, second)
+    }
 }

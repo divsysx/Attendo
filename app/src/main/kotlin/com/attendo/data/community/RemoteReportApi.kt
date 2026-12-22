@@ -230,7 +230,11 @@ class RemoteReportApi(private val client: CommunityClient) {
      */
     sealed interface TransferResult {
         /** begin succeeded: the one-time code, for the owner's eyes and export only. */
-        data class CodeMinted(val code: String, val expiresAt: Instant) : TransferResult
+        data class CodeMinted(
+            val code: String,
+            val expiresAt: Instant,
+            val serverNow: Instant? = null,
+        ) : TransferResult
 
         /** claim accepted; the veto window runs until [claimDeadline] (the server's clock). */
         data class ClaimPending(val claimDeadline: Instant, val replaceClaimant: Boolean = false) : TransferResult
@@ -267,6 +271,7 @@ class RemoteReportApi(private val client: CommunityClient) {
                 code = body.str("code")!!,
                 expiresAt = body.str("expires_at")?.let { runCatching { Instant.parse(it) }.getOrNull() }
                     ?: Instant.EPOCH,
+                serverNow = body.str("server_now")?.let { runCatching { Instant.parse(it) }.getOrNull() },
             )
             else -> TransferResult.Rejected(body.str("code") ?: "rejected")
         }

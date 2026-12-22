@@ -46,8 +46,13 @@ class AttendanceSyncApi(private val client: CommunityClient) {
 
     /** The outcome of writing rows. */
     sealed interface PushResult {
-        /** The server accepted the batch — which may include rows its triggers declined to change. */
-        data object Ok : PushResult
+        /**
+         * The server accepted the batch — which may include rows its triggers declined to change.
+         * [clampedTimestamps] maps each returned row key (`id` or `user_id`) to the server-persisted
+         * `client_updated_at` millis (after any `+5 min` clock-clamp trigger), so the client can
+         * align its local timestamp and never get stuck in `SKIP_STALE`.
+         */
+        data class Ok(val clampedTimestamps: Map<String, Long> = emptyMap()) : PushResult
 
         /** The server answered "no". [code] is its reason, for the record; the rows stay dirty. */
         data class Refused(val code: String) : PushResult
@@ -83,12 +88,16 @@ class AttendanceSyncApi(private val client: CommunityClient) {
     suspend fun pushAccounts(row: JsonObject): PushResult = push(ACCOUNTS, listOf(row))
 
     private suspend fun push(table: String, rows: List<JsonObject>): PushResult {
-        if (rows.isEmpty()) return PushResult.Ok
+        if (rows.isEmpty()) return PushResult.Ok()
         Log.d(TAG, "operation: push, table: $table, schema: $SCHEMA, request started (rowCount: ${rows.size}), ${authDiagnostic()}")
+        val keyCol = if (table == ACCOUNTS) "user_id" else "id"
         return runCatching {
-            postgrest.from(SCHEMA, table).upsert(rows)
-            Log.d(TAG, "operation: push, table: $table, schema: $SCHEMA, HTTP status: 2xx -> PushResult.Ok")
-            PushResult.Ok
+            val result = postgrest.from(SCHEMA, table).upsert(rows) {
+                select(Columns.list(keyCol, "client_updated_at"))
+            }
+            val clamped = parseClampedTimestamps(table, result.data)
+            Log.d(TAG, "operation: push, table: $table, schema: $SCHEMA, HTTP status: 2xx (returned: ${clamped.size}) -> PushResult.Ok")
+            PushResult.Ok(clamped)
         }.recoverCatching { error ->
             if (error is RestException) {
                 val code = refusalCode(error.message)
@@ -111,6 +120,21 @@ class AttendanceSyncApi(private val client: CommunityClient) {
             )
             PushResult.Unreachable
         }
+    }
+
+    private fun parseClampedTimestamps(table: String, body: String): Map<String, Long> {
+        if (body.isBlank()) return emptyMap()
+        return runCatching {
+            if (table == ACCOUNTS) {
+                wireJson.decodeFromString(ListSerializer(PushedAccountStamp.serializer()), body)
+                    .mapNotNull { row -> millisOrNull(row.clientUpdatedAt)?.let { row.userId to it } }
+                    .toMap()
+            } else {
+                wireJson.decodeFromString(ListSerializer(PushedStamp.serializer()), body)
+                    .mapNotNull { row -> millisOrNull(row.clientUpdatedAt)?.let { row.id to it } }
+                    .toMap()
+            }
+        }.getOrDefault(emptyMap())
     }
 
     /**

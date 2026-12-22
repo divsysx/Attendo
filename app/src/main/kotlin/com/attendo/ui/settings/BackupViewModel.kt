@@ -20,6 +20,7 @@ import com.attendo.data.SettingsStore
 import com.attendo.ui.classes
 import com.attendo.ui.container
 import com.attendo.ui.courses
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -90,6 +91,7 @@ class BackupViewModel(
     private val settings: SettingsStore,
     private val androidBackup: AndroidBackupStore,
     private val appReset: AppReset,
+    private val appScope: CoroutineScope? = null,
     private val clock: () -> LocalDate = LocalDate::now,
 ) : ViewModel() {
 
@@ -246,21 +248,21 @@ class BackupViewModel(
 
     fun cancelPending() = _state.update { it.copy(pending = null) }
 
-    /** Replaces this install's data with the previewed backup. */
+    /** Replaces this install's data with the previewed backup. Runs on [appScope] so Back never cancels mid-restore. */
     fun confirmRestore() {
         val pending = _state.value.pending ?: return
         if (_state.value.busy) return
         _state.update { it.copy(task = BackupTask.RESTORING, notice = null) }
-        viewModelScope.launch {
+        (appScope ?: viewModelScope).launch {
             finish(backup.restore(pending.backup), restored = true)
         }
     }
 
-    /** Puts back what the last replacement overwrote. */
+    /** Puts back what the last replacement overwrote. Runs on [appScope] so Back never cancels mid-undo. */
     fun undoLastRestore() {
         if (_state.value.busy || !_state.value.canUndo) return
         _state.update { it.copy(task = BackupTask.UNDOING, notice = null) }
-        viewModelScope.launch {
+        (appScope ?: viewModelScope).launch {
             finish(backup.undoLastRestore(), restored = false)
         }
     }
@@ -339,6 +341,7 @@ class BackupViewModel(
                     settings = app.settings,
                     androidBackup = app.androidBackup,
                     appReset = app.appReset,
+                    appScope = app.appScope,
                 )
             }
         }

@@ -369,7 +369,9 @@ class AccountViewModel(
     fun confirmAccountSwitch() {
         val sync = syncEngine ?: return
         val prompt = transitionPrompt.value as? AccountTransitionPrompt.SwitchAccount ?: return
-        viewModelScope.launch {
+        if (sync.transitioning.value) return
+        transitionPrompt.value = null
+        sync.launchTransition {
             when (AttendanceSyncPolicy.accountTransition(
                 owner = sync.attendanceOwner(),
                 linkedUserId = prompt.incomingUserId,
@@ -383,7 +385,6 @@ class AccountViewModel(
 
                 else -> Unit
             }
-            transitionPrompt.value = null
             sync.wake()
         }
     }
@@ -427,11 +428,14 @@ class AccountViewModel(
     fun reconcileReturningAccount(decision: ReturningReconciliation) {
         val sync = syncEngine ?: return
         val prompt = transitionPrompt.value as? AccountTransitionPrompt.ReconcileReturning ?: return
-        viewModelScope.launch {
+        if (sync.transitioning.value) return
+        transitionPrompt.value = null
+        sync.launchTransition {
             when (decision) {
                 ReturningReconciliation.KEEP_LOCAL_AND_MERGE -> {
-                    // Local edits take precedence / merge via LWW on push
-                    transitionPrompt.value = null
+                    // Bump local signed-out edits so they win pull-before-push LWW and clear
+                    // the logged-out-edits marker inside one transaction before waking sync.
+                    sync.prepareKeepLocalAndMerge(prompt.userId)
                     sync.wake()
                 }
                 ReturningReconciliation.RESTORE_REMOTE -> {
@@ -443,7 +447,6 @@ class AccountViewModel(
                     if (owner?.terminated != true) {
                         sync.restoreRemote(prompt.userId)
                     }
-                    transitionPrompt.value = null
                     sync.wake()
                 }
             }

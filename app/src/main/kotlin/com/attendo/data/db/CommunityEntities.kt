@@ -162,7 +162,11 @@ interface CommunityDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertOutbox(row: CommunityOutboxEntity)
 
-    @Query("select * from community_outbox where sentAt is null and rejectionCode is null order by createdAt")
+    @Query(
+        "select * from community_outbox " +
+            "where sentAt is null and rejectionCode is null and (failedAttempts < 5 or frozenAt is not null) " +
+            "order by createdAt",
+    )
     suspend fun pendingOutbox(): List<CommunityOutboxEntity>
 
     /**
@@ -173,7 +177,11 @@ interface CommunityDao {
      * the phone under the session that lands next. Same pending predicate as
      * [pendingOutbox], so the two can never disagree about what "pending" means.
      */
-    @Query("select count(*) from community_outbox where idempotencyKey = :key and sentAt is null and rejectionCode is null")
+    @Query(
+        "select count(*) from community_outbox " +
+            "where idempotencyKey = :key and sentAt is null and rejectionCode is null " +
+            "and (failedAttempts < 5 or frozenAt is not null)",
+    )
     suspend fun outboxPendingCount(key: String): Int
 
     @Query("select * from community_outbox order by createdAt desc")

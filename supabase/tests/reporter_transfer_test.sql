@@ -59,15 +59,18 @@ begin
 end;
 $$;
 
--- Run an RPC as a specific user (privileged on entry; restores on exit).
+-- Run an RPC as a specific anonymous user (privileged on entry; restores on exit).
 create or replace function pg_temp.as_specific(p_uid uuid, p_fn text) returns jsonb
 language plpgsql as $$
 declare result jsonb;
 begin
   perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims',
+    jsonb_build_object('sub', p_uid, 'is_anonymous', true)::text, true);
   perform set_config('request.jwt.claim.sub', p_uid::text, true);
   execute 'select ' || p_fn into result;
   perform set_config('role', 'postgres', true);
+  perform set_config('request.jwt.claims', '', true);
   perform set_config('request.jwt.claim.sub', '', true);
   return result;
 end;
@@ -80,6 +83,8 @@ language plpgsql as $$
 declare msg text;
 begin
   perform set_config('role', 'authenticated', true);
+  perform set_config('request.jwt.claims',
+    jsonb_build_object('sub', p_uid, 'is_anonymous', true)::text, true);
   perform set_config('request.jwt.claim.sub', p_uid::text, true);
   begin
     execute 'select ' || p_fn;
@@ -87,6 +92,7 @@ begin
     get stacked diagnostics msg = message_text;
   end;
   perform set_config('role', 'postgres', true);
+  perform set_config('request.jwt.claims', '', true);
   perform set_config('request.jwt.claim.sub', '', true);
   return coalesce(msg, 'no exception');
 end;
@@ -787,6 +793,8 @@ begin
   -- mode a crash between statements would produce).
   begin
     perform set_config('role', 'authenticated', true);
+    perform set_config('request.jwt.claims',
+      jsonb_build_object('sub', a, 'is_anonymous', true)::text, true);
     perform set_config('request.jwt.claim.sub', a::text, true);
     begin
       execute 'select community.approve_identity_transfer()';
@@ -795,6 +803,7 @@ begin
       get stacked diagnostics fail_error = message_text;
     end;
     perform set_config('role', 'postgres', true);
+    perform set_config('request.jwt.claims', '', true);
     perform set_config('request.jwt.claim.sub', '', true);
   end;
 

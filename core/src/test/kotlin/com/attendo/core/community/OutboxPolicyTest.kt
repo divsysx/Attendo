@@ -54,6 +54,69 @@ class OutboxPolicyTest {
     fun `attempt numbers start at one`() {
         OutboxPolicy.delayBeforeAttempt(0)
     }
+
+    @Test
+    fun `present room report older than 2 hours is stale before send`() {
+        val created = Instant.parse("2026-09-04T06:00:00Z")
+        assertFalse(
+            OutboxPolicy.isStaleBeforeSend(
+                observationType = CommunityObservationType.PRESENT,
+                createdAt = created,
+                eventDate = null,
+                targetStartHour = null,
+                now = created.plusSeconds(2 * 3600),
+            )
+        )
+        assertTrue(
+            OutboxPolicy.isStaleBeforeSend(
+                observationType = CommunityObservationType.PRESENT,
+                createdAt = created,
+                eventDate = null,
+                targetStartHour = null,
+                now = created.plusSeconds(2 * 3600 + 1),
+            )
+        )
+    }
+
+    @Test
+    fun `future claim is stale once target slot starts in Asia Kolkata`() {
+        val date = java.time.LocalDate.of(2026, 9, 4)
+        // 14:00 IST = 08:30 UTC
+        val beforeSlot = Instant.parse("2026-09-04T08:29:59Z")
+        val atSlot = Instant.parse("2026-09-04T08:30:00Z")
+        assertFalse(
+            OutboxPolicy.isStaleBeforeSend(
+                observationType = CommunityObservationType.FUTURE,
+                createdAt = beforeSlot.minusSeconds(60),
+                eventDate = date,
+                targetStartHour = 14,
+                now = beforeSlot,
+            )
+        )
+        assertTrue(
+            OutboxPolicy.isStaleBeforeSend(
+                observationType = CommunityObservationType.FUTURE,
+                createdAt = beforeSlot.minusSeconds(60),
+                eventDate = date,
+                targetStartHour = 14,
+                now = atSlot,
+            )
+        )
+    }
+
+    @Test
+    fun `nextDueAt clamps lastFailureAt when device clock jumped backward`() {
+        // Suppose lastFailureAt was recorded when device clock was 1 year ahead
+        val futureFailure = t0.plus(Duration.ofDays(365))
+        val due = OutboxPolicy.nextDueAt(lastFailureAt = futureFailure, failedAttempts = 0, now = t0)
+        // Must not be 1 year in the future; clamped to now + 30s.
+        assertEquals(t0.plusSeconds(30), due)
+    }
+
+    @Test
+    fun `nextFrozenCheckAt schedules fixed 15m recheck regardless of attempts`() {
+        assertEquals(t0.plus(Duration.ofMinutes(15)), OutboxPolicy.nextFrozenCheckAt(t0))
+    }
 }
 
 /** Folding observations into the Rooms tab's one-line-per-room summaries. */
