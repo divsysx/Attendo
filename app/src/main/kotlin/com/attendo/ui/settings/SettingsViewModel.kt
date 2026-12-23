@@ -19,6 +19,7 @@ import com.attendo.data.AppearanceStore
 import com.attendo.data.AppVersion
 import com.attendo.data.AttendanceRepository
 import com.attendo.data.SettingsStore
+import com.attendo.data.TimetableRefreshResult
 import com.attendo.data.TimetableRepository
 import com.attendo.data.ThemePreference
 import com.attendo.data.update.UpdateManager
@@ -50,6 +51,11 @@ data class SettingsUiState(
     val version: AppVersion = AppVersion(name = "", code = 0L),
     /** The update section: hidden entirely unless this build has an update source. */
     val update: UpdatePanel = UpdatePanel(),
+    /** Active timetable edition metadata + manual OTA check status. */
+    val timetableRevision: String = "",
+    val timetableChecking: Boolean = false,
+    val timetableCheckStatus: String? = null,
+    val recurringSaturdaySections: Set<String>? = null,
 ) {
     val calendar: AcademicCalendar get() = settings.calendar
 
@@ -60,7 +66,8 @@ data class SettingsUiState(
      * sections there is nothing to configure, so offering a list of Saturdays would be
      * offering a control the app then ignores.
      */
-    val saturdayIsRecurring: Boolean get() = RecurringSaturdays.appliesTo(settings.section)
+    val saturdayIsRecurring: Boolean
+        get() = RecurringSaturdays.appliesTo(settings.section, recurringSaturdaySections)
 
     val holidays: List<LocalDate> get() = calendar.holidays.sorted()
 
@@ -149,9 +156,8 @@ class SettingsViewModel(
     private val clock: () -> LocalDate = LocalDate::now,
 ) : ViewModel() {
 
-    private val problems = MutableStateFlow<List<ImportProblem>>(emptyList())
-
     private val updatePanel = MutableStateFlow(UpdatePanel(supported = updates?.supported == true))
+    private val timetableCheck = MutableStateFlow(TimetableCheckState())
 
     /** The update flow's state, or nothing when this build has no update source. */
     val updateState: StateFlow<UpdateState> =
@@ -165,23 +171,20 @@ class SettingsViewModel(
     val appearance: StateFlow<Appearance> = appearanceStore.appearance
 
     init {
-        viewModelScope.launch { problems.value = timetables.timetable().problems }
+        viewModelScope.launch { timetables.ensureLoaded() }
     }
+
+    private val panels = combine(updatePanel, timetableCheck) { u, t -> u to t }
 
     val state: StateFlow<SettingsUiState> = combine(
         settings.settings,
-        problems,
+        timetables.timetable,
         attendance.courses,
         attendance.sessions,
-        updatePanel,
-    ) { appSettings, importProblems, courses, sessions, panel ->
+        panels,
+    ) { appSettings, loadedTimetable, courses, sessions, (panel, ttCheck) ->
         val today = clock()
-        val calendar = appSettings.calendar
-        // The teaching-day counts read the *effective* calendar, not the stored one: a
-        // section the timetable teaches on Saturday has every Saturday counted, whether or
-        // not anyone ticked them off. The rest of the state keeps the stored calendar,
-        // because that is what the term-date rows and the Saturday picker are editing.
-        val effective = appSettings.effectiveCalendar
+        val effective = appSettings.effectiveCalendar(loadedTimetable.recurringSaturdaySections)
         SettingsUiState(
             loaded = true,
             settings = appSettings,
@@ -193,9 +196,13 @@ class SettingsViewModel(
                 .size,
             courseCount = courses.count { !it.archived },
             markedSessions = sessions.count { !it.isAwaitingReview },
-            problems = importProblems,
+            problems = loadedTimetable.problems,
             version = version,
             update = panel,
+            timetableRevision = loadedTimetable.revision,
+            timetableChecking = ttCheck.checking,
+            timetableCheckStatus = ttCheck.status,
+            recurringSaturdaySections = loadedTimetable.recurringSaturdaySections,
         )
     }
         .flowOn(Dispatchers.Default)
@@ -335,11 +342,31 @@ class SettingsViewModel(
     /** "Not now": remembered against this version, so it is not re-offered unprompted. */
     fun dismissUpdate() = updates?.dismiss()
 
-    private fun resync() {
+    /** Manual OTA timetable bundle check triggered from Settings. */
+    fun checkForTimetableUpdate() {
+        if (timetableCheck.value.checking) return
         viewModelScope.launch {
-            attendance.syncSessions(settings.current.effectiveCalendar, clock())
+            timetableCheck.value = TimetableCheckState(checking = true, status = "Checking…")
+            val status = when (val result = timetables.refreshIfDue(force = true)) {
+                is TimetableRefreshResult.Updated -> "Updated to ${result.revision}"
+                TimetableRefreshResult.UpToDate, TimetableRefreshResult.Skipped -> "Up to date"
+                TimetableRefreshResult.Failed -> "Couldn't check"
+            }
+            timetableCheck.value = TimetableCheckState(checking = false, status = status)
         }
     }
+
+    private fun resync() {
+        viewModelScope.launch {
+            val effective = settings.current.effectiveCalendar(timetables.timetable.value.recurringSaturdaySections)
+            attendance.syncSessions(effective, clock())
+        }
+    }
+
+    private data class TimetableCheckState(
+        val checking: Boolean = false,
+        val status: String? = null,
+    )
 
     companion object {
         private const val STOP_TIMEOUT_MS = 5_000L

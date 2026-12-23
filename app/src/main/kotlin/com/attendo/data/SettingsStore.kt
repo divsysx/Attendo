@@ -66,7 +66,10 @@ data class AppSettings(
      * still shown as ticked.
      */
     val effectiveCalendar: AcademicCalendar
-        get() = if (RecurringSaturdays.appliesTo(section)) {
+        get() = effectiveCalendar()
+
+    fun effectiveCalendar(recurringSaturdaySections: Set<String>? = null): AcademicCalendar =
+        if (RecurringSaturdays.appliesTo(section, recurringSaturdaySections)) {
             calendar.withEverySaturdayWorking()
         } else {
             calendar

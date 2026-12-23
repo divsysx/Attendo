@@ -2,9 +2,16 @@ package com.attendo.data.update
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+
+sealed interface ConditionalTextResponse {
+    data class Modified(val body: String, val etag: String?) : ConditionalTextResponse
+    data object NotModified : ConditionalTextResponse
+    data object Failed : ConditionalTextResponse
+}
 
 /**
  * One place that talks HTTP, and only ever small requests.
@@ -27,6 +34,76 @@ class HttpClient {
                 connection.disconnect()
             }
         }.getOrNull()
+    }
+
+    /**
+     * HTTPS-only, redirect-safe conditional GET with `If-None-Match` and a byte cap.
+     *
+     * Rejects any non-HTTPS initial URL or redirect target, follows at most [MAX_REDIRECTS]
+     * hops manually, and returns [ConditionalTextResponse.Failed] on any protocol, size, or
+     * transport error.
+     */
+    suspend fun getConditionalText(
+        url: String,
+        etag: String? = null,
+        maxBytes: Int = MAX_BUNDLE_BYTES,
+    ): ConditionalTextResponse = withContext(Dispatchers.IO) {
+        runCatching {
+            var currentUrl = URL(url)
+            var hops = 0
+            while (hops <= MAX_REDIRECTS) {
+                if (!currentUrl.protocol.equals("https", ignoreCase = true)) {
+                    return@runCatching ConditionalTextResponse.Failed
+                }
+                val connection = open(currentUrl.toString(), followRedirects = false)
+                if (!etag.isNullOrBlank() && hops == 0) {
+                    connection.setRequestProperty("If-None-Match", etag)
+                }
+                try {
+                    val code = connection.responseCode
+                    if (code == HttpURLConnection.HTTP_NOT_MODIFIED) {
+                        return@runCatching ConditionalTextResponse.NotModified
+                    }
+                    if (code in REDIRECT_CODES) {
+                        val location = connection.getHeaderField("Location")?.trim()
+                            ?.takeIf { it.isNotEmpty() }
+                            ?: return@runCatching ConditionalTextResponse.Failed
+                        currentUrl = URL(currentUrl, location)
+                        hops++
+                        continue
+                    }
+                    if (code != HttpURLConnection.HTTP_OK) {
+                        return@runCatching ConditionalTextResponse.Failed
+                    }
+                    val contentLength = connection.contentLengthLong
+                    if (contentLength > maxBytes) {
+                        return@runCatching ConditionalTextResponse.Failed
+                    }
+                    val out = ByteArrayOutputStream()
+                    connection.inputStream.buffered().use { input ->
+                        val buffer = ByteArray(16 * 1024)
+                        var total = 0
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            total += read
+                            if (total > maxBytes) {
+                                return@runCatching ConditionalTextResponse.Failed
+                            }
+                            out.write(buffer, 0, read)
+                        }
+                    }
+                    val nextEtag = connection.getHeaderField("ETag")?.trim()?.ifBlank { null }
+                    return@runCatching ConditionalTextResponse.Modified(
+                        body = out.toString(Charsets.UTF_8.name()),
+                        etag = nextEtag,
+                    )
+                } finally {
+                    connection.disconnect()
+                }
+            }
+            ConditionalTextResponse.Failed
+        }.getOrDefault(ConditionalTextResponse.Failed)
     }
 
     /**
@@ -66,11 +143,11 @@ class HttpClient {
         }.getOrDefault(false)
     }
 
-    private fun open(url: String): HttpURLConnection {
+    private fun open(url: String, followRedirects: Boolean = true): HttpURLConnection {
         val connection = URL(url).openConnection() as HttpURLConnection
         connection.connectTimeout = TIMEOUT_MS
         connection.readTimeout = TIMEOUT_MS
-        connection.instanceFollowRedirects = true
+        connection.instanceFollowRedirects = followRedirects
         // GitHub's API refuses requests without a User-Agent; this identifies the app
         // without saying anything about the student using it.
         connection.setRequestProperty("User-Agent", USER_AGENT)
@@ -80,5 +157,8 @@ class HttpClient {
     private companion object {
         val TIMEOUT_MS: Int = 15_000
         const val USER_AGENT: String = "Attendo-Android"
+        const val MAX_REDIRECTS: Int = 5
+        const val MAX_BUNDLE_BYTES: Int = 2 * 1024 * 1024
+        val REDIRECT_CODES: Set<Int> = setOf(301, 302, 303, 307, 308)
     }
 }

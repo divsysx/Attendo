@@ -305,6 +305,15 @@ private fun SettingsContent(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                InternalRowDivider()
+                SettingRow(
+                    label = "Check for timetable update",
+                    value = state.timetableCheckStatus
+                        ?: state.timetableRevision.ifBlank { "Check" },
+                    explanation = "Checks for official mid-semester revisions or a new semester " +
+                        "timetable without needing an app update.",
+                    onClick = viewModel::checkForTimetableUpdate,
+                )
             }
         }
 

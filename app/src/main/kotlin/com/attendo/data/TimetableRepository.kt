@@ -1,42 +1,65 @@
 package com.attendo.data
 
-import android.content.res.AssetManager
+import android.content.Context
+import android.content.SharedPreferences
 import com.attendo.core.data.Glossary
 import com.attendo.core.data.ImportProblem
+import com.attendo.core.data.TermHint
+import com.attendo.core.data.TimetableBundle
+import com.attendo.core.data.TimetableBundleCodec
+import com.attendo.core.data.TimetableBundleResult
 import com.attendo.core.data.TimetableCsv
+import com.attendo.core.data.TimetableCutover
+import com.attendo.core.data.TimetableMigration
+import com.attendo.core.model.AcademicCalendar
+import com.attendo.core.model.RecurringSaturdays
 import com.attendo.core.model.RoomBooking
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Deferred
+import com.attendo.core.model.Semester
+import com.attendo.data.update.ConditionalTextResponse
+import com.attendo.data.update.HttpClient
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.security.MessageDigest
+import java.io.File
+
+enum class TimetableSource {
+    UNLOADED,
+    BUNDLED,
+    OTA_CACHE,
+}
+
+sealed interface TimetableRefreshResult {
+    data class Updated(val sequence: Int, val revision: String) : TimetableRefreshResult
+    data object UpToDate : TimetableRefreshResult
+    data object Skipped : TimetableRefreshResult
+    data object Failed : TimetableRefreshResult
+}
 
 /**
- * The room timetable, plus the two acronym keys that make it readable.
+ * The room timetable, acronym keys, and edition metadata in force.
  *
- * [problems] is carried rather than thrown. A mistyped line in next semester's file
- * should cost that line and be *visible* on the settings screen, not take the Rooms tab
- * down; the bundled file is checked by `BundledTimetableTest` precisely so this list is
- * empty in a shipped build.
+ * [sequence] is `0` only on [EMPTY] (before initial load completes); every loaded timetable
+ * (bundled or OTA) carries `sequence >= 1`.
  */
 data class Timetable(
     val bookings: List<RoomBooking>,
     val subjects: Glossary,
     val faculty: Glossary,
     val problems: List<ImportProblem> = emptyList(),
-    /**
-     * Which edition of the printed timetable this is, as a digest of the parsed file.
-     *
-     * Not the date in the header comment, which nothing reads and which would let a file be
-     * edited without the marker noticing. A digest changes whenever a single cell does, which
-     * is the event a migration is for; and it is derived rather than declared so that shipping
-     * a new timetable cannot forget to bump it. See [TimetableMigrator].
-     */
     val revision: String = "",
+    val sequence: Int = 0,
+    val termHint: TermHint? = null,
+    val stemExceptions: Set<String> = emptySet(),
+    val recurringSaturdaySections: Set<String>? = null,
+    val migrations: List<TimetableCutover> = emptyList(),
+    val source: TimetableSource = TimetableSource.UNLOADED,
 ) {
+    val isLoaded: Boolean get() = sequence > 0
+
     val isEmpty: Boolean get() = bookings.isEmpty()
 
     /** The full subject name for a printed code, falling back to the code itself. */
@@ -51,65 +74,205 @@ data class Timetable(
 }
 
 /**
- * The timetable in use: the bundled CSV asset.
+ * Offline-first 3-tier timetable store with reactive [StateFlow] reload:
  *
- * The timetable ships in source as `assets/timetable.csv` and its two glossary files,
- * checked by `:core:test` (see `BundledTimetableTest`). Parsing ~600 CSV lines is fast but
- * not free, and the Rooms tab asks for the same data on every recomposition, so the result
- * is memoised in a [Deferred] created under a [Mutex]: concurrent first callers await one
- * parse instead of racing to do it twice. The asset never changes at runtime, so the memo
- * is good for the life of the process.
+ * 1. Validated atomic `files/timetable/active.json` (accepted if ECDSA-verified and
+ *    `sequence >= bundled.sequence`).
+ * 2. Bundled CSV assets (`app/src/main/assets/{timetable,subjects,faculty}.csv`, `sequence = 1`).
+ * 3. Background/manual HTTPS OTA fetch (`latest.json`) with `ETag` / `If-None-Match` and
+ *    6-hour rate limiting. Fails closed on bad signature, invalid schema, HTTP error, or
+ *    `sequence <= current.sequence`.
  */
 class TimetableRepository(
-    private val assets: AssetManager,
+    context: Context,
+    private val httpClient: HttpClient = HttpClient(),
+    private val bundleUrl: String = DEFAULT_BUNDLE_URL,
+    private val publicKeySpki: String = TimetableBundleCodec.PINNED_PUBLIC_KEY_SPKI,
+    private val fetchRemote: suspend (url: String, etag: String?) -> ConditionalTextResponse = { u, tag ->
+        httpClient.getConditionalText(u, tag)
+    },
+    private val clockMs: () -> Long = System::currentTimeMillis,
+    private val minRefreshIntervalMs: Long = DEFAULT_REFRESH_INTERVAL_MS,
+    private val onTimetableUpdated: suspend () -> Unit = {},
 ) {
 
-    private val mutex = Mutex()
-    private var cached: Deferred<Timetable>? = null
+    private val appContext = context.applicationContext
+    private val assets = appContext.assets
+    private val timetableDir = File(appContext.filesDir, DIRECTORY_NAME)
+    private val activeFile = File(timetableDir, ACTIVE_FILE_NAME)
+    private val prefs: SharedPreferences =
+        appContext.getSharedPreferences(TimetableMigrator.FILE_NAME, Context.MODE_PRIVATE)
 
-    /** The parsed timetable, loaded once per process. */
-    suspend fun timetable(): Timetable = loader().await()
+    private val loadMutex = Mutex()
+    private val refreshMutex = Mutex()
 
-    private suspend fun loader(): Deferred<Timetable> = mutex.withLock {
-        cached ?: CoroutineScope(Dispatchers.IO).async { parse() }.also { cached = it }
-    }
+    private val _timetable = MutableStateFlow(Timetable.EMPTY)
+    val timetable: StateFlow<Timetable> = _timetable.asStateFlow()
 
-    private suspend fun parse(): Timetable = withContext(Dispatchers.IO) {
-        val text = read(TIMETABLE_ASSET)
-        val imported = TimetableCsv.parse(text)
-        Timetable(
-            // mergeAdjacent is a no-op on the shipped file, which already writes a 2-hour
-            // block as one row (BundledTimetableTest pins that). It runs anyway so a
-            // hand-retyped file that splits blocks across two columns still yields "204 is
-            // busy until 11" rather than two one-hour bookings.
-            bookings = TimetableCsv.mergeAdjacent(imported.bookings),
-            subjects = Glossary.parse(read(SUBJECTS_ASSET)),
-            faculty = Glossary.parse(read(FACULTY_ASSET)),
-            problems = imported.problems,
-            revision = digest(text),
-        )
+    /** Ensures the initial 3-tier local load has completed and returns the active [Timetable]. */
+    suspend fun timetable(): Timetable = ensureLoaded()
+
+    suspend fun ensureLoaded(): Timetable {
+        val current = _timetable.value
+        if (current.isLoaded) return current
+        return loadMutex.withLock {
+            val loaded = _timetable.value
+            if (loaded.isLoaded) return@withLock loaded
+            val resolved = loadFromDiskOrAssets()
+            _timetable.value = resolved
+            resolved
+        }
     }
 
     /**
-     * A short, stable fingerprint of the timetable file.
-     *
-     * `String.hashCode` would do and has collided in the wild for strings of this shape; the
-     * cost of being wrong is a migration that never runs, so this takes the real thing and
-     * keeps the first twelve hex digits — 48 bits, which no semester's worth of timetable
-     * edits will ever exhaust.
+     * Checks the remote signed bundle URL if rate-limit allows (or immediately when [force] is
+     * true), verifies ECDSA signature + schema + monotonic sequence, writes atomically to
+     * `files/timetable/active.json`, and updates [timetable] reactively.
      */
-    private fun digest(text: String): String =
-        MessageDigest.getInstance("SHA-256")
-            .digest(text.toByteArray(Charsets.UTF_8))
-            .joinToString("") { byte -> "%02x".format(byte) }
-            .take(12)
+    suspend fun refreshIfDue(force: Boolean = false): TimetableRefreshResult = refreshMutex.withLock {
+        val current = ensureLoaded()
+        val now = clockMs()
+        val lastChecked = prefs.getLong(KEY_LAST_CHECKED_AT_MS, 0L)
+        if (!force && lastChecked > 0L && (now - lastChecked) < minRefreshIntervalMs) {
+            return@withLock TimetableRefreshResult.Skipped
+        }
 
-    private fun read(name: String): String =
+        val etag = prefs.getString(KEY_ETAG, null)?.ifBlank { null }
+        when (val response = fetchRemote(bundleUrl, etag)) {
+            ConditionalTextResponse.NotModified -> {
+                prefs.edit().putLong(KEY_LAST_CHECKED_AT_MS, now).apply()
+                TimetableRefreshResult.UpToDate
+            }
+
+            ConditionalTextResponse.Failed -> TimetableRefreshResult.Failed
+
+            is ConditionalTextResponse.Modified -> {
+                val decoded = TimetableBundleCodec.decodeAndVerify(
+                    rawJson = response.body,
+                    publicKeySpkiBase64 = publicKeySpki,
+                    minSequence = current.sequence,
+                )
+                val bundle = when (decoded) {
+                    is TimetableBundleResult.Valid -> decoded.bundle
+                    is TimetableBundleResult.Invalid -> {
+                        // Fail closed: keep working timetable and do not overwrite active.json.
+                        return@withLock TimetableRefreshResult.Failed
+                    }
+                }
+
+                prefs.edit().putLong(KEY_LAST_CHECKED_AT_MS, now).apply()
+
+                if (bundle.sequence <= current.sequence) {
+                    if (response.etag != null) {
+                        prefs.edit().putString(KEY_ETAG, response.etag).apply()
+                    }
+                    return@withLock TimetableRefreshResult.UpToDate
+                }
+
+                val written = writeAtomically(response.body)
+                if (!written) return@withLock TimetableRefreshResult.Failed
+
+                prefs.edit().apply {
+                    if (response.etag != null) putString(KEY_ETAG, response.etag)
+                    else remove(KEY_ETAG)
+                }.apply()
+
+                _timetable.value = bundle.toTimetable(TimetableSource.OTA_CACHE)
+                runCatching { onTimetableUpdated() }
+                TimetableRefreshResult.Updated(bundle.sequence, bundle.revision)
+            }
+        }
+    }
+
+    private suspend fun loadFromDiskOrAssets(): Timetable = withContext(Dispatchers.IO) {
+        val bundled = loadBundledAssets()
+        if (activeFile.isFile) {
+            val cached = runCatching { activeFile.readText(Charsets.UTF_8) }.getOrNull()
+            if (cached != null) {
+                val decoded = TimetableBundleCodec.decodeAndVerify(
+                    rawJson = cached,
+                    publicKeySpkiBase64 = publicKeySpki,
+                    minSequence = bundled.sequence,
+                )
+                if (decoded is TimetableBundleResult.Valid && decoded.bundle.sequence >= bundled.sequence) {
+                    return@withContext decoded.bundle.toTimetable(TimetableSource.OTA_CACHE)
+                }
+            }
+        }
+        bundled
+    }
+
+    private fun loadBundledAssets(): Timetable {
+        val text = readAsset(TIMETABLE_ASSET)
+        val imported = TimetableCsv.parse(text)
+        val defaultSemester = Semester.of(AcademicCalendar.DEFAULT_2026_27)
+        return Timetable(
+            bookings = TimetableCsv.mergeAdjacent(imported.bookings),
+            subjects = Glossary.parse(readAsset(SUBJECTS_ASSET)),
+            faculty = Glossary.parse(readAsset(FACULTY_ASSET)),
+            problems = imported.problems,
+            revision = BUNDLED_REVISION,
+            sequence = BUNDLED_SEQUENCE,
+            termHint = TermHint(
+                year = defaultSemester.year,
+                type = defaultSemester.type,
+                startDate = defaultSemester.startDate,
+                endDate = defaultSemester.endDate,
+            ),
+            stemExceptions = BUNDLED_STEM_EXCEPTIONS,
+            recurringSaturdaySections = RecurringSaturdays.DEFAULT_SECTIONS,
+            migrations = listOf(TimetableMigration.DEFAULT_CUTOVER),
+            source = TimetableSource.BUNDLED,
+        )
+    }
+
+    private suspend fun writeAtomically(content: String): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!timetableDir.exists()) timetableDir.mkdirs()
+            val temp = File(timetableDir, "$ACTIVE_FILE_NAME.tmp")
+            temp.writeText(content, Charsets.UTF_8)
+            if (activeFile.exists() && !temp.renameTo(activeFile)) {
+                activeFile.delete()
+                check(temp.renameTo(activeFile)) { "atomic rename of timetable bundle failed" }
+            } else if (!activeFile.exists()) {
+                check(temp.renameTo(activeFile)) { "atomic rename of timetable bundle failed" }
+            }
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun TimetableBundle.toTimetable(source: TimetableSource): Timetable = Timetable(
+        bookings = bookings,
+        subjects = subjects,
+        faculty = faculty,
+        problems = emptyList(),
+        revision = revision,
+        sequence = sequence,
+        termHint = termHint,
+        stemExceptions = stemExceptions,
+        recurringSaturdaySections = recurringSaturdaySections,
+        migrations = migrations,
+        source = source,
+    )
+
+    private fun readAsset(name: String): String =
         assets.open(name).bufferedReader().use { it.readText() }
 
-    private companion object {
-        const val TIMETABLE_ASSET = "timetable.csv"
-        const val SUBJECTS_ASSET = "subjects.csv"
-        const val FACULTY_ASSET = "faculty.csv"
+    companion object {
+        const val DEFAULT_BUNDLE_URL: String =
+            "https://raw.githubusercontent.com/divsysx/Attendo/main/timetables/latest.json"
+
+        const val DIRECTORY_NAME: String = "timetable"
+        const val ACTIVE_FILE_NAME: String = "active.json"
+        const val BUNDLED_SEQUENCE: Int = 1
+        const val BUNDLED_REVISION: String = "2026-odd-r1"
+        val BUNDLED_STEM_EXCEPTIONS: Set<String> = setOf("ECA-A", "ECA-B")
+
+        private const val DEFAULT_REFRESH_INTERVAL_MS: Long = 6L * 60L * 60L * 1000L
+        private const val TIMETABLE_ASSET = "timetable.csv"
+        private const val SUBJECTS_ASSET = "subjects.csv"
+        private const val FACULTY_ASSET = "faculty.csv"
+        private const val KEY_ETAG = "bundle_etag"
+        private const val KEY_LAST_CHECKED_AT_MS = "bundle_last_checked_at_ms"
     }
 }

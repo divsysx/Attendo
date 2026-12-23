@@ -291,6 +291,16 @@ class AttendanceSyncEngine(
     suspend fun restoreRemote(userId: String) = store.restoreRemote(userId)
 
     /**
+     * Runs a sync pass before a mid-semester OTA timetable migration so remote pattern edits
+     * from another device land locally before [com.attendo.data.TimetableMigrator] computes
+     * its diff. Silently no-ops when unlinked, signed out, or offline.
+     */
+    suspend fun pullBeforeMigration() {
+        if (accountState.value !is AccountState.Linked) return
+        runCatching { pass() }
+    }
+
+    /**
      * One automatic pass. Same body and same mutex as [syncNow]; the wake collector
      * still swallows the result.
      *

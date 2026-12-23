@@ -17,10 +17,13 @@ import com.attendo.data.RolloverRepository
 import com.attendo.data.RolloverResult
 import com.attendo.data.SemesterRecordPdf
 import com.attendo.data.SemesterRepository
+import com.attendo.data.TimetableMigrator
+import com.attendo.data.TimetableRepository
 import com.attendo.ui.container
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
@@ -89,11 +92,16 @@ class RolloverViewModel(
     private val rollover: RolloverRepository,
     private val backup: BackupRepository,
     private val documents: DocumentStore,
+    private val timetables: TimetableRepository? = null,
+    private val timetableMigration: TimetableMigrator? = null,
     private val clock: () -> LocalDate = LocalDate::now,
 ) : ViewModel() {
 
-    /** The semester this build of the app carries, derived from the bundled calendar. */
-    private val bundled: Semester = Semester.of(AcademicCalendar.DEFAULT_2026_27)
+    private val defaultBundled: Semester = Semester.of(AcademicCalendar.DEFAULT_2026_27)
+
+    /** Target semester from the latest loaded OTA bundle's `termHint`, or the build's default. */
+    private var targetSemester: Semester = defaultBundled
+    private var targetSequence: Int = TimetableRepository.BUNDLED_SEQUENCE
 
     private val _state = MutableStateFlow<RolloverUiState>(RolloverUiState.Idle)
     val state: StateFlow<RolloverUiState> = _state.asStateFlow()
@@ -101,7 +109,7 @@ class RolloverViewModel(
     /** Session-scoped: cleared by process death, never written to disk. See the class doc. */
     private var remindLater = false
 
-    /** True once a PDF or full backup has been written this session — softens the confirmation. */
+    /** True once a PDF, CSV, or full backup has been written this session — softens the confirmation. */
     private var exportedThisSession = false
 
     /** The most recent current semester, so [dismissNotice] can re-decide without re-reading. */
@@ -109,25 +117,37 @@ class RolloverViewModel(
 
     init {
         viewModelScope.launch {
-            // collect (not collectLatest): EstablishSilently is a database write, and cancelling
-            // it mid-transaction to chase a newer emission would be worse than letting it finish —
-            // the next emission is processed as soon as the write returns.
-            semesters.current.collect { current ->
+            timetables?.ensureLoaded()
+        }
+        viewModelScope.launch {
+            val timetableFlow = timetables?.timetable
+                ?: MutableStateFlow(com.attendo.data.Timetable.EMPTY).asStateFlow()
+            combine(semesters.current, timetableFlow) { current, loadedTimetable ->
+                val resolvedTarget = loadedTimetable.termHint?.toSemester() ?: defaultBundled
+                val resolvedSeq = if (loadedTimetable.isLoaded) {
+                    loadedTimetable.sequence
+                } else {
+                    TimetableRepository.BUNDLED_SEQUENCE
+                }
+                Triple(current, resolvedTarget, resolvedSeq)
+            }.collect { (current, target, seq) ->
                 lastCurrent = current
-                applyDecision(current)
+                targetSemester = target
+                targetSequence = seq
+                applyDecision(current, target)
             }
         }
     }
 
     /** Maps a detection result onto [state], honouring the session-scoped remind-later flag. */
-    private fun applyDecision(current: Semester?) {
-        when (val decision = detectRollover(current, bundled)) {
+    private fun applyDecision(current: Semester?, target: Semester = targetSemester) {
+        when (val decision = detectRollover(current, target)) {
             is RolloverDecision.EstablishSilently -> {
                 // Nothing to lose. Adopt the bundled semester without a prompt; the insert
                 // re-emits the current flow and drives state to None/Idle. Idle is also set here
                 // so the brief window before re-emission is never left showing anything.
                 viewModelScope.launch {
-                    runCatching { rollover.establishSilently(bundled) }
+                    runCatching { rollover.establishSilently(target) }
                     _state.value = RolloverUiState.Idle
                 }
             }
@@ -209,25 +229,46 @@ class RolloverViewModel(
         }
     }
 
+    /**
+     * Writes an attendance CSV spreadsheet of the previous semester to [uri].
+     *
+     * Reuses [BackupRepository.exportAttendanceCsv] and leaves device data untouched.
+     */
+    fun exportCsv(uri: Uri) {
+        _state.value = RolloverUiState.Exporting
+        viewModelScope.launch {
+            val result = runCatching {
+                val csv = backup.exportAttendanceCsv()
+                documents.write(uri, csv)
+                documents.displayName(uri)
+            }
+            if (result.isSuccess) exportedThisSession = true
+            _state.value = RolloverUiState.Notice(
+                message = result.fold(
+                    onSuccess = { name -> "Attendance CSV saved to ${name ?: "the file you chose"}." },
+                    onFailure = { failure ->
+                        "The attendance CSV could not be written. ${failure.readable()}"
+                    },
+                ),
+                ok = result.isSuccess,
+            )
+        }
+    }
+
     // ---- the destructive rollover --------------------------------------------
 
-    /**
-     * Clears the previous semester and starts the bundled one.
-     *
-     * The caller (the gate's confirmation dialog) is responsible for having offered an export
-     * first; this method clears without further prompt. On [RolloverResult.Done] the current flow
-     * re-emits the bundled semester and detection returns None → Idle, so the gate dismisses
-     * itself; Idle is also set here so the working dialog clears the instant the work finishes.
-     * On [RolloverResult.Failed] the outcome is reported — and because the transaction either
-     * rolled back (data unchanged) or committed rows without settings (data changed), the message
-     * from [RolloverRepository] already says which.
-     */
     fun rollOver() {
         if (_state.value is RolloverUiState.Rolling) return
         _state.value = RolloverUiState.Rolling
+        val target = targetSemester
+        val seq = targetSequence
         viewModelScope.launch {
-            when (val result = rollover.rolloverTo(bundled)) {
-                is RolloverResult.Done -> _state.value = RolloverUiState.Idle
+            when (val result = rollover.rolloverTo(target)) {
+                is RolloverResult.Done -> {
+                    timetableMigration?.markApplied(seq)
+                    _state.value = RolloverUiState.Idle
+                }
+
                 is RolloverResult.Failed -> _state.value = RolloverUiState.Notice(
                     message = result.message,
                     ok = false,
@@ -255,9 +296,12 @@ class RolloverViewModel(
 
     /** The name to suggest for a Semester Record PDF — the previous semester, not the new one. */
     fun suggestedPdfFileName(): String {
-        val current = (_state.value as? RolloverUiState.Required)?.current ?: bundled
+        val current = (_state.value as? RolloverUiState.Required)?.current ?: targetSemester
         return SemesterRecordRenderer.suggestedFileName(current, clock())
     }
+
+    /** The name to suggest for an attendance CSV export. */
+    fun suggestedCsvFileName(): String = backup.suggestedCsvFileName()
 
     /** The name to suggest for a full JSON backup — the existing backup naming convention. */
     fun suggestedBackupFileName(): String = backup.suggestedBackupFileName()
@@ -274,6 +318,8 @@ class RolloverViewModel(
                     rollover = app.rollover,
                     backup = app.backup,
                     documents = app.documents,
+                    timetables = app.timetable,
+                    timetableMigration = app.timetableMigration,
                 )
             }
         }

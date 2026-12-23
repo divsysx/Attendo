@@ -44,14 +44,33 @@ object RecurringSaturdays {
     /**
      * Whether [section] is one the timetable teaches on Saturday every week.
      *
+     * When [overrideSections] is non-null (supplied by a loaded [com.attendo.core.data.TimetableBundle]),
+     * it replaces the compiled-in default list completely — an empty set means no section has
+     * recurring Saturdays in that edition.
+     *
      * Null and blank are false: an install that has not seeded yet has no section, and
      * "no section" is not a reason to give it a six-day week.
      */
-    fun appliesTo(section: String?): Boolean {
+    fun appliesTo(section: String?, overrideSections: Set<String>? = null): Boolean {
         val name = section?.trim().orEmpty()
+        if (name.isEmpty()) return false
+        if (overrideSections != null) return name in overrideSections
         return name.startsWith(FIRST_YEAR_PREFIX) || name in NAMED_SECTIONS
     }
 
     /** The list as data, for tests and for anything that needs to enumerate it. */
     val namedSections: Set<String> get() = NAMED_SECTIONS
+
+    /** The baseline 9 sections taught on Saturday in the 17 September 2026 timetable. */
+    val DEFAULT_SECTIONS: Set<String> = setOf(
+        "1st Yr CSE-A",
+        "1st Yr CSE-B",
+        "1st Yr ECE-A",
+        "1st Yr ECE-B",
+        "1st Yr EE-A",
+        "1st Yr EE-B",
+        "4th Yr ECE-A",
+        "4th Yr ECE-B",
+        "4th Yr EE",
+    )
 }

@@ -2,11 +2,13 @@
 # `keystore.properties` holds the release keystore path and its passwords.
 keystore.properties
 
-# Keystores, in case one is ever placed inside the tree by mistake.
-# Attendo's real release keystore lives outside this repository.
+# Keystores and signing keys, in case one is ever placed inside the tree by mistake.
+# Attendo's real release keystore and timetable signing key live outside this repository.
 *.p12
 *.jks
 *.keystore
+*.pem
+*.key
 
 # Local Android/Gradle configuration — machine-specific SDK path, not portable.
 local.properties

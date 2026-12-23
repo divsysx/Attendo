@@ -63,7 +63,7 @@ class NewCourseStartContractTest {
         assertTrue(seed.contains("termStart = calendar.termStart"))
         assertTrue(
             "the introduced subjects are the one thing that must be dated differently",
-            seed.contains("startFor = { code -> TimetableMigration.effectiveFromFor(code, calendar.termStart) }"),
+            seed.contains("startFor = { code -> TimetableMigration.effectiveFromFor(code, calendar.termStart"),
         )
     }
 

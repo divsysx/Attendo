@@ -26,6 +26,10 @@ import com.attendo.data.BackupRepository
 import com.attendo.data.DocumentStore
 import com.attendo.data.SemesterRepository
 import com.attendo.data.SettingsStore
+import com.attendo.data.Timetable
+import com.attendo.data.TimetableMigrationNotice
+import com.attendo.data.TimetableMigrator
+import com.attendo.data.TimetableRepository
 import com.attendo.data.update.UpdateManager
 import com.attendo.data.update.UpdateState
 import com.attendo.ui.container
@@ -121,6 +125,8 @@ class DashboardViewModel(
     private val updates: UpdateManager? = null,
     private val backup: BackupRepository? = null,
     private val documents: DocumentStore? = null,
+    private val timetables: TimetableRepository? = null,
+    private val timetableMigration: TimetableMigrator? = null,
     // A moment, not a date: today's classes join the backlog only after their scheduled
     // end time, so the eligibility question needs the time of day as well.
     private val clock: () -> LocalDateTime = LocalDateTime::now,
@@ -135,14 +141,19 @@ class DashboardViewModel(
     val updateState: StateFlow<UpdateState> =
         updates?.state ?: MutableStateFlow(UpdateState.Idle).asStateFlow()
 
+    /** One-time dismissible banner emitted after a mid-semester OTA timetable revision. */
+    val timetableMigrationNotice: StateFlow<TimetableMigrationNotice?> =
+        timetableMigration?.migrationNotice ?: MutableStateFlow<TimetableMigrationNotice?>(null).asStateFlow()
+
     private val _csvExportState = MutableStateFlow<DashboardCsvExportState>(DashboardCsvExportState.Idle)
     val csvExportState: StateFlow<DashboardCsvExportState> = _csvExportState.asStateFlow()
 
     private val settingsAndPrompt = combine(
         settings.settings,
         settings.postTermCsvPromptDismissedKey,
-    ) { appSettings, dismissedPromptKey ->
-        appSettings to dismissedPromptKey
+        timetables?.timetable ?: MutableStateFlow(Timetable.EMPTY).asStateFlow(),
+    ) { appSettings, dismissedPromptKey, loadedTimetable ->
+        Triple(appSettings, dismissedPromptKey, loadedTimetable.recurringSaturdaySections)
     }
 
     val state: StateFlow<DashboardUiState> = combine(
@@ -151,7 +162,7 @@ class DashboardViewModel(
         attendance.sessions,
         settingsAndPrompt,
         semesters.current,
-    ) { courses, patterns, sessions, (appSettings, dismissedPromptKey), semester ->
+    ) { courses, patterns, sessions, (appSettings, dismissedPromptKey, recurringOverride), semester ->
         val now = clock()
         val today = now.toLocalDate()
         // Orphans — courses with no semester — are counted with the live one. They are the
@@ -164,8 +175,8 @@ class DashboardViewModel(
         val activePatterns = patterns.filter { it.courseId in activeIds }
         val ownSessions = sessions.filter { it.courseId in activeIds }
         val window = appSettings.attendanceStart.windowIn(semester)
-        val effectiveCalendar = appSettings.effectiveCalendar
-        val recurringSaturdays = RecurringSaturdays.appliesTo(appSettings.section)
+        val effectiveCalendar = appSettings.effectiveCalendar(recurringOverride)
+        val recurringSaturdays = RecurringSaturdays.appliesTo(appSettings.section, recurringOverride)
         val termEnd = AttendanceEngine.effectiveTermEnd(effectiveCalendar, semester)
         val termEnded = today.isAfter(termEnd)
 
@@ -316,6 +327,12 @@ class DashboardViewModel(
     /** "Not now": remembered against this version, so it is not re-offered unprompted. */
     fun dismissUpdate() = updates?.dismiss()
 
+    /** Persists dismissal of the one-time mid-semester timetable revision banner. */
+    fun dismissTimetableMigrationNotice() {
+        val notice = timetableMigrationNotice.value ?: return
+        timetableMigration?.dismissNotice(notice.sequence)
+    }
+
     /** Persists dismissal of the one-time post-semester CSV export prompt for the active term. */
     fun dismissPostTermCsvPrompt() {
         val key = state.value.postTermPromptKey ?: return
@@ -371,6 +388,8 @@ class DashboardViewModel(
                     updates = container.updates,
                     backup = container.backup,
                     documents = container.documents,
+                    timetables = container.timetable,
+                    timetableMigration = container.timetableMigration,
                 )
             }
         }

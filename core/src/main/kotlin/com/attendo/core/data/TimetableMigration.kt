@@ -141,6 +141,7 @@ object TimetableMigration {
         patterns: List<SessionPattern>,
         incoming: List<SeedProposal>,
         effectiveFrom: LocalDate = EFFECTIVE_FROM,
+        renames: Map<String, String> = RENAMED,
     ): MigrationPlan {
         // Only courses with a slot still open. That is exactly the current term's courses —
         // an earlier term's were deleted with its patterns at rollover, and an archived one is
@@ -152,7 +153,7 @@ object TimetableMigration {
         val byCode = incoming.associateBy { it.course.code }
 
         val changes = active.mapNotNull { course ->
-            val code = renamed(course.code)
+            val code = renamed(course.code, renames)
             val proposal = byCode[code]
             val live = patterns.filter { it.courseId == course.id && it.isOpenEnded }
 
@@ -185,7 +186,7 @@ object TimetableMigration {
             }
         }
 
-        val tracked = active.mapTo(mutableSetOf()) { renamed(it.code) }
+        val tracked = active.mapTo(mutableSetOf()) { renamed(it.code, renames) }
         val newlyAvailable = incoming
             .map { it.course.code }
             .filterNot { it in tracked }
@@ -236,6 +237,13 @@ object TimetableMigration {
         "MLDL", // 4th Yr CSE-A, CSE-B
     )
 
+    val DEFAULT_CUTOVER: TimetableCutover = TimetableCutover(
+        sequence = 1,
+        effectiveFrom = EFFECTIVE_FROM,
+        renames = RENAMED,
+        introduced = INTRODUCED,
+    )
+
     /**
      * Whether this edition introduces [code] — see [INTRODUCED].
      *
@@ -261,7 +269,38 @@ object TimetableMigration {
      * code and why every other course keeps the term start unchanged.
      */
     fun effectiveFromFor(code: String, termStart: LocalDate): LocalDate =
-        if (introduces(code)) maxOf(termStart, EFFECTIVE_FROM) else termStart
+        effectiveFromFor(code, termStart, listOf(DEFAULT_CUTOVER))
+
+    fun effectiveFromFor(
+        code: String,
+        termStart: LocalDate,
+        cutovers: List<TimetableCutover>,
+    ): LocalDate {
+        val matching = cutovers
+            .filter { cutover ->
+                code in cutover.introduced || cutover.introduced.any { code.startsWith("$it ") }
+            }
+            .maxOfOrNull { it.effectiveFrom }
+        return if (matching != null) maxOf(termStart, matching) else termStart
+    }
+
+    /**
+     * Composes [cutovers] in ascending sequence order into one rename map (e.g. `A -> B` then
+     * `B -> C` yields `A -> C`, `B -> C`).
+     */
+    fun composeRenames(cutovers: List<TimetableCutover>): Map<String, String> {
+        val result = LinkedHashMap<String, String>()
+        for (cutover in cutovers.sortedBy { it.sequence }) {
+            for ((existingFrom, existingTo) in result.entries.toList()) {
+                val chained = cutover.renames[existingTo]
+                if (chained != null) result[existingFrom] = chained
+            }
+            for ((from, to) in cutover.renames) {
+                result[from] = to
+            }
+        }
+        return result
+    }
 
     /**
      * [code] under this edition's names, keeping any " Lab" or " Tutorial" the seeder put on it.
@@ -269,8 +308,8 @@ object TimetableMigration {
      * The suffix is the seeder's, not the timetable's: the page prints one subject and the
      * seeder splits it into three courses, so a renamed subject renames all three.
      */
-    fun renamed(code: String): String {
-        RENAMED.forEach { (from, to) ->
+    fun renamed(code: String, renames: Map<String, String> = RENAMED): String {
+        renames.forEach { (from, to) ->
             if (code == from) return to
             if (code.startsWith("$from ")) return to + code.removePrefix(from)
         }

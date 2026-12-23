@@ -162,10 +162,15 @@ object SectionSeeder {
      * `DIP` (a practical split between two groups of one course) while `ECA-A` does not,
      * because the timetable prints no bare `ECA` for it to fold onto.
      */
-    fun baseCode(subject: String, subjects: Glossary = Glossary.EMPTY): String =
-        subject.takeIf { subjects.exactNameOf(it) != null }
-            ?: subject.replace(TAG, "").takeIf { it.isNotBlank() }
-            ?: subject
+    fun baseCode(
+        subject: String,
+        subjects: Glossary = Glossary.EMPTY,
+        stemExceptions: Set<String> = emptySet(),
+    ): String {
+        val upper = subject.trim().uppercase()
+        if (upper in stemExceptions || subjects.exactNameOf(subject) != null) return subject
+        return subject.replace(TAG, "").takeIf { it.isNotBlank() } ?: subject
+    }
 
     /**
      * Builds a plan for [section]. [termStart] becomes each pattern's `effectiveFrom`,
@@ -188,14 +193,15 @@ object SectionSeeder {
         subjects: Glossary = Glossary.EMPTY,
         defaultTarget: Percent = Percent.DEFAULT_TARGET,
         startFor: (courseCode: String) -> LocalDate = { termStart },
+        stemExceptions: Set<String> = emptySet(),
     ): SeedPlan {
         val mine = RoomAvailability.forSection(bookings, section)
-        val bySubject = mine.groupBy { baseCode(it.subject, subjects) }
+        val bySubject = mine.groupBy { baseCode(it.subject, subjects, stemExceptions) }
         val ownScheme = ownScheme(bySubject)
         val kept = bySubject.values.flatMap { rows -> attendedBy(rows, batch, ownScheme) }
 
         val proposals = kept
-            .groupBy { baseCode(it.subject, subjects) to partOf(it) }
+            .groupBy { baseCode(it.subject, subjects, stemExceptions) to partOf(it) }
             .map { (key, rows) ->
                 val (code, part) = key
                 // The suffix is part of the course code, so the caller's rule sees exactly the
@@ -216,7 +222,7 @@ object SectionSeeder {
             section = section,
             batch = batch,
             proposals = proposals,
-            clashes = clashesIn(kept, subjects),
+            clashes = clashesIn(kept, subjects, stemExceptions),
             batchOptions = ownScheme,
         )
     }
@@ -226,10 +232,11 @@ object SectionSeeder {
         bookings: Iterable<RoomBooking>,
         section: String,
         subjects: Glossary = Glossary.EMPTY,
+        stemExceptions: Set<String> = emptySet(),
     ): List<String> =
         ownScheme(
             bookings.filter { it.section == section }
-                .groupBy { baseCode(it.subject, subjects) },
+                .groupBy { baseCode(it.subject, subjects, stemExceptions) },
         )
 
     /**
@@ -366,11 +373,12 @@ object SectionSeeder {
     private fun clashesIn(
         bookings: List<RoomBooking>,
         subjects: Glossary,
+        stemExceptions: Set<String> = emptySet(),
     ): List<SeedClash> =
         bookings
             .flatMap { booking -> booking.occupiedHours.map { hour -> (booking.dayOfWeek to hour) to booking } }
             .groupBy({ it.first }, { it.second })
-            .filterValues { rows -> rows.distinctBy { baseCode(it.subject, subjects) }.size > 1 }
+            .filterValues { rows -> rows.distinctBy { baseCode(it.subject, subjects, stemExceptions) }.size > 1 }
             .map { (slot, rows) ->
                 SeedClash(
                     dayOfWeek = slot.first,

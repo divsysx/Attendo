@@ -108,6 +108,7 @@ class AppReset(
             SettingsStore.FILE_NAME,
             UpdateCheckStore.FILE_NAME,
             CommunityIdentityStore.FILE_NAME,
+            TimetableMigrator.FILE_NAME,
         )
 
         /**
@@ -127,6 +128,7 @@ class AppReset(
             "backup",
             "updates",
             AttendanceQuarantineStore.DIRECTORY_NAME,
+            TimetableRepository.DIRECTORY_NAME,
         )
     }
 }

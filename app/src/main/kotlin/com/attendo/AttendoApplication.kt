@@ -74,7 +74,10 @@ class AppContainer(context: Context) {
     }
 
     val timetable: TimetableRepository by lazy {
-        TimetableRepository(appContext.assets)
+        TimetableRepository(
+            context = appContext,
+            onTimetableUpdated = { timetableMigration.run() },
+        )
     }
 
     val settings: SettingsStore by lazy {
@@ -376,6 +379,8 @@ class AppContainer(context: Context) {
             attendance = attendance,
             timetables = timetable,
             settings = settings,
+            semesters = semesters,
+            pullBeforeMigration = { attendanceSync?.pullBeforeMigration() },
         )
     }
 
@@ -398,11 +403,14 @@ class AppContainer(context: Context) {
                 settings.current
                 database.openHelper.readableDatabase
             }
+            runCatching { timetable.ensureLoaded() }
             // After the database is open, and on the same background scope: the revision is
             // checked on every launch and does nothing at all once this edition has been
             // applied. Failure is swallowed like the read above — a migration that could not
             // run leaves its marker unwritten, so the next launch tries again.
             runCatching { timetableMigration.run() }
+            // Quiet rate-limited OTA check in the background; fails closed on any error.
+            runCatching { timetable.refreshIfDue(force = false) }
         }
         // Registers the connectivity listener only when there is an endpoint to talk to;
         // a build without credentials skips even the no-op callback. Attendance Sync is

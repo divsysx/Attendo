@@ -1,11 +1,7 @@
 package com.attendo.core.backup
 
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
+import com.attendo.core.json.CanonicalJson
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import java.security.MessageDigest
 
 /**
@@ -43,55 +39,10 @@ internal object BackupChecksum {
     fun isSupported(algorithm: String): Boolean = algorithm.equals(ALGORITHM, ignoreCase = true)
 
     fun of(payload: JsonElement): String {
-        val canonical = canonicalise(payload)
+        val canonical = CanonicalJson.stringify(payload)
         val digest = MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray())
         return digest.joinToString("") { byte -> "%02x".format(byte) }
     }
 
     fun matches(expected: String, actual: String): Boolean = expected.equals(actual, ignoreCase = true)
-
-    /**
-     * Renders [element] with object keys in lexicographic order and no insignificant
-     * whitespace. Walked explicitly rather than via `JsonElement.toString()`, which
-     * preserves whatever key order the document happened to arrive in.
-     */
-    private fun canonicalise(element: JsonElement): String =
-        StringBuilder().also { write(it, element) }.toString()
-
-    private fun write(out: StringBuilder, element: JsonElement) {
-        when (element) {
-            is JsonObject -> {
-                out.append('{')
-                element.entries
-                    .sortedBy { it.key }
-                    .forEachIndexed { index, (key, value) ->
-                        if (index > 0) out.append(',')
-                        out.append(Json.encodeToString(JsonPrimitive.serializer(), JsonPrimitive(key)))
-                        out.append(':')
-                        write(out, value)
-                    }
-                out.append('}')
-            }
-
-            is JsonArray -> {
-                out.append('[')
-                element.forEachIndexed { index, value ->
-                    if (index > 0) out.append(',')
-                    write(out, value)
-                }
-                out.append(']')
-            }
-
-            JsonNull -> out.append("null")
-
-            is JsonPrimitive ->
-                // Strings go through the serialiser so escaping is the library's problem;
-                // numbers and booleans keep the literal the file was written with.
-                if (element.isString) {
-                    out.append(Json.encodeToString(JsonPrimitive.serializer(), element))
-                } else {
-                    out.append(element.content)
-                }
-        }
-    }
 }

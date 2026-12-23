@@ -76,32 +76,35 @@ class RoomDetailViewModel(
     val state: StateFlow<RoomDetailUiState> = _state.asStateFlow()
 
     init {
+        viewModelScope.launch { timetables.ensureLoaded() }
         viewModelScope.launch {
-            val timetable = timetables.timetable()
-            // A week of free runs for one room, off the main thread: this coroutine is
-            // started while the screen is still animating in, and the arithmetic is the
-            // only thing standing between the tap and the first frame.
-            _state.value = withContext(Dispatchers.Default) {
-                val bookings = timetable.bookings
-                val days = RoomAvailability.weekdaysFor(bookings)
-                val now = clock()
-                val calendar = settings.current.effectiveCalendar
-                val claim = roomNowClaim(now, calendar, days)
+            timetables.timetable.collect { timetable ->
+                if (!timetable.isLoaded) return@collect
+                // A week of free runs for one room, off the main thread: this coroutine is
+                // started while the screen is still animating in, and the arithmetic is the
+                // only thing standing between the tap and the first frame.
+                _state.value = withContext(Dispatchers.Default) {
+                    val bookings = timetable.bookings
+                    val days = RoomAvailability.weekdaysFor(bookings)
+                    val now = clock()
+                    val calendar = settings.current.effectiveCalendar(timetable.recurringSaturdaySections)
+                    val claim = roomNowClaim(now, calendar, days)
 
-                RoomDetailUiState(
-                    loaded = true,
-                    room = room,
-                    week = RoomAvailability.weekFor(bookings, room, days),
-                    days = days,
-                    today = now.dayOfWeek,
-                    isNonTeachingToday = claim is NowClaim.NonTeachingDay,
-                    nonTeachingReason =
-                        if (claim is NowClaim.NonTeachingDay) calendar.notTeachingReason(now.toLocalDate()) else "",
-                    statusNow = (claim as? NowClaim.InSlot)
-                        ?.let { RoomAvailability.statusAt(bookings, room, it.slot) },
-                    nextSlot = (claim as? NowClaim.Later)?.next,
-                    subjects = timetable.subjects,
-                )
+                    RoomDetailUiState(
+                        loaded = true,
+                        room = room,
+                        week = RoomAvailability.weekFor(bookings, room, days),
+                        days = days,
+                        today = now.dayOfWeek,
+                        isNonTeachingToday = claim is NowClaim.NonTeachingDay,
+                        nonTeachingReason =
+                            if (claim is NowClaim.NonTeachingDay) calendar.notTeachingReason(now.toLocalDate()) else "",
+                        statusNow = (claim as? NowClaim.InSlot)
+                            ?.let { RoomAvailability.statusAt(bookings, room, it.slot) },
+                        nextSlot = (claim as? NowClaim.Later)?.next,
+                        subjects = timetable.subjects,
+                    )
+                }
             }
         }
     }

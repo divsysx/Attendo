@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.attendo.core.backup.AttendanceCsv
 import com.attendo.core.backup.BackupCodec
 import com.attendo.ui.components.AttendoPrimaryButton
 import com.attendo.ui.components.AttendoSecondaryButton
@@ -66,6 +67,10 @@ fun RolloverGate(
         ActivityResultContracts.CreateDocument(SemesterRecordRendererMime),
     ) { target -> if (target != null) viewModel.exportPdf(target) }
 
+    val saveCsv = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(AttendanceCsv.MIME_TYPE),
+    ) { target -> if (target != null) viewModel.exportCsv(target) }
+
     val saveBackup = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument(BackupCodec.MIME_TYPE),
     ) { target -> if (target != null) viewModel.exportBackup(target) }
@@ -82,6 +87,7 @@ fun RolloverGate(
                 is RolloverUiState.Required -> RolloverChoice(
                     state = current,
                     onExportPdf = { savePdf.launch(viewModel.suggestedPdfFileName()) },
+                    onExportCsv = { saveCsv.launch(viewModel.suggestedCsvFileName()) },
                     onExportBackup = { saveBackup.launch(viewModel.suggestedBackupFileName()) },
                     onRemindLater = viewModel::remindLater,
                     onConfirmedStart = viewModel::rollOver,
@@ -104,6 +110,7 @@ fun RolloverGate(
 private fun RolloverChoice(
     state: RolloverUiState.Required,
     onExportPdf: () -> Unit,
+    onExportCsv: () -> Unit,
     onExportBackup: () -> Unit,
     onRemindLater: () -> Unit,
     onConfirmedStart: () -> Unit,
@@ -140,8 +147,8 @@ private fun RolloverChoice(
                 textAlign = TextAlign.Center,
             )
             Text(
-                text = "This device still holds ${state.current.label}, but this version of Attendo " +
-                    "carries ${state.bundled.label}. Start the new semester to switch over. The " +
+                text = "This device still holds ${state.current.label}, while Attendo now carries " +
+                    "${state.bundled.label}. Start the new semester to switch over. The " +
                     "previous semester's data is removed from this device, so save a copy first.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -152,6 +159,9 @@ private fun RolloverChoice(
 
             AttendoSecondaryButton(onClick = onExportPdf, modifier = Modifier.fillMaxWidth()) {
                 Text("Export semester record")
+            }
+            AttendoSecondaryButton(onClick = onExportCsv, modifier = Modifier.fillMaxWidth()) {
+                Text("Export attendance CSV")
             }
             AttendoSecondaryButton(onClick = onExportBackup, modifier = Modifier.fillMaxWidth()) {
                 Text("Export full backup")

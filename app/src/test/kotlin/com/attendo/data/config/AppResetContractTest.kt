@@ -4,6 +4,8 @@ import com.attendo.data.AndroidBackupStore
 import com.attendo.data.AppearanceStore
 import com.attendo.data.AppReset
 import com.attendo.data.SettingsStore
+import com.attendo.data.TimetableMigrator
+import com.attendo.data.TimetableRepository
 import com.attendo.data.community.CommunityIdentityStore
 import com.attendo.data.update.UpdateCheckStore
 import org.junit.Assert.assertEquals
@@ -36,6 +38,7 @@ class AppResetContractTest {
                 SettingsStore.FILE_NAME,
                 UpdateCheckStore.FILE_NAME,
                 CommunityIdentityStore.FILE_NAME,
+                TimetableMigrator.FILE_NAME,
             ),
             AppReset.clearedPreferenceFiles,
         )
@@ -64,6 +67,7 @@ class AppResetContractTest {
         // the reset's business.
         assertTrue(AppReset.clearedDirectories.contains("backup"))
         assertTrue(AppReset.clearedDirectories.contains("updates"))
+        assertTrue(AppReset.clearedDirectories.contains(TimetableRepository.DIRECTORY_NAME))
     }
 
     @Test

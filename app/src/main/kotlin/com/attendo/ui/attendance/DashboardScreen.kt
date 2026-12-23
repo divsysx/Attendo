@@ -67,6 +67,7 @@ import com.attendo.core.engine.TermTargetAdvice
 import com.attendo.core.engine.TermTargetStatus
 import com.attendo.core.model.CancellationReason
 import com.attendo.core.model.Semester
+import com.attendo.data.TimetableMigrationNotice
 import com.attendo.data.update.UpdateState
 import com.attendo.ui.AttendoIcons
 import com.attendo.ui.components.AttendanceBar
@@ -83,6 +84,7 @@ import com.attendo.ui.components.PercentHeadline
 import com.attendo.ui.components.SectionLabel
 import com.attendo.ui.components.TargetAdviceLine
 import com.attendo.ui.components.TermMarginPill
+import com.attendo.ui.components.TonalAlertBanner
 import com.attendo.ui.components.UpdateCard
 import com.attendo.ui.components.tactilePressScale
 import com.attendo.ui.compactLabel
@@ -116,6 +118,7 @@ fun DashboardScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    val timetableNotice by viewModel.timetableMigrationNotice.collectAsStateWithLifecycle()
     val csvExportState by viewModel.csvExportState.collectAsStateWithLifecycle()
     var dialog by remember { mutableStateOf<DashboardDialog?>(null) }
     val listState = rememberLazyListState()
@@ -163,6 +166,14 @@ fun DashboardScreen(
                 onCancelDownload = viewModel::cancelUpdateDownload,
                 onInstall = viewModel::installUpdate,
                 onDismiss = viewModel::dismissUpdate,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
+            )
+        }
+
+        timetableNotice?.let { notice ->
+            TimetableMigrationBanner(
+                notice = notice,
+                onDismiss = viewModel::dismissTimetableMigrationNotice,
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
             )
         }
@@ -983,5 +994,43 @@ internal fun backlogRangeDialogPhrase(dates: List<LocalDate>, today: LocalDate):
         dates.size == 1 -> "from ${dates.first().shortLabel()}"
         dates.last() == today -> "from ${dates.first().shortLabel()} to today"
         else -> "from ${dates.first().shortLabel()} to ${dates.last().shortLabel()}"
+    }
+}
+
+@Composable
+private fun TimetableMigrationBanner(
+    notice: TimetableMigrationNotice,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val slotWord = if (notice.slotsMoved == 1) "slot" else "slots"
+    val changeClause = if (notice.slotsMoved > 0) {
+        "${notice.slotsMoved} $slotWord moved."
+    } else if (notice.renamedCount > 0) {
+        "${notice.renamedCount} subject${if (notice.renamedCount == 1) "" else "s"} renamed."
+    } else {
+        "Slots refreshed."
+    }
+    TonalAlertBanner(
+        accentColor = MaterialTheme.colorScheme.primary,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        modifier = modifier,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "Timetable updated (effective ${notice.effectiveFrom.shortLabel()}) — " +
+                    "$changeClause Past attendance wasn't touched.",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onDismiss) {
+                Text("Got it")
+            }
+        }
     }
 }

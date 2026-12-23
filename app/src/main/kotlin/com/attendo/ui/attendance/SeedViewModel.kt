@@ -14,6 +14,7 @@ import com.attendo.data.AttendanceRepository
 import com.attendo.data.SemesterRepository
 import com.attendo.data.SettingsStore
 import com.attendo.data.Timetable
+import com.attendo.data.TimetableMigrator
 import com.attendo.data.TimetableRepository
 import com.attendo.ui.container
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -64,11 +65,10 @@ class SeedViewModel(
     private val timetables: TimetableRepository,
     private val settings: SettingsStore,
     private val semesters: SemesterRepository? = null,
+    private val timetableMigration: TimetableMigrator? = null,
     private val clock: () -> LocalDate = LocalDate::now,
 ) : ViewModel() {
 
-    /** Null until the CSV has been parsed off the main thread. */
-    private val timetable = MutableStateFlow<Timetable?>(null)
     private val choice = MutableStateFlow(Choice(settings.current.section, settings.current.batch))
 
     /** Null means "the student has not touched the ticks", which is what [defaultFor] fills. */
@@ -77,17 +77,17 @@ class SeedViewModel(
     private val applying = MutableStateFlow(false)
 
     init {
-        viewModelScope.launch { timetable.value = timetables.timetable() }
+        viewModelScope.launch { timetables.ensureLoaded() }
     }
 
     val state: StateFlow<SeedUiState> = combine(
-        timetable,
+        timetables.timetable,
         choice,
         selection,
         created,
         attendance.courses,
     ) { loadedTimetable, current, ticked, createdCount, courses ->
-        if (loadedTimetable == null) return@combine SeedUiState(created = createdCount)
+        if (!loadedTimetable.isLoaded) return@combine SeedUiState(created = createdCount)
 
         val sections = RoomAvailability.sections(loadedTimetable.bookings)
         val tracked = courses.mapTo(mutableSetOf()) { it.code }
@@ -96,18 +96,12 @@ class SeedViewModel(
             SectionSeeder.plan(
                 bookings = loadedTimetable.bookings,
                 section = section,
-                // The term start, because nearly everything this screen offers is a course that
-                // has been running since July and must keep the history it has. The exception is
-                // the handful of subjects the 17 September edition introduces, which the July
-                // grid never taught — `startFor` dates those from the edition instead. The rule
-                // is the edition's, not this screen's: see [TimetableMigration.INTRODUCED]. Six
-                // weeks of classes for a paper nobody taught would arrive as review work and
-                // become absences the moment they were marked.
                 termStart = calendar.termStart,
                 batch = current.batch,
                 subjects = loadedTimetable.subjects,
                 defaultTarget = settings.current.courseTarget,
-                startFor = { code -> TimetableMigration.effectiveFromFor(code, calendar.termStart) },
+                startFor = { code -> TimetableMigration.effectiveFromFor(code, calendar.termStart, loadedTimetable.migrations) },
+                stemExceptions = loadedTimetable.stemExceptions,
             )
         }
 
@@ -167,7 +161,12 @@ class SeedViewModel(
                 val activeSemesterId = semesters?.currentSemester()?.id
                 val count = attendance.applySeed(chosen, semesterId = activeSemesterId)
                 settings.setSection(current.section, current.batch)
-                attendance.syncSessions(settings.current.effectiveCalendar, clock())
+                val loaded = timetables.timetable.value
+                timetableMigration?.markApplied(loaded.sequence)
+                attendance.syncSessions(
+                    settings.current.effectiveCalendar(loaded.recurringSaturdaySections),
+                    clock(),
+                )
                 created.value = count
             } finally {
                 applying.value = false
@@ -190,7 +189,13 @@ class SeedViewModel(
 
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
-                SeedViewModel(container.attendance, container.timetable, container.settings, container.semesters)
+                SeedViewModel(
+                    attendance = container.attendance,
+                    timetables = container.timetable,
+                    settings = container.settings,
+                    semesters = container.semesters,
+                    timetableMigration = container.timetableMigration,
+                )
             }
         }
     }

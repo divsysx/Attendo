@@ -125,15 +125,12 @@ class RoomsViewModel(
     private val clock: () -> LocalDateTime = LocalDateTime::now,
 ) : ViewModel() {
 
-    /** Null until the CSV has been parsed off the main thread. */
-    private val timetable = MutableStateFlow<Timetable?>(null)
-
     /** Null means "whatever slot it is now", which is where the tab opens. */
     private val picked = MutableStateFlow<SlotQuery?>(null)
     private val filter = MutableStateFlow("")
 
     init {
-        viewModelScope.launch { timetable.value = timetables.timetable() }
+        viewModelScope.launch { timetables.ensureLoaded() }
     }
 
     /**
@@ -145,8 +142,9 @@ class RoomsViewModel(
      * it, and reshuffle the list under the text field mid-word.
      */
     private val availability: Flow<Availability?> =
-        combine(timetable, picked) { loadedTimetable, chosen ->
-            val bookings = loadedTimetable?.bookings ?: return@combine null
+        combine(timetables.timetable, picked) { loadedTimetable, chosen ->
+            if (!loadedTimetable.isLoaded) return@combine null
+            val bookings = loadedTimetable.bookings
 
             val days = RoomAvailability.weekdaysFor(bookings)
             val now = clock()
@@ -188,7 +186,7 @@ class RoomsViewModel(
             // turn "no classes today" into "every room free" (the weekly grid has no
             // bookings on a non-teaching day, and absence of bookings read as freedom).
             val now = clock()
-            val calendar = appSettings.effectiveCalendar
+            val calendar = appSettings.effectiveCalendar(timetables.timetable.value.recurringSaturdaySections)
             val nonTeaching = isNonTeachingDay(now, calendar, slot.query, slot.isRightNow)
             val queried = queriedDate(now, slot.query, slot.isRightNow)
             RoomsUiState(
