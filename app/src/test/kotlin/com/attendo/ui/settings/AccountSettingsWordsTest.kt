@@ -165,7 +165,7 @@ class AccountSettingsWordsTest {
         }
         assertTrue(
             "And it must say the alternative is still real: no account, no copy.",
-            WHAT_AN_ACCOUNT_IS.contains("on a phone that has never signed in"),
+            WHAT_AN_ACCOUNT_IS.contains("On a phone that has never signed in"),
         )
     }
 
@@ -184,15 +184,15 @@ class AccountSettingsWordsTest {
         assertTrue(
             "The attendance half must be stated plainly, in both directions: the " +
                 "account's copy comes down, and what this phone records goes up.",
-            SIGN_IN_CONFIRM.contains("copy held for the account is brought down here") &&
+            SIGN_IN_CONFIRM.contains("downloads your account's attendance") &&
                 SIGN_IN_CONFIRM.contains("is uploaded"),
         )
         assertTrue(
             "A phone that already holds another account's attendance must be told it " +
                 "will be asked first — the replacement is destructive and never silent.",
-            SIGN_IN_CONFIRM.contains("asks before anything on it is replaced"),
+            SIGN_IN_CONFIRM.contains("asks before replacing it"),
         )
-        assertTrue(SIGN_IN_CONFIRM.contains("will not be carried into the account"))
+        assertTrue(SIGN_IN_CONFIRM.contains("won't transfer"))
         assertTrue(
             "The discard's timing must be stated: only after a successful sign-in.",
             SIGN_IN_CONFIRM.contains("after you sign in successfully"),
@@ -201,11 +201,11 @@ class AccountSettingsWordsTest {
             "The failure promise must be stated: a cancelled or incomplete sign-in " +
                 "discards nothing — that is what makes pressing the button safe to " +
                 "walk away from.",
-            SIGN_IN_CONFIRM.contains("If you cancel, or signing in does not complete, nothing is discarded"),
+            SIGN_IN_CONFIRM.contains("If you cancel or sign-in fails, nothing is discarded"),
         )
         assertTrue(
             "The discarded activity must be named concretely: reports, polls and votes.",
-            SIGN_IN_CONFIRM.contains("reports, polls and votes"),
+            SIGN_IN_CONFIRM.contains("Reports, polls and votes"),
         )
         assertTrue(SIGN_IN_CONFIRM.contains("new account will be created"))
         assertFalse(
@@ -485,7 +485,7 @@ class AccountSettingsWordsTest {
         )
         assertTrue(
             "Must say a copy survives, in the student's words.",
-            words.contains("A copy of it is still on this phone"),
+            words.contains("A copy of the removed account's attendance is kept on this phone"),
         )
         assertTrue(
             "Must say it is not part of the account it was set aside beside — otherwise it " +

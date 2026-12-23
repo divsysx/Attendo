@@ -72,10 +72,9 @@ fun WorkingSaturdaysScreen(
             item {
                 SectionHeaderWithInfo(
                     title = state.workingSaturdaysSummary,
-                    explanation = "Saturday is a holiday unless you say otherwise, so a Saturday " +
-                        "slot only generates classes on the dates ticked here. Ticking a Saturday " +
-                        "generates that day's classes straight away; unticking one takes back " +
-                        "unmarked classes and leaves everything already recorded alone.",
+                    explanation = "Saturdays are off by default. Select a date to add its " +
+                        "scheduled classes immediately. Deselect it to remove unmarked " +
+                        "classes. Recorded attendance stays unchanged.",
                 )
             }
 

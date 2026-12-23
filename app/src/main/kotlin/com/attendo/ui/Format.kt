@@ -121,6 +121,6 @@ internal fun AcademicCalendar.notTeachingReason(date: LocalDate): String = when 
     !isWithinTerm(date) -> "Outside semester"
     date in holidays -> "Holiday"
     date.dayOfWeek == DayOfWeek.SUNDAY -> "Sunday"
-    date.dayOfWeek == DayOfWeek.SATURDAY -> "Saturday (not a working one)"
+    date.dayOfWeek == DayOfWeek.SATURDAY -> "Non-working Saturday"
     else -> "No classes"
 }

@@ -175,7 +175,7 @@ fun ObservationCard(
                     },
                     if (own != null) "Your report" else null,
                     if (observation.observationType == CommunityObservationType.FUTURE) {
-                        "future claim"
+                        "expected later"
                     } else null,
                     observation.startHour?.let { TimeGrid.slotLabel(it) }
                         ?: observation.targetStartHour?.let { TimeGrid.slotLabel(it) },
@@ -475,12 +475,12 @@ fun MyPollRow(
 /** The server's refusal of a vote or poll, said as a student would say it. */
 internal fun pollFailureLine(code: String): String = when (code) {
     "poll_closed" -> "This poll just closed"
-    "invalid_option" -> "That option is gone. Try a refresh."
+    "invalid_option" -> "That option is unavailable. Refresh the poll."
     "not_found" -> "This poll is gone"
-    "rate_limited_short" -> "You're voting a lot right now. Give it a minute."
-    "rate_limited_day" -> "You've asked a lot of polls today."
+    "rate_limited_short" -> "Too many votes. Try again later."
+    "rate_limited_day" -> "You've reached the daily poll limit."
     "restricted" -> "You're temporarily unable to take part"
-    "date_out_of_range" -> "Polls can only be about a class today, yesterday or tomorrow"
+    "date_out_of_range" -> "Choose a class from yesterday, today or tomorrow."
     // The creator's own poll: the vote chips are hidden for it (myPollIds), so this
     // is the backstop for a chip that raced a refresh — the same words the report
     // side uses for the same situation.
@@ -492,10 +492,10 @@ internal fun pollFailureLine(code: String): String = when (code) {
     // "never": the retry genuinely works once the app has been opened fresh.
     "not_authenticated" -> "You're signed out. Reopen the app and try again."
     // The identity moved away and was tombstoned; same pointer as the reports' line.
-    "identity_superseded" -> "Your identity has moved to another phone. Check Reporting identity in Settings."
+    "identity_superseded" -> "Your identity moved to another phone. Open Settings → Reporting identity."
     // A pending replacement claim holds this phone's community actions for its
     // 24-hour window — not a verdict on the poll, a pause on the phone.
-    "identity_frozen" -> "Your identity is moving phones. Check Reporting identity in Settings."
+    "identity_frozen" -> "Identity transfer in progress. Open Settings → Reporting identity."
     else -> "Couldn't do that ($code)"
 }
 
@@ -514,12 +514,12 @@ internal fun verdictFailureLine(code: String): String = when (code) {
     // A second verdict is structurally impossible, but a stale snapshot can still
     // offer the buttons for one already given.
     "already_verified" -> "You already marked this report"
-    "rate_limited_short" -> "You're marking a lot right now. Give it a minute."
+    "rate_limited_short" -> "Too many reviews. Try again later."
     "not_found" -> "This report is gone"
     "restricted" -> "You're temporarily unable to take part"
     "not_authenticated" -> "You're signed out. Reopen the app and try again."
-    "identity_superseded" -> "Your identity has moved to another phone. Check Reporting identity in Settings."
-    "identity_frozen" -> "Your identity is moving phones. Check Reporting identity in Settings."
+    "identity_superseded" -> "Your identity moved to another phone. Open Settings → Reporting identity."
+    "identity_frozen" -> "Identity transfer in progress. Open Settings → Reporting identity."
     else -> "Couldn't do that ($code)"
 }
 
@@ -530,18 +530,18 @@ internal fun verdictFailureLine(code: String): String = when (code) {
  * shows as itself, exactly as [pollFailureLine] does.
  */
 internal fun reportFailureLine(code: String): String = when (code) {
-    "date_out_of_range" -> "That day is too far off to report about"
-    "duplicate_report" -> "You already reported this. It only counts once."
-    "rate_limited_short" -> "You're reporting a lot right now. Give it a minute."
-    "rate_limited_day" -> "You've reported a lot today."
+    "date_out_of_range" -> "That date is outside the reporting window."
+    "duplicate_report" -> "Already reported. It only counts once."
+    "rate_limited_short" -> "Too many reports. Try again later."
+    "rate_limited_day" -> "You've reached the daily report limit."
     "restricted" -> "You're temporarily unable to report"
     "invalid_kind" -> "That report type isn't recognised"
-    "invalid_payload" -> "That report was missing something"
-    "invalid_start_hour" -> "That hour isn't in the teaching day"
+    "invalid_payload" -> "Check the report details and try again."
+    "invalid_start_hour" -> "Choose an hour within the teaching day."
     // The slot a claim named has arrived: the future it claimed about is now the present,
     // and the present has its own report kind — the refusal is the server redirecting
     // the student to it, so the line does too.
-    "invalid_target" -> "That hour has already started. Report what you see instead."
+    "invalid_target" -> "That hour has started. Report what you see now."
     "note_too_long" -> "The note was too long"
     "room_too_long" -> "That room name is too long"
     // The session died; the next drain re-mints it before sending (see CommunitySync),
@@ -550,12 +550,12 @@ internal fun reportFailureLine(code: String): String = when (code) {
     // The identity moved to another phone and was tombstoned there; no retry will
     // ever work, so the line points at the only two things that can: transfer it
     // back, or start fresh.
-    "identity_superseded" -> "Your identity has moved to another phone. Check Reporting identity in Settings."
+    "identity_superseded" -> "Your identity moved to another phone. Open Settings → Reporting identity."
     // A pending replacement claim holds this phone's writes for its 24-hour window:
     // the report is queued and will send when the move completes or is cancelled —
     // not a verdict on the report, a pause on the phone.
-    "identity_frozen" -> "Your identity is moving phones. Check Reporting identity in Settings. " +
-        "This report is kept and will send when the move is decided."
+    "identity_frozen" -> "Identity transfer in progress. Your report is saved and will send " +
+        "once the transfer is resolved. Open Settings → Reporting identity."
     "expired_offline" -> "This report expired before it could be sent."
     else -> code
 }
@@ -698,12 +698,12 @@ internal fun outboxStatusLine(report: CommunityRepository.OutboxUiState): String
         // resolves, and no amount of waiting on the network changes that — so the
         // sentence says where to look, not what failed.
         CommunityRepository.OutboxUiState.Status.FROZEN ->
-            "Your identity is moving phones. It sends when the move finishes."
+            "Identity transfer in progress. Your report is saved and will send once the transfer is resolved."
         CommunityRepository.OutboxUiState.Status.FAILED ->
             "Couldn't send. Check your connection."
         // A refusal carries a code the server chose; the line is ours.
         CommunityRepository.OutboxUiState.Status.REJECTED ->
-            "Declined. " + (report.failureCode?.let(::reportFailureLine) ?: "the server said no")
+            report.failureCode?.let { "Declined. ${reportFailureLine(it)}" } ?: "Report declined."
         CommunityRepository.OutboxUiState.Status.WITHDRAWN ->
             if (report.withdrawalKind == "undo") "Taken back" else "Withdrawn"
     }
@@ -770,7 +770,7 @@ fun CommunityObservation.headline(): String {
         val slot = targetStartHour?.let { TimeGrid.slotLabel(it) }?.let { " $it" } ?: ""
         return when (kind) {
             CommunityReportKind.ROOM_FREE_DESPITE_BUSY -> "Students expect it free$slot"
-            CommunityReportKind.ROOM_OTHER -> note ?: "Students expect something in this room$slot"
+            CommunityReportKind.ROOM_OTHER -> note ?: "Students expect a change$slot"
             // The occupied-leaning room kinds, and anything else a claim may carry
             // (including a kind a newer server invented): the occupied phrasing is the
             // honest generic, because the busy kinds are what claims are filed about.
@@ -781,20 +781,20 @@ fun CommunityObservation.headline(): String {
     return when (kind) {
         CommunityReportKind.ROOM_OCCUPIED_DESPITE_FREE -> "Occupied, despite the timetable"
         CommunityReportKind.ROOM_FREE_DESPITE_BUSY -> "Free, despite the timetable"
-        CommunityReportKind.EXTRA_CLASS_IN_ROOM -> "An extra class is running in here"
-        CommunityReportKind.CLASS_MOVED_HERE -> "A class moved into this room"
+        CommunityReportKind.EXTRA_CLASS_IN_ROOM -> "An extra class is in progress"
+        CommunityReportKind.CLASS_MOVED_HERE -> "A class moved here"
         CommunityReportKind.ROOM_OTHER -> note ?: "Something unusual in this room"
 
-        CommunityReportKind.CLASS_CANCELLED -> "Students report this class cancelled"
-        CommunityReportKind.CLASS_MOVED -> "Students report this class moved" +
+        CommunityReportKind.CLASS_CANCELLED -> "Students report a cancellation"
+        CommunityReportKind.CLASS_MOVED -> "Students report a class move" +
             if (delta.isEmpty()) "" else " ($delta)"
         CommunityReportKind.CLASS_ROOM_CHANGED -> "Students report a different room" +
             if (delta.isEmpty()) "" else ": $delta"
         CommunityReportKind.CLASS_TIME_CHANGED -> "Students report a different hour" +
             if (delta.isEmpty()) "" else ": $delta"
-        CommunityReportKind.EXTRA_CLASS -> "Students report an extra class at this slot"
-        CommunityReportKind.CLASS_MISSING_FROM_TIMETABLE -> "Students report a class the timetable doesn't have"
-        CommunityReportKind.CLASS_OTHER -> note ?: "Students report something about this class"
+        CommunityReportKind.EXTRA_CLASS -> "Students report an extra class"
+        CommunityReportKind.CLASS_MISSING_FROM_TIMETABLE -> "Students report an unscheduled class"
+        CommunityReportKind.CLASS_OTHER -> note ?: "Students reported a change"
 
         CommunityReportKind.UNRECOGNIZED -> "Reported by other students"
     }

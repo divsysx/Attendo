@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -118,7 +119,8 @@ fun AttendoApp() {
             startDestination = Routes.DASHBOARD,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(insets),
+                .padding(insets)
+                .consumeWindowInsets(insets),
             // Navigation Compose's stock transition is a 700 ms crossfade — long enough
             // that both screens compose together for most of a second on a cold
             // destination, which reads as a stall. A 180 ms fade hands over in about ten

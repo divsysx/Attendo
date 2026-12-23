@@ -21,6 +21,10 @@ data class SeedProposal(
     val patterns: List<SessionPattern>,
     /** Batch labels this subject is split by — empty when the whole section attends together. */
     val batches: List<String> = emptyList(),
+    /** Source timetable bookings that produced this proposal, for selection-aware clash checks. */
+    val sourceBookings: List<RoomBooking> = emptyList(),
+    /** Normalized subject base code shared across theory, lab and tutorial parts. */
+    val baseCode: String = course.code.removeSuffix(" Lab").removeSuffix(" Tutorial"),
 ) {
     val unitsPerWeek: Int get() = patterns.sumOf { it.units }
 
@@ -60,17 +64,25 @@ data class SeedClash(
     val dayOfWeek: DayOfWeek,
     val startHour: Int,
     val bookings: List<RoomBooking>,
+    val units: Int = 1,
 ) {
+    init {
+        require(units >= 1) { "units must be >= 1, was $units" }
+    }
+
+    /** Exclusive end hour: a 2-hour clash starting at 16 ends at 18. */
+    val endHour: Int get() = startHour + units
+
     val subjects: List<String> get() = bookings.map { it.subject }.distinct().sorted()
 
-    /** "Wed 2 PM: DBMS (A1) vs DSD (A2)" */
+    /** "Wed 4–6 PM: DBMS (A1) vs DSD (A2)" */
     val label: String
         get() {
             val day = dayOfWeek.name.lowercase().replaceFirstChar { it.uppercase() }.take(3)
             val who = bookings.joinToString(" vs ") { booking ->
                 booking.subject + booking.batch?.let { " ($it)" }.orEmpty()
             }
-            return "$day ${TimeGrid.slotLabel(startHour)}: $who"
+            return "$day ${TimeGrid.rangeLabel(startHour, units)}: $who"
         }
 }
 
@@ -222,10 +234,23 @@ object SectionSeeder {
             section = section,
             batch = batch,
             proposals = proposals,
-            clashes = clashesIn(kept, subjects, stemExceptions),
+            clashes = clashesFor(proposals),
             batchOptions = ownScheme,
         )
     }
+
+    /**
+     * Selection-aware clashes across an arbitrary set of chosen [proposals].
+     *
+     * Filters to [proposals] before collision detection and merges consecutive hours
+     * whose colliding booking sets are identical.
+     */
+    fun clashesFor(proposals: Collection<SeedProposal>): List<SeedClash> =
+        clashesFromTagged(
+            proposals.flatMap { proposal ->
+                proposal.sourceBookings.map { booking -> proposal.baseCode to booking }
+            },
+        )
 
     /** The batch labels [section] is split by, for the picker shown before [plan]. */
     fun batchesFor(
@@ -332,6 +357,8 @@ object SectionSeeder {
             course = course,
             patterns = patterns,
             batches = rows.mapNotNull { it.batch }.distinct().sorted(),
+            sourceBookings = rows,
+            baseCode = code,
         )
     }
 
@@ -365,28 +392,54 @@ object SectionSeeder {
     }
 
     /**
-     * Hours where the section is booked into two different subjects at once.
-     *
-     * Compared on [baseCode], so one subject's two lecture groups in one hour read as the
-     * single class they are rather than as a conflict to resolve.
+     * Hours where the chosen proposals occupy two different base subjects at once,
+     * with consecutive hours merged when the exact set of colliding bookings matches.
      */
-    private fun clashesIn(
-        bookings: List<RoomBooking>,
-        subjects: Glossary,
-        stemExceptions: Set<String> = emptySet(),
-    ): List<SeedClash> =
-        bookings
-            .flatMap { booking -> booking.occupiedHours.map { hour -> (booking.dayOfWeek to hour) to booking } }
+    private fun clashesFromTagged(
+        taggedBookings: List<Pair<String, RoomBooking>>,
+    ): List<SeedClash> {
+        val hourly = taggedBookings
+            .flatMap { (base, booking) ->
+                booking.occupiedHours.map { hour -> (booking.dayOfWeek to hour) to (base to booking) }
+            }
             .groupBy({ it.first }, { it.second })
-            .filterValues { rows -> rows.distinctBy { baseCode(it.subject, subjects, stemExceptions) }.size > 1 }
-            .map { (slot, rows) ->
+            .filterValues { entries -> entries.distinctBy { it.first }.size > 1 }
+            .map { (slot, entries) ->
                 SeedClash(
                     dayOfWeek = slot.first,
                     startHour = slot.second,
-                    bookings = rows.sortedWith(compareBy({ it.subject }, { it.batch.orEmpty() })),
+                    bookings = entries.map { it.second }.distinct().sortedWith(CLASH_BOOKING_ORDER),
+                    units = 1,
                 )
             }
             .sortedWith(compareBy({ it.dayOfWeek.value }, { it.startHour }))
+
+        return buildList {
+            for (clash in hourly) {
+                val previous = lastOrNull()
+                if (previous != null &&
+                    previous.dayOfWeek == clash.dayOfWeek &&
+                    previous.endHour == clash.startHour &&
+                    previous.bookings == clash.bookings
+                ) {
+                    set(lastIndex, previous.copy(units = previous.units + clash.units))
+                } else {
+                    add(clash)
+                }
+            }
+        }
+    }
+
+    private val CLASH_BOOKING_ORDER: Comparator<RoomBooking> = compareBy(
+        { it.subject },
+        { it.batch.orEmpty() },
+        { it.kind.ordinal },
+        { it.room.orEmpty() },
+        { it.faculty.orEmpty() },
+        { it.startHour },
+        { it.units },
+        { it.section },
+    )
 
     private val TAG = Regex("-[ABT]$", RegexOption.IGNORE_CASE)
 

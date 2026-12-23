@@ -484,7 +484,7 @@ class CommunityViewModel(
         ) { result ->
             when (result) {
                 RemoteReportApi.SubmitResult.Unreachable ->
-                    onDone("Couldn't reach the server. Try again")
+                    onDone("Couldn't connect. Try again.")
                 is RemoteReportApi.SubmitResult.Rejected ->
                     onDone(pollFailureLine(result.code))
                 is RemoteReportApi.SubmitResult.Ok -> {
@@ -523,7 +523,7 @@ class CommunityViewModel(
     /** A class-bound poll needs the hour, exactly as `create_poll` requires it. */
     private fun contextHourError(context: ReportContext, startHour: Int?): String? =
         if (context.room == null && startHour == null) {
-            "a poll about a class needs an hour"
+            "Choose a class hour."
         } else null
 
     /**
@@ -533,7 +533,7 @@ class CommunityViewModel(
     private fun contextDateError(context: ReportContext): String? {
         val date = context.classDate ?: return null
         return if (!CommunityRules.isReportDateInRange(CommunityRules.campusToday(java.time.Instant.now()), date)) {
-            "reports and polls can only be about today, yesterday or tomorrow"
+            "Choose yesterday, today or tomorrow."
         } else null
     }
 

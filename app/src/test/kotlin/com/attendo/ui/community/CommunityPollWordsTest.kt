@@ -42,11 +42,11 @@ class CommunityPollWordsTest {
         assertEquals("This poll just closed", pollFailureLine("poll_closed"))
         assertEquals("You're temporarily unable to take part", pollFailureLine("restricted"))
         assertEquals(
-            "You're voting a lot right now. Give it a minute.",
+            "Too many votes. Try again later.",
             pollFailureLine("rate_limited_short"),
         )
         assertEquals(
-            "You've asked a lot of polls today.",
+            "You've reached the daily poll limit.",
             pollFailureLine("rate_limited_day"),
         )
     }
@@ -91,7 +91,7 @@ class CommunityPollWordsTest {
         assertEquals("This is your own report", verdictFailureLine("own_report"))
         assertEquals("You already marked this report", verdictFailureLine("already_verified"))
         assertEquals(
-            "You're marking a lot right now. Give it a minute.",
+            "Too many reviews. Try again later.",
             verdictFailureLine("rate_limited_short"),
         )
         assertEquals("This report is gone", verdictFailureLine("not_found"))

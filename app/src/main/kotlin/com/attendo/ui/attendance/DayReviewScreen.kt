@@ -275,7 +275,7 @@ internal fun dayReviewEmptyTitle(
     isAfterTermEnd: Boolean,
 ): String = when {
     isAfterTermEnd -> "Term ended"
-    isTeachingDay -> "Nothing timetabled"
+    isTeachingDay -> "No classes scheduled"
     else -> "Not a teaching day"
 }
 
@@ -287,11 +287,11 @@ internal fun dayReviewEmptyBody(
     isAfterTermEnd: Boolean,
 ): String = when {
     isAfterTermEnd ->
-        "Term ended on ${termEnd.fullLabel()}. No classes happen after term end."
+        "Term ended on ${termEnd.fullLabel()}. You can't add classes after this date."
     isTeachingDay ->
-        "No classes on this day. You can still add an extra one."
+        "No classes scheduled. You can add an extra class."
     else ->
-        "${calendar.notTeachingReason(date)}. The timetable is not applied, so nothing counts here."
+        "${calendar.notTeachingReason(date)}. No regular classes are scheduled."
 }
 
 internal fun allCaughtUpLabel(date: LocalDate, today: LocalDate): String {
@@ -352,7 +352,7 @@ internal fun DaySummaryCard(
         day != null && !day.tally.isEmpty ->
             "${day.tally.unitsAttended} of ${hours(day.tally.unitsHeld)} attended"
         !state.isFuture && state.unitsPending > 0 -> "${hours(state.unitsPending)} to mark"
-        else -> "Nothing counted"
+        else -> "No hours counted"
     }
 
     GroupedTonalCard {
@@ -379,7 +379,7 @@ internal fun DaySummaryCard(
             if (state.isFuture) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "Still to come. Mark it once the day is over.",
+                    text = "Upcoming classes. Mark them on the day.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -415,7 +415,7 @@ internal fun DaySummaryCard(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         TextButton(onClick = onMarkAllAbsent) {
-                            Text("Missed day", maxLines = 1, softWrap = false)
+                            Text("Miss all", maxLines = 1, softWrap = false)
                         }
                         TextButton(onClick = onCancelAll) {
                             Text("Cancel day", maxLines = 1, softWrap = false)
@@ -990,9 +990,9 @@ private fun DayDialogHost(
 
         DayDialog.CancelAll -> CancelReasonDialog(
             instanceKey = dialogInstanceKey,
-            title = "Cancel every class",
-            body = "All ${classes(state.rows.size)} on ${state.date.shortLabel()} stop " +
-                "counting, on both sides of the fraction.",
+            title = "Cancel all classes?",
+            body = "Cancel all ${classes(state.rows.size)} on ${state.date.shortLabel()}, " +
+                "including marked classes. They won't count toward attendance.",
             dismissLabel = "Keep classes",
             confirmOtherLabel = "Cancel classes",
             onPick = { reason, note ->
@@ -1005,13 +1005,12 @@ private fun DayDialogHost(
         DayDialog.MissedAll -> AlertDialog(
             onDismissRequest = onDismiss,
             containerColor = MaterialTheme.colorScheme.surface,
-            title = { Text("Miss the whole day?") },
+            title = { Text("Mark all as missed?") },
             text = {
                 Text(
-                    text = "Every class still to be marked on ${state.date.shortLabel()} will be " +
-                        "recorded as missed. That's ${hours(state.unitsPending)} in all. They still " +
-                        "count as held, so they lower your attendance.\n\n" +
-                        "Classes you have already marked are left alone.",
+                    text = "Mark the remaining ${hours(state.unitsPending)} on ${state.date.shortLabel()} " +
+                        "as missed. They count as held and lower your attendance.\n\n" +
+                        "Already marked classes stay unchanged.",
                     style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                 )
@@ -1021,7 +1020,7 @@ private fun DayDialogHost(
                     viewModel.markAllAbsent()
                     onDismiss()
                 }) {
-                    Text("I missed them all")
+                    Text("Mark all missed")
                 }
             },
             dismissButton = {
@@ -1032,7 +1031,7 @@ private fun DayDialogHost(
         is DayDialog.Cancel -> CancelReasonDialog(
             instanceKey = dialogInstanceKey,
             title = "Cancel this class",
-            body = "It stops counting on both sides of the fraction. Neither attended nor missed.",
+            body = "Cancelled classes don't affect your percentage.",
             dismissLabel = "Keep class",
             confirmOtherLabel = "Cancel class",
             onPick = { reason, note ->
@@ -1206,7 +1205,7 @@ private fun ResizeDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
-        title = { Text("How long did it run?") },
+        title = { Text("Class length") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 ChipChoice(
@@ -1334,8 +1333,7 @@ private fun RescheduleDialog(
                 )
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    text = "The original stays on record as moved, so the week it was " +
-                        "timetabled for still reads correctly.",
+                    text = "The original class stays in your history as Moved.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1370,7 +1368,7 @@ private fun NoteDialog(
                 OutlinedTextField(
                     value = text,
                     onValueChange = { text = it },
-                    label = { Text("Why this class was unusual") },
+                    label = { Text("Class note") },
                     singleLine = false,
                     modifier = Modifier.fillMaxWidth(),
                 )

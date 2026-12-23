@@ -93,8 +93,8 @@ fun RolloverGate(
                     onConfirmedStart = viewModel::rollOver,
                 )
 
-                RolloverUiState.Rolling -> WorkingDialog("Starting the new semester. Do not close Attendo…")
-                RolloverUiState.Exporting -> WorkingDialog("Writing the file…")
+                RolloverUiState.Rolling -> WorkingDialog("Starting your new semester. Keep Attendo open.")
+                RolloverUiState.Exporting -> WorkingDialog("Saving file…")
                 is RolloverUiState.Notice -> NoticeDialog(
                     notice = current,
                     onDismiss = viewModel::dismissNotice,
@@ -142,14 +142,13 @@ private fun RolloverChoice(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "A new semester is available",
+                text = "New semester available",
                 style = MaterialTheme.typography.headlineSmall,
                 textAlign = TextAlign.Center,
             )
             Text(
-                text = "This device still holds ${state.current.label}, while Attendo now carries " +
-                    "${state.bundled.label}. Start the new semester to switch over. The " +
-                    "previous semester's data is removed from this device, so save a copy first.",
+                text = "You're using ${state.current.label}. Switching to ${state.bundled.label} " +
+                    "removes the previous semester's data from this device. Export a copy first.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -196,13 +195,12 @@ private fun StartConfirmation(
         text = {
             Text(
                 text = if (exportedThisSession) {
-                    "Your previous semester's courses, timetable and attendance will be removed " +
-                        "from this device. The new semester, with its dates and targets, " +
-                        "takes their place."
+                    "Starting the new semester removes your previous courses, timetable and " +
+                        "attendance from this device. The new semester's dates and targets take effect."
                 } else {
-                    "Your previous semester's attendance will be removed from this device and " +
-                        "cannot be recovered from Attendo after this. Export a semester record or " +
-                        "a full backup first if you have not already."
+                    "This removes your previous semester's attendance from this device. Attendo " +
+                        "can't recover it afterwards. Export a semester record or full backup " +
+                        "first if you haven't already."
                 },
                 style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -227,7 +225,7 @@ private fun NoticeDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
-        title = { Text(if (notice.ok) "Done" else "That did not work") },
+        title = { Text(if (notice.ok) "Done" else "Couldn't complete the operation") },
         text = {
             Text(
                 text = notice.message,

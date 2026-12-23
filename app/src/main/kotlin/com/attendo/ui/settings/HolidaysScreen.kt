@@ -84,8 +84,8 @@ fun HolidaysScreen(
             item {
                 SectionHeaderWithInfo(
                     title = state.holidaysSummary,
-                    explanation = "A class on a day you mark a holiday is cancelled rather than " +
-                        "missed, so it counts for neither side of your percentage.",
+                    explanation = "Unmarked classes on holidays are cancelled. They don't " +
+                        "affect your percentage. Marked classes stay unchanged.",
                 )
             }
 
@@ -93,7 +93,7 @@ fun HolidaysScreen(
                 item {
                     GroupedTonalCard {
                         Text(
-                            text = "None yet.",
+                            text = "No holidays added.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(16.dp),

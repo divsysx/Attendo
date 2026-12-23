@@ -33,7 +33,7 @@ object BackupMessages {
     const val NOT_A_BACKUP: String = "That file isn't a valid Attendo backup."
 
     /** What to do about it — shown as the second line, under [NOT_A_BACKUP]. */
-    const val CHOOSE_A_BACKUP: String = "Choose an Attendo backup (.json) file and try again."
+    const val CHOOSE_A_BACKUP: String = "Choose an Attendo backup (.json) and try again."
 
     /**
      * What is wrong, for one refused file, in words that name the fault family without naming
@@ -45,21 +45,21 @@ object BackupMessages {
         is BackupProblem.UnsupportedFormatVersion -> if (problem.found > problem.supported.last) {
             "This backup was saved by a newer version of Attendo."
         } else {
-            "This backup is too old to be read."
+            "This backup is too old for this version of Attendo."
         }
         is BackupProblem.UnknownChecksumAlgorithm ->
             "This backup was saved by a newer version of Attendo."
         is BackupProblem.ChecksumMismatch ->
-            "This backup is damaged. Part of it is missing or was changed after it was saved."
+            "This backup is damaged. Some data is missing or has changed."
         is BackupProblem.MalformedField ->
-            "This backup is incomplete, so its contents cannot be trusted."
+            "This backup is incomplete and can't be restored safely."
         is BackupProblem.DanglingReference,
         is BackupProblem.DuplicateReference,
-        -> "Parts of this backup disagree with each other."
+        -> "This backup contains conflicting records."
         is BackupProblem.InvalidValue ->
-            "This backup contains data that does not make sense."
+            "This backup contains invalid data."
         is BackupProblem.BrokenReschedule ->
-            "This backup has a moved class whose records do not agree."
+            "A moved class has conflicting records in this backup."
     }
 
     /** What to do about it, shown as the second line under [message]. */
@@ -68,17 +68,17 @@ object BackupMessages {
         is BackupProblem.UnsupportedFormatVersion -> if (problem.found > problem.supported.last) {
             "Update Attendo, then import it again."
         } else {
-            "You will need a backup saved by a newer version of the app."
+            "Choose a backup from a newer version of Attendo."
         }
         is BackupProblem.UnknownChecksumAlgorithm -> "Update Attendo, then import it again."
         is BackupProblem.ChecksumMismatch ->
-            "If you have another copy of the file, try that one."
+            "Try another copy of the backup."
         is BackupProblem.MalformedField,
         is BackupProblem.DanglingReference,
         is BackupProblem.DuplicateReference,
         is BackupProblem.InvalidValue,
         is BackupProblem.BrokenReschedule,
-        -> "Try exporting a new backup from the app it came from."
+        -> "Export a fresh backup from the original app."
     }
 
     /**

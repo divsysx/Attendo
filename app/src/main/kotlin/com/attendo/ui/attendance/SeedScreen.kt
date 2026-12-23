@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -27,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -43,7 +45,6 @@ import com.attendo.ui.components.LoadingPane
 import com.attendo.ui.components.SectionLabel
 import com.attendo.ui.components.TonalAlertBanner
 import com.attendo.ui.courses
-import com.attendo.ui.hours
 import com.attendo.ui.theme.CodeRailStyle
 import com.attendo.ui.theme.bands
 
@@ -77,7 +78,7 @@ fun SeedScreen(
 
     Column(Modifier.fillMaxSize()) {
         AttendoTopBar(
-            title = "Seed from timetable",
+            title = "Add from timetable",
             onBack = onBack,
             showDivider = scrolled,
         )
@@ -87,9 +88,8 @@ fun SeedScreen(
 
             state.sections.isEmpty() -> EmptyState(
                 icon = AttendoIcons.AutoAwesome,
-                title = "No timetable to read",
-                body = "The bundled timetable has no sections in it. Courses can still be " +
-                    "added by hand.",
+                title = "No timetable available",
+                body = "This timetable has no sections. You can still add courses by hand.",
             )
 
             else -> SeedContent(
@@ -152,8 +152,7 @@ private fun SeedContent(
                         if (state.batch == null) {
                             Spacer(Modifier.height(8.dp))
                             Text(
-                                text = "Labs are split by batch. Until you pick one, every batch's " +
-                                    "classes are proposed and they will look like clashes.",
+                                text = "All batches are shown. Pick yours to filter the labs.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -166,7 +165,7 @@ private fun SeedContent(
         if (state.section == null) {
             item {
                 Text(
-                    text = "Pick your section to see what it is timetabled for.",
+                    text = "Pick your section to see your courses.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -174,14 +173,14 @@ private fun SeedContent(
         } else if (state.proposals.isEmpty()) {
             item {
                 Text(
-                    text = "Nothing timetabled for ${state.section}.",
+                    text = "No classes scheduled for ${state.section}.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         } else {
             item {
-                SectionLabel("Courses found") {
+                SectionLabel("Courses") {
                     Row {
                         TextButton(onClick = onAll) { Text("All") }
                         TextButton(onClick = onNone) { Text("None") }
@@ -201,14 +200,22 @@ private fun SeedContent(
                             // a scheme the choice said nothing about, so the student has to look.
                             note = proposal.batches
                                 .takeIf { state.batch != null && proposal.needsBatchCheck }
-                                ?.let { "Split ${it.joinToString(" / ")}. Check which one is yours" },
+                                ?.let { "${it.joinToString(" / ")} · Check your batch" },
                             onToggle = { onToggle(proposal.course.code) },
                         )
                     }
                 }
             }
 
-            state.plan?.clashes?.takeIf { it.isNotEmpty() }?.let { clashes ->
+            item(key = "backfill-note") {
+                Text(
+                    text = "Past classes will be ready to mark.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            state.clashes.takeIf { it.isNotEmpty() }?.let { clashes ->
                 item(key = "clashes-banner") {
                     TonalAlertBanner(
                         accentColor = bands.partialFg,
@@ -216,14 +223,18 @@ private fun SeedContent(
                         contentColor = MaterialTheme.colorScheme.onSurface,
                     ) {
                         Text(
-                            text = "Two classes at once",
+                            text = "Overlapping classes",
                             style = MaterialTheme.typography.titleSmall,
                         )
+                        val clashHint = if (state.batchOptions.isNotEmpty() && state.batch == null) {
+                            "Pick your lab batch or uncheck electives you don't take. " +
+                                "You can still create these courses and cancel classes or archive a course later."
+                        } else {
+                            "Uncheck electives you don't take. " +
+                                "You can still create these courses and cancel classes or archive a course later."
+                        }
                         Text(
-                            text = "The grid puts ${state.section} in two places at these hours. " +
-                                "Usually that means you still have a batch to pick. The classes " +
-                                "are created either way, and the ones you do not attend can be " +
-                                "cancelled or the course archived.",
+                            text = clashHint,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -238,9 +249,40 @@ private fun SeedContent(
                     }
                 }
             }
+        }
 
-            item {
-                Column(modifier = Modifier.padding(top = 4.dp)) {
+        if (state.problems > 0) {
+            item(key = "timetable-problems") {
+                TonalAlertBanner(
+                    accentColor = MaterialTheme.colorScheme.error,
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                ) {
+                    Text(
+                        text = "Couldn't read ${state.problems} timetable " +
+                            "line${if (state.problems == 1) "" else "s"}. Some classes may be missing.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        }
+
+        if (state.section != null && state.proposals.isNotEmpty()) {
+            item(key = "seed-action") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp)
+                        .navigationBarsPadding(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = state.selectionSummary,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
                     AttendoPrimaryButton(
                         onClick = onApply,
                         enabled = state.canApply,
@@ -250,36 +292,10 @@ private fun SeedContent(
                             if (state.canApply) {
                                 "Create ${courses(state.chosen.size)}"
                             } else {
-                                "Nothing ticked"
+                                "No courses selected"
                             },
                         )
                     }
-                    if (state.canApply) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = "${hours(state.unitsChosen)} a week, and the classes since " +
-                                "the semester started will be waiting to mark.",
-                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-        }
-
-        if (state.problems > 0) {
-            item {
-                TonalAlertBanner(
-                    accentColor = MaterialTheme.colorScheme.error,
-                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                ) {
-                    Text(
-                        text = "${state.problems} line${if (state.problems == 1) "" else "s"} of the " +
-                            "timetable could not be read, so whatever ${if (state.problems == 1) "it" else "they"} " +
-                            "listed is missing here.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
                 }
             }
         }
@@ -348,7 +364,7 @@ private fun ProposalRow(
             }
         }
         Text(
-            text = if (tracked) "Tracked" else "${proposal.unitsPerWeek}h",
+            text = if (tracked) "Already tracked" else "${proposal.unitsPerWeek}h",
             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

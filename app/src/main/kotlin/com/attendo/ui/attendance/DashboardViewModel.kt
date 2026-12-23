@@ -96,7 +96,7 @@ data class DashboardUiState(
                 "${semester?.label ?: "All courses"} · counted ${window.label}"
 
             semester != null -> null
-            else -> "No semester set up yet, so every course you have is counted."
+            else -> "No semester set. All courses count."
         }
 }
 
@@ -364,7 +364,7 @@ class DashboardViewModel(
                     val detail = failure.message?.trim()?.ifBlank { null }
                         ?: (failure::class.simpleName ?: "")
                     DashboardCsvExportState.Notice(
-                        message = "That file could not be written. $detail",
+                        message = "Couldn't save the CSV. $detail",
                         ok = false,
                     )
                 },

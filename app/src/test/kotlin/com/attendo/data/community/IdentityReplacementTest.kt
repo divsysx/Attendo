@@ -103,7 +103,7 @@ class IdentityReplacementTest {
         val cards = sourceFile("src/main/kotlin/com/attendo/ui/community/CommunityCards.kt").readText()
         assertTrue(
             "A frozen row must say the identity is moving, not that the send failed.",
-            cards.contains("Your identity is moving phones. It sends when the move finishes."),
+            cards.contains("Identity transfer in progress. Your report is saved and will send once the transfer is resolved."),
         )
     }
 

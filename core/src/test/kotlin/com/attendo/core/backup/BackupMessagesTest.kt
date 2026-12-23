@@ -45,7 +45,7 @@ class BackupMessagesTest {
     fun `the refusal says what is wrong and what to do about it`() {
         assertEquals("That file isn't a valid Attendo backup.", BackupMessages.NOT_A_BACKUP)
         assertEquals(
-            "Choose an Attendo backup (.json) file and try again.",
+            "Choose an Attendo backup (.json) and try again.",
             BackupMessages.CHOOSE_A_BACKUP,
         )
     }
@@ -108,10 +108,10 @@ class BackupMessagesTest {
         )
 
         assertEquals(
-            "This backup is damaged. Part of it is missing or was changed after it was saved.",
+            "This backup is damaged. Some data is missing or has changed.",
             failed.userMessage,
         )
-        assertEquals("If you have another copy of the file, try that one.", failed.userHint)
+        assertEquals("Try another copy of the backup.", failed.userHint)
     }
 
     // ---- the reasons stay human ------------------------------------------------
@@ -217,8 +217,8 @@ class BackupMessagesTest {
                 found = 0,
                 supported = BackupCodec.supportedFormatVersions,
             ),
-            "This backup is too old to be read.",
-            "You will need a backup saved by a newer version of the app.",
+            "This backup is too old for this version of Attendo.",
+            "Choose a backup from a newer version of Attendo.",
         ),
         Triple(
             BackupProblem.UnknownChecksumAlgorithm("CRC-32"),
@@ -227,33 +227,33 @@ class BackupMessagesTest {
         ),
         Triple(
             BackupProblem.ChecksumMismatch(expected = "a1b2c3", actual = "d4e5f6"),
-            "This backup is damaged. Part of it is missing or was changed after it was saved.",
-            "If you have another copy of the file, try that one.",
+            "This backup is damaged. Some data is missing or has changed.",
+            "Try another copy of the backup.",
         ),
         Triple(
             BackupProblem.MalformedField(path = "sessions[s1].date", detail = "expected a date"),
-            "This backup is incomplete, so its contents cannot be trusted.",
-            "Try exporting a new backup from the app it came from.",
+            "This backup is incomplete and can't be restored safely.",
+            "Export a fresh backup from the original app.",
         ),
         Triple(
             BackupProblem.DanglingReference(from = "sessions[s1].courseRef", ref = "c99"),
-            "Parts of this backup disagree with each other.",
-            "Try exporting a new backup from the app it came from.",
+            "This backup contains conflicting records.",
+            "Export a fresh backup from the original app.",
         ),
         Triple(
             BackupProblem.DuplicateReference(kind = "course", ref = "c1"),
-            "Parts of this backup disagree with each other.",
-            "Try exporting a new backup from the app it came from.",
+            "This backup contains conflicting records.",
+            "Export a fresh backup from the original app.",
         ),
         Triple(
             BackupProblem.InvalidValue(path = "sessions[s1].startHour", detail = "outside the day"),
-            "This backup contains data that does not make sense.",
-            "Try exporting a new backup from the app it came from.",
+            "This backup contains invalid data.",
+            "Export a fresh backup from the original app.",
         ),
         Triple(
             BackupProblem.BrokenReschedule(ref = "s4", detail = "does not point back"),
-            "This backup has a moved class whose records do not agree.",
-            "Try exporting a new backup from the app it came from.",
+            "A moved class has conflicting records in this backup.",
+            "Export a fresh backup from the original app.",
         ),
     )
 

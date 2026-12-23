@@ -75,7 +75,7 @@ data class CourseDetailUiState(
      */
     val scopeLabel: String?
         get() = when {
-            semester?.archived == true -> "${semester.label} · archived, no longer counting"
+            semester?.archived == true -> "${semester.label} · Archived · Excluded from attendance"
             semester != null && window != semester.window -> "Counted ${window.label}"
             else -> null
         }

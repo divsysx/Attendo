@@ -77,8 +77,7 @@ fun AttendanceTargetsScreen(
             item {
                 SectionHeaderWithInfo(
                     title = "Overall target",
-                    explanation = "The threshold the figure on your Attendance tab is judged " +
-                        "against. It does not change any course's own target.",
+                    explanation = "Your overall attendance goal. Individual course targets stay unchanged.",
                 )
             }
             item {
@@ -94,9 +93,8 @@ fun AttendanceTargetsScreen(
             item {
                 SectionHeaderWithInfo(
                     title = "Default for new courses",
-                    explanation = "What a course starts at when you add it. Changing this does " +
-                        "not touch the courses you already have — they keep the target " +
-                        "they were given, which is the point of setting one per course.",
+                    explanation = "New courses start with this target. It doesn't change " +
+                        "courses you already have.",
                     modifier = Modifier.padding(top = 4.dp),
                 )
             }
@@ -112,14 +110,12 @@ fun AttendanceTargetsScreen(
 
             item {
                 SectionHeaderWithInfo(
-                    title = "Apply to every course",
+                    title = "Apply to active courses",
                     explanation = if (state.courseCount == 0) {
-                        "You are not tracking any courses yet, so there is nothing to " +
-                            "apply a target to."
+                        "No active courses yet."
                     } else {
-                        "Sets one target on all ${courses(state.courseCount)} you are " +
-                            "tracking at once. Archived courses are left exactly as they " +
-                            "are — a finished course's target is part of a closed record."
+                        "Set one target for all ${courses(state.courseCount)}. Archived " +
+                            "courses keep their targets."
                     },
                     modifier = Modifier.padding(top = 4.dp),
                 )
@@ -156,9 +152,8 @@ fun AttendanceTargetsScreen(
     if (confirming) {
         ConfirmDialog(
             title = "Apply ${bulk.format(2)}% to every active course?",
-            body = "This sets ${bulk.format(2)}% on all ${courses(state.courseCount)} you are " +
-                "tracking. Archived courses are not changed. You can set any course back to " +
-                "its own target afterwards from that course's screen.",
+            body = "Set ${bulk.format(2)}% for all ${courses(state.courseCount)}. Archived " +
+                "courses stay unchanged. You can adjust each course's target later.",
             confirmLabel = "Apply",
             destructive = false,
             onConfirm = { viewModel.applyTargetToAllActiveCourses(bulk) },

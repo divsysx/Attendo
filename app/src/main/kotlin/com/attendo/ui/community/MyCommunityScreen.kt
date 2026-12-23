@@ -52,7 +52,7 @@ fun MyCommunityScreen(
     Column(Modifier.fillMaxSize()) {
         AttendoTopBar(
             title = "My community",
-            subtitle = "Reports you filed and polls you asked",
+            subtitle = "Your reports and polls",
             onBack = onBack,
             showDivider = scrolled,
         )
@@ -80,16 +80,14 @@ fun MyCommunityScreen(
                     GroupedTonalCard {
                         when {
                             !community.available -> Text(
-                                text = "Not available on this install. Room and class " +
-                                    "reports need the community service, which this build " +
-                                    "is not configured for.",
+                                text = "Community reporting is unavailable in this version of Attendo.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(16.dp),
                             )
 
                             community.myReports.isEmpty() -> Text(
-                                text = "None yet. Reports you file from a room screen appear here.",
+                                text = "No reports yet. Open a room to file one.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(16.dp),
@@ -120,7 +118,7 @@ fun MyCommunityScreen(
                         val myPolls = community.myPolls
                         when {
                             !community.available -> Text(
-                                text = "Not available on this install.",
+                                text = "Polls are unavailable in this version.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(16.dp),
@@ -146,7 +144,7 @@ fun MyCommunityScreen(
                             }
 
                             myPolls.isEmpty() -> Text(
-                                text = "None yet. Polls you ask from a room's screen show up here.",
+                                text = "No polls yet. Open a room to create one.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(16.dp),
@@ -168,13 +166,11 @@ fun MyCommunityScreen(
                 item(key = "privacy-info") {
                     SectionHeaderWithInfo(
                         title = "Privacy & reporting ID",
-                        explanation = "Everything here is filed anonymously under a random ID. " +
-                            "No name, no email, nothing that identifies you. That ID is " +
-                            "never included in any backup. It reaches another phone only " +
-                            "when you deliberately move it (Reporting identity, in " +
-                            "Settings) or sign in with GitHub, which restores it " +
-                            "wherever you sign in. Clear all data ends it on this " +
-                            "phone; an account's identity stays with the account.",
+                        explanation = "Reports and polls use a random ID. Your name and email " +
+                            "aren't included. Backups never include this ID. Move it through " +
+                            "Settings → Reporting identity, or sign in with GitHub to restore " +
+                            "your account's ID. Clearing all data removes it from this phone. " +
+                            "A linked account keeps its identity.",
                         modifier = Modifier.padding(top = 4.dp),
                     )
                 }

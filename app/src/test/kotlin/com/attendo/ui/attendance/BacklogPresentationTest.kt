@@ -21,7 +21,7 @@ class BacklogPresentationTest {
         val action = backlogActionLabel(dates, today)
         val dialog = backlogRangeDialogPhrase(dates, today)
 
-        assertTrue(description.startsWith("Today's classes are awaiting review."))
+        assertTrue(description.startsWith("Today's classes need review."))
         assertEquals("Review today", action)
         assertEquals("from today", dialog)
     }
@@ -34,7 +34,7 @@ class BacklogPresentationTest {
         val action = backlogActionLabel(dates, today)
         val dialog = backlogRangeDialogPhrase(dates, today)
 
-        assertTrue(description.startsWith("Classes from Fri 18 Sep are awaiting review."))
+        assertTrue(description.startsWith("Classes from Fri 18 Sep need review."))
         assertEquals("Review Fri 18 Sep", action)
         assertEquals("from Fri 18 Sep", dialog)
     }
@@ -47,7 +47,7 @@ class BacklogPresentationTest {
         val action = backlogActionLabel(dates, today)
         val dialog = backlogRangeDialogPhrase(dates, today)
 
-        assertTrue(description.startsWith("Classes from Mon 14 Sep to Fri 18 Sep are awaiting review."))
+        assertTrue(description.startsWith("Classes from Mon 14 Sep to Fri 18 Sep need review."))
         assertEquals("Review Mon 14 Sep", action)
         assertEquals("from Mon 14 Sep to Fri 18 Sep", dialog)
     }
@@ -60,7 +60,7 @@ class BacklogPresentationTest {
         val action = backlogActionLabel(dates, today)
         val dialog = backlogRangeDialogPhrase(dates, today)
 
-        assertTrue(description.startsWith("Classes from Fri 18 Sep to today are awaiting review."))
+        assertTrue(description.startsWith("Classes from Fri 18 Sep to today need review."))
         assertEquals("Review Fri 18 Sep", action)
         assertEquals("from Fri 18 Sep to today", dialog)
     }

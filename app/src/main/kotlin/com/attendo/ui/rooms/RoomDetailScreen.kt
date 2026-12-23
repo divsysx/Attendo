@@ -201,9 +201,9 @@ private fun RoomWeekList(
                 ) {
                     Text(
                         text = if (state.isNeverBooked) {
-                            "Nothing is timetabled in this room all week."
+                            "No bookings this week."
                         } else {
-                            "${hours(state.freeHoursThisWeek)} free across the week."
+                            "${hours(state.freeHoursThisWeek)} free this week."
                         },
                         style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurface,
@@ -298,12 +298,12 @@ private fun RoomWeekList(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     AttendoSecondaryButton(onClick = onReport) {
-                        Text("Report something about this room")
+                        Text("Report room status")
                     }
                     TextButton(onClick = onAsk) {
                         Icon(Icons.Filled.Add, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
-                        Text("Ask the room something")
+                        Text("Ask a poll")
                     }
                 }
             }
@@ -323,9 +323,9 @@ private fun RoomWeekList(
 
         item(key = "footer") {
             Text(
-                text = "The timetable covers 9 AM to 6 PM, Monday to " +
-                    "${state.days.lastOrNull()?.fullLabel() ?: "Friday"}. Outside those " +
-                    "hours no room is booked. That is not the same as being open.",
+                text = "Timetable hours are 9 AM–6 PM, Monday to " +
+                    "${state.days.lastOrNull()?.fullLabel() ?: "Friday"}. Outside these " +
+                    "hours, rooms have no scheduled bookings and may be closed.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp),
@@ -419,7 +419,7 @@ private fun nowLine(state: RoomDetailUiState): String? = when {
         "Not a teaching day" +
             (state.nonTeachingReason.takeIf { it.isNotBlank() }?.let { ". $it" } ?: "")
     state.statusNow != null -> "Now: ${state.statusNow.summary.replaceFirstChar(Char::lowercase)}"
-    state.nextSlot != null -> "Nothing until ${state.nextSlot.dayOfWeek.shortLabel()}, " +
+    state.nextSlot != null -> "Next booking · ${state.nextSlot.dayOfWeek.shortLabel()}, " +
         state.nextSlot.slotLabel
     // A teaching day with no teaching day after it: naming a "next" slot would point at
     // a date outside the term. Saying nothing is the honest line.

@@ -75,12 +75,12 @@ class SyncNowWordingTest {
         // The other half of changing a success line: the three ways the same press can come
         // back unhappy must not have been made generic along with it. Each names its own cause,
         // and the refusal names attendance because that is what the ownership check is about.
-        assertEquals("Couldn't sync just now. Try again later.", accountSyncResultLabel(AccountSyncResult.Unreachable))
+        assertEquals("Couldn't sync. Try again later.", accountSyncResultLabel(AccountSyncResult.Unreachable))
         assertEquals(
-            "This phone's attendance belongs to a different account, so nothing was uploaded.",
+            "This phone's attendance belongs to another account. Nothing was uploaded.",
             accountSyncResultLabel(AccountSyncResult.Refused),
         )
-        assertEquals("Couldn't sync just now. Try again later.", accountSyncResultLabel(AccountSyncResult.Unavailable))
+        assertEquals("Couldn't sync. Try again later.", accountSyncResultLabel(AccountSyncResult.Unavailable))
 
         for (result in listOf(AccountSyncResult.Unreachable, AccountSyncResult.Refused, AccountSyncResult.Unavailable)) {
             assertFalse(
@@ -97,11 +97,9 @@ class SyncNowWordingTest {
         // the reconcile prompt, the reporting identity — and "data" in any of them would name
         // something broader than what the sentence is about.
         assertEquals(
-            "Attendance from the removed account is kept on this phone.\n\n" +
-                "The attendance that had been backed up to the removed account was set aside here " +
-                "when you signed in, so that it could not be uploaded as this account's. A copy of it " +
-                "is still on this phone, and it is not part of this account. Clearing Attendo's data " +
-                "removes it.",
+            "A copy of the removed account's attendance is kept on this phone.\n\n" +
+                "At sign-in, it was set aside so it could not be uploaded as this account's. " +
+                "It's not part of this account. Clearing Attendo's data removes it.",
             attendanceSetAsideExplanation(),
         )
         assertTrue(ACCOUNT_SWITCH_CONFIRM.startsWith("This phone already holds attendance belonging to another account."))

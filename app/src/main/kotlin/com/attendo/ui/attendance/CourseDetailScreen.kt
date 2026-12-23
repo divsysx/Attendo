@@ -49,6 +49,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.attendo.core.engine.HistoryMonth
 import com.attendo.core.engine.HistoryRow
+import com.attendo.core.engine.TermTargetAdvice
+import com.attendo.core.engine.TermTargetStatus
 import com.attendo.core.model.Percent
 import com.attendo.core.model.SessionPattern
 import com.attendo.ui.classes
@@ -65,6 +67,7 @@ import com.attendo.ui.components.PercentPicker
 import com.attendo.ui.components.SectionLabel
 import com.attendo.ui.components.TargetAdviceLine
 import com.attendo.ui.components.TermMarginPill
+import com.attendo.ui.components.formatTermTargetAdvice
 import com.attendo.ui.dayMonth
 import com.attendo.ui.display
 import com.attendo.ui.hours
@@ -196,7 +199,12 @@ private fun CourseDetailContent(
                         },
                     )
                     Spacer(Modifier.height(8.dp))
-                    state.termAdvice?.let { TargetAdviceLine(it) } ?: TargetAdviceLine(stats.target)
+                    state.termAdvice?.let {
+                        TargetAdviceLine(
+                            advice = it,
+                            text = formatCourseDetailTermAdvice(it),
+                        )
+                    } ?: TargetAdviceLine(stats.target)
                     // Set only when the figure is not simply "the whole of this course" —
                     // a finished semester, or a term joined partway through. The row that
                     // led here shows the same number, and this says what it covers.
@@ -220,8 +228,8 @@ private fun CourseDetailContent(
                     if (stats.sessionsAwaitingReview > 0) {
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "${classes(stats.sessionsAwaitingReview)} still to mark. " +
-                                "They count for nothing until you do.",
+                            text = "${classes(stats.sessionsAwaitingReview)} to mark. " +
+                                "Unmarked classes don't affect your percentage.",
                             style = MaterialTheme.typography.bodySmall,
                             color = bands.pendingFg,
                         )
@@ -292,7 +300,7 @@ private fun CourseDetailContent(
         if (state.history.isEmpty()) {
             item {
                 Text(
-                    text = "Nothing logged yet.",
+                    text = "No attendance recorded yet.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 16.dp),
@@ -343,7 +351,7 @@ private fun TargetRow(
         Column(Modifier.weight(1f)) {
             Text(text = "Target", style = MaterialTheme.typography.bodyLarge)
             Text(
-                text = "What this course is judged against. Not the default for new courses.",
+                text = "This target applies only to this course.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -380,8 +388,7 @@ private fun TargetDialog(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    text = "Any percentage from 0 to 100. This changes this course " +
-                        "alone — every other course keeps its own target.",
+                    text = "Choose a target from 0% to 100%. Other courses keep their targets.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -420,12 +427,12 @@ private fun ProjectionCard(state: CourseDetailUiState) {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Projection(
-                    label = "Attend everything",
+                    label = "Attend all remaining classes",
                     percent = state.ifAllAttended,
                     color = bands.fullFg,
                 )
                 Projection(
-                    label = "Miss everything",
+                    label = "Miss all remaining classes",
                     percent = state.ifAllMissed,
                     color = bands.absentFg,
                 )
@@ -506,7 +513,7 @@ private fun HistoryMonthHeader(month: HistoryMonth) {
     ) {
         Text(
             text = if (month.tally.isEmpty) {
-                "Nothing held"
+                "No classes held"
             } else {
                 "${month.tally.unitsAttended}/${month.tally.unitsHeld} · " +
                     month.tally.percent.display(0)
@@ -576,5 +583,19 @@ private fun HistoryRowItem(
             textAlign = TextAlign.End,
             modifier = Modifier.widthIn(min = 48.dp),
         )
+    }
+}
+
+/**
+ * Course-detail target advice line: prefixes post-term outcomes with `"Term ended · "` once here
+ * while keeping [formatTermTargetAdvice] concise for Dashboard rows.
+ */
+internal fun formatCourseDetailTermAdvice(advice: TermTargetAdvice): String {
+    val base = formatTermTargetAdvice(advice)
+    return when (advice.status) {
+        TermTargetStatus.TERM_ENDED_MET,
+        TermTargetStatus.TERM_ENDED_MISSED,
+        -> "Term ended · $base"
+        else -> base
     }
 }

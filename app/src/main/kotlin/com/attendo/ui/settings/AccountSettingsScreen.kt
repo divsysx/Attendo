@@ -83,19 +83,14 @@ internal val SIGN_IN_LABEL: String = "Sign in to an existing account"
  * is merged.
  */
 internal val SIGN_IN_CONFIRM: String =
-    "This signs this phone in to the Attendo account for that GitHub login. Your " +
-        "existing Community identity and its reports are restored to this phone. " +
-        "Attendance is part of the account: the copy held for the account is brought " +
-        "down here — your courses, their targets, your timetable and your class " +
-        "records — and what this phone records from then on is uploaded, so a second " +
-        "phone stays in step.\n\n" +
-        "If this phone already holds attendance belonging to a different account, " +
-        "Attendo asks before anything on it is replaced. Community activity from while " +
-        "you were signed out, such as reports, polls and votes, will not be carried " +
-        "into the account. It is discarded after you sign in successfully. If you " +
-        "cancel, or signing in does not complete, nothing is discarded.\n\n" +
-        "If that GitHub login has never been used with Attendo, a new account will " +
-        "be created for it."
+    "Your Community identity and reports are restored to this phone. Attendo downloads " +
+        "your account's attendance, courses, targets, timetable and class records. New " +
+        "attendance is uploaded so your phones stay in sync.\n\n" +
+        "If this phone holds another account's attendance, Attendo asks before replacing it.\n\n" +
+        "Reports, polls and votes made while signed out won't transfer. They're discarded " +
+        "only after you sign in successfully. If you cancel or sign-in fails, nothing is " +
+        "discarded.\n\n" +
+        "If this GitHub login is new to Attendo, a new account will be created."
 
 /**
  * The sign-out confirmation. Sign-out is its own thing: not account deletion, not a
@@ -107,28 +102,21 @@ internal val SIGN_IN_CONFIRM: String =
  * predictable instead of a surprise at the second confirmation.
  */
 internal val SIGN_OUT_CONFIRM: String =
-    "This removes the GitHub login from this phone. Nothing is deleted: your " +
-        "attendance and courses stay on this phone, your Community data stays where " +
-        "it is, and the account keeps its own copy of all of it on the server.\n\n" +
-        "When you next use Community, Attendo will start a fresh anonymous identity. " +
-        "Anything you do in Community while signed out belongs to that temporary " +
-        "identity, and when you sign back in, it is discarded. Your account's " +
-        "Community identity and its reports are restored instead.\n\n" +
-        "To get your account back on this phone, sign in again with the same GitHub " +
-        "login from this screen."
+    "This removes your GitHub login from this phone. Nothing is deleted. Your attendance " +
+        "and courses stay here. Your account keeps its attendance and Community data.\n\n" +
+        "Community uses a fresh anonymous identity while you're signed out. Its activity " +
+        "is discarded when you sign back in. Your account's identity and reports are " +
+        "restored instead.\n\n" +
+        "To return, sign in again with the same GitHub login."
 
 /** The standing paragraph: what an account here is, and what it carries. */
 internal val WHAT_AN_ACCOUNT_IS: String =
-    "An Attendo account is a GitHub login attached to this phone's identity, and it " +
-        "carries two things. Your Community identity goes with it, so your reports, " +
-        "polls and votes are waiting on any phone you sign in on. So does your " +
-        "attendance — your courses and their targets, your timetable, your class " +
-        "records, and the term dates, holidays, working Saturdays and name that go " +
-        "with them — kept as a private copy for the account and brought down to " +
-        "whichever phone you sign in on next.\n\n" +
-        "None of it is shared with anyone else, and none of it happens without the " +
-        "account: on a phone that has never signed in, your attendance stays on that " +
-        "phone and local backups stay in the files you exported them to."
+    "Your GitHub login connects to your Attendo account. Your Community identity, reports, " +
+        "polls and votes follow you across phones. Attendo keeps a private copy of your " +
+        "attendance, courses, targets, timetable, class records, term dates, holidays, " +
+        "working Saturdays and name.\n\n" +
+        "Your attendance isn't shared with anyone else. On a phone that has never signed in, " +
+        "attendance stays local. Exported backups stay where you saved them."
 
 /**
  * Destructive warning when signing in with Account B on a phone owned by Account A.
@@ -136,19 +124,18 @@ internal val WHAT_AN_ACCOUNT_IS: String =
  */
 internal val ACCOUNT_SWITCH_CONFIRM: String =
     "This phone already holds attendance belonging to another account. Attendo cannot " +
-        "merge attendance between two different accounts. To sync with this account, " +
-        "the attendance and courses currently on this phone must be replaced: local classes, " +
-        "timetable patterns, courses and unpushed history will be cleared before downloading " +
-        "this account's attendance. This cannot be undone.\n\n" +
-        "If you cancel, nothing is changed or deleted, and this phone keeps its existing attendance."
+        "merge different accounts. Switching clears this phone's courses, classes, " +
+        "timetable and unsynced history before downloading the new account's attendance. " +
+        "All local attendance will be replaced and unsynced changes cleared. This cannot " +
+        "be undone.\n\n" +
+        "If you cancel, nothing is changed or deleted."
 
 /**
  * Reconciliation prompt for returning account when local edits occurred while signed out.
  */
 internal val RECONCILE_RETURNING_PROMPT: String =
-    "Attendance was recorded or edited on this phone while signed out. Would you like to " +
-        "merge these local changes into your account, or discard them and restore your " +
-        "attendance from the cloud?"
+    "Attendance was recorded or edited on this phone while signed out. Choose whether to " +
+        "merge your local changes or discard them and restore your synced attendance."
 
 /** Account Settings' Sync now row — a separate control, not a rewrite of standing copy. */
 internal val SYNC_NOW_LABEL: String = "Sync now"
@@ -172,13 +159,13 @@ internal val SYNC_NOW_IN_FLIGHT: String = "Syncing…"
 internal val SYNC_NOW_SYNCED: String = "All data is up to date."
 
 internal val SYNC_NOW_UNREACHABLE: String =
-    "Couldn't sync just now. Try again later."
+    "Couldn't sync. Try again later."
 
 internal val SYNC_NOW_REFUSED: String =
-    "This phone's attendance belongs to a different account, so nothing was uploaded."
+    "This phone's attendance belongs to another account. Nothing was uploaded."
 
 internal val SYNC_NOW_UNAVAILABLE: String =
-    "Couldn't sync just now. Try again later."
+    "Couldn't sync. Try again later."
 
 /**
  * The account's own screen, reached from Settings' one compact Account row.
@@ -205,7 +192,7 @@ fun AccountSettingsScreen(
     Column(Modifier.fillMaxSize()) {
         AttendoTopBar(
             title = "Account",
-            subtitle = "Manage your Attendo account",
+            subtitle = "Sign-in and sync",
             onBack = onBack,
             showDivider = scrolled,
         )
@@ -215,8 +202,7 @@ fun AccountSettingsScreen(
             // so and offers nothing, rather than showing controls that cannot work.
             GroupedTonalCard(modifier = Modifier.padding(16.dp)) {
                 Text(
-                    text = "Not available on this install. Accounts need the community " +
-                        "service, which this build is not configured for.",
+                    text = "Accounts are unavailable in this version of Attendo.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(16.dp),
@@ -496,7 +482,7 @@ private fun AccountContent(
 
         item {
             SectionHeaderWithInfo(
-                title = "What an account is",
+                title = "What your account includes",
                 explanation = WHAT_AN_ACCOUNT_IS,
             )
         }
@@ -515,17 +501,14 @@ internal fun accountValueLabel(account: AccountState): String = when (account) {
 /** The paragraph under the headline: what this state means, and what it carries. */
 internal fun accountExplanation(account: AccountState): String = when (account) {
     is AccountState.NoSession, is AccountState.Anonymous ->
-        "Connect GitHub to carry this phone's Community identity and its reports to " +
-            "any phone you sign in on, and to keep a private copy of your attendance " +
-            "for the account, or sign in to an account you already have, from another " +
-            "phone or after signing out. Until you do, nothing leaves this phone: your " +
-            "attendance, courses and settings are held here alone."
+        "Connect GitHub to keep this phone's Community identity and reports, and sync a " +
+            "private copy of your attendance, courses and settings across phones. Or sign " +
+            "in to an account you already have. Until you sign in, nothing leaves this " +
+            "phone for attendance sync."
     is AccountState.Linked ->
-        "Your GitHub account holds this phone's Community identity and its reports, " +
-            "and the same identity is waiting on any phone you sign in on. It also " +
-            "holds a private copy of your attendance — courses and their targets, " +
-            "timetable, class records and settings — which this phone keeps in step " +
-            "whenever it is online."
+        "Sign in with GitHub to access your Community identity and reports on any phone " +
+            "you sign in on. Attendo keeps a private copy of your attendance, courses, " +
+            "targets, timetable, class records and settings. This phone syncs when online."
 }
 
 /** The one-line answer to a press on this screen. */
@@ -557,9 +540,9 @@ internal fun accountExplanation(account: AccountState): String = when (account) 
  */
 internal fun accountRemovedExplanation(): String =
     "Your Attendo account was removed.\n\n" +
-        "This account no longer exists on Attendo's servers, so you've been signed out. " +
-        "Nothing on this phone was deleted. If you sign in again, Attendo will treat it as " +
-        "a new account — data from the removed account won't be restored or merged into it."
+        "It no longer exists on Attendo's servers. You've been signed out. Nothing on this " +
+        "phone was deleted. Signing in again creates a new account. Data from the removed " +
+        "account won't be restored or merged."
 
 /**
  * What the student is told once the removed account's attendance has been set aside on the
@@ -586,11 +569,9 @@ internal fun accountRemovedExplanation(): String =
  * without a device.
  */
 internal fun attendanceSetAsideExplanation(): String =
-    "Attendance from the removed account is kept on this phone.\n\n" +
-        "The attendance that had been backed up to the removed account was set aside here " +
-        "when you signed in, so that it could not be uploaded as this account's. A copy of it " +
-        "is still on this phone, and it is not part of this account. Clearing Attendo's data " +
-        "removes it."
+    "A copy of the removed account's attendance is kept on this phone.\n\n" +
+        "At sign-in, it was set aside so it could not be uploaded as this account's. " +
+        "It's not part of this account. Clearing Attendo's data removes it."
 
 internal fun accountSyncResultLabel(result: AccountSyncResult): String = when (result) {
     AccountSyncResult.Synced -> SYNC_NOW_SYNCED
@@ -647,9 +628,8 @@ internal fun accountMessageLabel(message: AccountMessage): String = when (messag
         "Couldn't reach the sign-in service. Check your internet connection and try again."
     AccountMessage.FAILED -> "Couldn't sign you in. Please try again."
     AccountMessage.IDENTITY_TAKEN ->
-        "That GitHub account is already connected to another Attendo account — often " +
-            "an earlier install of your own. If it's yours, sign in to it instead, " +
-            "with 'Sign in to an existing account'."
+        "That GitHub login is already connected to another Attendo account. If it's yours, " +
+            "sign in to it using \"Sign in to an existing account\"."
     AccountMessage.IMPORT_FAILED -> "Couldn't finish signing in. Please try again."
     AccountMessage.SIGNED_OUT -> "Signed out. Nothing on this phone was deleted."
     AccountMessage.SIGNOUT_FAILED ->

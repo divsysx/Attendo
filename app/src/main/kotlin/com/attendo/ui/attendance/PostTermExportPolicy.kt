@@ -35,7 +35,6 @@ internal const val POST_TERM_CSV_DIALOG_DISMISS: String = "Dismiss"
 
 internal fun postTermCsvDialogBody(semesterLabel: String?, termEnd: LocalDate): String {
     val subject = semesterLabel ?: "Your semester"
-    return "$subject ended on ${termEnd.fullLabel()}. You can export a CSV copy of your " +
-        "attendance record now.\n\n" +
-        "You can export it again anytime in Settings → Data & backup."
+    return "$subject ended on ${termEnd.fullLabel()}. Export your attendance as a CSV now " +
+        "or anytime in Settings → Data & backup."
 }

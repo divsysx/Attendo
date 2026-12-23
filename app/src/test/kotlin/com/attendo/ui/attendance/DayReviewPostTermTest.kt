@@ -52,7 +52,7 @@ class DayReviewPostTermTest {
             isAfterTermEnd = true,
         )
         assertTrue("Expected formatted termEnd date, got: $body", body.contains("Term ended on 20 Nov 2026"))
-        assertTrue("Expected no classes after term end note, got: $body", body.contains("No classes happen after term end"))
+        assertTrue("Expected no classes after term end note, got: $body", body.contains("You can't add classes after this date"))
     }
 
     @Test
@@ -86,7 +86,7 @@ class DayReviewPostTermTest {
         assertTrue(saturdayState.canAddExtraClass)
         assertTrue(
             dayReviewEmptyBody(calendar, saturday, termEnd, isTeachingDay = false, isAfterTermEnd = false)
-                .startsWith("Saturday (not a working one)."),
+                .startsWith("Non-working Saturday."),
         )
     }
 
@@ -185,16 +185,16 @@ class DayReviewPostTermTest {
 
         assertTrue(
             "DaySummaryCard must render the future-day notice once",
-            summaryBlock.contains("Still to come. Mark it once the day is over."),
+            summaryBlock.contains("Upcoming classes. Mark them on the day."),
         )
         assertFalse(
-            "SessionCard must not repeat 'Still to come' on every future session",
-            sessionCardBlock.contains("Still to come"),
+            "SessionCard must not repeat 'Upcoming classes' on every future session",
+            sessionCardBlock.contains("Upcoming classes"),
         )
         assertEquals(
-            "Expected exactly one 'Still to come' notice in DayReviewScreen.kt",
+            "Expected exactly one 'Upcoming classes' notice in DayReviewScreen.kt",
             1,
-            Regex("Still to come").findAll(source).count(),
+            Regex("Upcoming classes").findAll(source).count(),
         )
     }
 }

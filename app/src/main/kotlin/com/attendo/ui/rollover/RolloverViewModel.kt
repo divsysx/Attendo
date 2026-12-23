@@ -245,7 +245,7 @@ class RolloverViewModel(
                 message = result.fold(
                     onSuccess = { name -> "Semester record saved to ${name ?: "the file you chose"}." },
                     onFailure = { failure ->
-                        "The semester record could not be written. ${failure.readable()}"
+                        "Couldn't save the semester record. ${failure.readable()}"
                     },
                 ),
                 ok = result.isSuccess,
@@ -272,7 +272,7 @@ class RolloverViewModel(
                 message = result.fold(
                     onSuccess = { name -> "Full backup saved to ${name ?: "the file you chose"}." },
                     onFailure = { failure ->
-                        "The backup could not be written. ${failure.readable()}"
+                        "Couldn't save the backup. ${failure.readable()}"
                     },
                 ),
                 ok = result.isSuccess,
@@ -298,7 +298,7 @@ class RolloverViewModel(
                 message = result.fold(
                     onSuccess = { name -> "Attendance CSV saved to ${name ?: "the file you chose"}." },
                     onFailure = { failure ->
-                        "The attendance CSV could not be written. ${failure.readable()}"
+                        "Couldn't save the attendance CSV. ${failure.readable()}"
                     },
                 ),
                 ok = result.isSuccess,

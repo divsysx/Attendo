@@ -79,24 +79,22 @@ private const val MIN_PASSPHRASE = 8
 // that it exists and reaches the screen.
 
 internal val IDENTITY_FILE_WARNING: String =
-    "Highly confidential. This file, together with its passphrase, is enough to move " +
-        "everything you have reported, and the reputation it has earned, to another " +
-        "phone. Attendo never includes it in any backup, never sends it anywhere " +
-        "itself, and cannot recover it if you lose both the file and the passphrase. " +
-        "Treat it like a password."
+    "Highly confidential. Anyone with this file and its passphrase can move everything " +
+        "you have reported and your reputation to another phone. Treat it like a password. " +
+        "Attendo never includes it in any backup or sends it automatically. If you lose " +
+        "both the file and passphrase, Attendo can't recover them."
 
 internal val IDENTITY_FILE_CONFIRM_EXPORT: String =
-    "The file is encrypted with a passphrase you choose, and holds a single-use code " +
-        "that expires in 3 days. No name, no email, nothing else.\n\n$IDENTITY_FILE_WARNING"
+    "Choose a passphrase to encrypt the file. Its single-use transfer code expires in " +
+        "3 days. Your name and email aren't included.\n\n$IDENTITY_FILE_WARNING"
 
 internal val IDENTITY_FILE_CONFIRM_IMPORT: String =
-    "This moves the reporting identity from another phone to this one: its reports, " +
-        "polls and reputation become this phone's. The old phone has 24 hours to cancel " +
-        "the move after you start, and if it is used during that time, the move is " +
-        "cancelled.\n\nAn import never merges two identities: if this phone already has " +
-        "its own community history, the import is refused, and Attendo offers the " +
-        "choice to replace this phone's identity instead. That is a permanent deletion " +
-        "that is asked about separately, with its own warning."
+    "This moves your reporting identity, reports, polls and reputation to this phone.\n\n" +
+        "The old phone has 24 hours to cancel. Community activity on that phone also " +
+        "cancels the move. After the waiting period, import the same file again to finish.\n\n" +
+        "Attendo never merges two identities. If this phone has Community history, the " +
+        "import stops. You can choose to replace its identity in a separate confirmation. " +
+        "Replacement permanently deletes its history."
 
 /**
  * The destructive confirmation, pinned by test. Shown only after the server has
@@ -106,18 +104,16 @@ internal val IDENTITY_FILE_CONFIRM_IMPORT: String =
  * just as plainly when it happens: not now, only when the move completes.
  */
 internal val IDENTITY_FILE_CONFIRM_REPLACE: String =
-    "This phone already has its own reporting identity, and an identity file can " +
-        "never merge two. To bring in the identity from the file, this phone's " +
-        "identity must be deleted for good: every report, poll, vote and " +
-        "verification it made, the reputation it earned, and its transfer history " +
-        "are permanently erased from Attendo's servers. This cannot be undone and " +
-        "cannot be recovered.\n\nNothing is deleted straight away. The 24-hour " +
-        "window runs first: the old phone can still cancel the move, and this " +
-        "phone's community actions are paused while it waits. Using this phone " +
-        "doesn't cancel the move, and reports it makes are kept and sent once the " +
-        "move is decided. The deletion happens only if and when the move completes. " +
-        "If it is cancelled or runs out, this phone keeps its own identity and " +
-        "everything in it, exactly as it was."
+    "Attendo can never merge two identities. Replacing this phone's identity deletes it " +
+        "for good.\n\n" +
+        "Every report, poll, vote and verification, the reputation it earned and its " +
+        "transfer history are permanently erased from Attendo's servers. This cannot be " +
+        "undone. The data cannot be recovered.\n\n" +
+        "Nothing is deleted straight away. The old phone has a 24-hour window to cancel " +
+        "the move. Community actions on this phone pause while you wait. Using this phone " +
+        "doesn't cancel the move. Reports are saved and sent once the move is resolved.\n\n" +
+        "Deletion happens only when the move completes. If it is cancelled or expires, " +
+        "this phone keeps its identity and all its history."
 
 /**
  * Reporting identity backup — the transfer twin of [BackupScreen], and deliberately
@@ -309,16 +305,13 @@ fun ReportingIdentityScreen(
         AlertDialog(
             onDismissRequest = { confirmApprove = false },
             containerColor = MaterialTheme.colorScheme.surface,
-            title = { Text("Let the identity move now?") },
+            title = { Text("Move this identity now?") },
             text = {
                 Text(
-                    "The move completes immediately. This phone stops being able to " +
-                        "report, vote or ask polls as this identity, and everything it " +
-                        "reported belongs to the other phone from that moment.\n\n" +
-                        "Nothing else on this phone (attendance, courses, backups) is " +
-                        "affected. A move cannot be undone, but it can be reversed the " +
-                        "same way: export an identity file on the other phone and " +
-                        "import it here.",
+                    "The identity and its reports move immediately. This phone can no longer " +
+                        "report, vote or create polls with that identity. Attendance, courses " +
+                        "and backups stay unchanged. You can't undo the move. To move it back, " +
+                        "export a new identity file on the other phone and import it here.",
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                 )
@@ -342,10 +335,9 @@ fun ReportingIdentityScreen(
             title = { Text("Start a fresh reporting identity?") },
             text = {
                 Text(
-                    "This signs out the moved identity and creates a new, empty one on " +
-                        "this phone. Reports you make from now on belong to the new one. " +
-                        "The moved identity stays on the other phone, and your attendance " +
-                        "and courses here are untouched.",
+                    "This signs out the moved identity and creates a new, empty identity for " +
+                        "future reports. The old identity stays on the other phone. Your " +
+                        "attendance and courses stay unchanged.",
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                 )
@@ -444,9 +436,7 @@ private fun IdentityContent(
             item {
                 GroupedTonalCard {
                     Text(
-                        text = "Not available on this install. Moving a reporting identity " +
-                            "needs the community service, which this build is not " +
-                            "configured for.",
+                        text = "Identity transfers are unavailable in this version of Attendo.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(16.dp),
@@ -463,10 +453,9 @@ private fun IdentityContent(
                         contentColor = MaterialTheme.colorScheme.onErrorContainer,
                     ) {
                         Text(
-                            text = "Your reporting identity has moved to another phone. Every " +
-                                "report and poll it made now belongs there, and this " +
-                                "phone can no longer report, vote or ask polls as that " +
-                                "identity.",
+                            text = "Your identity, reports and polls moved to another phone. " +
+                                "You can no longer report, vote or create polls with that " +
+                                "identity here.",
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
@@ -478,13 +467,11 @@ private fun IdentityContent(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Text(
-                                text = "There is no undo. Getting the identity back means " +
-                                    "moving it again, in the other direction: export an " +
-                                    "identity file on the phone that now holds it, and import " +
-                                    "that file here. The identity then leaves that phone, and " +
-                                    "anything reported there in the meantime comes with it. " +
-                                    "Or start over with a fresh identity below. Nothing else " +
-                                    "on this phone is affected.",
+                                text = "You can't undo this move. To move the identity back, " +
+                                    "export it on the other phone and import it here. The " +
+                                    "identity leaves that phone and brings its latest reports " +
+                                    "with it. You can also start fresh below. Your other data " +
+                                    "stays unchanged.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -495,7 +482,7 @@ private fun IdentityContent(
                     }
                 }
             } else if (state.transferPending) {
-                item { SectionLabel("A move is waiting on you") }
+                item { SectionLabel("Approve or cancel a transfer") }
                 item {
                     TonalAlertBanner(
                         accentColor = MaterialTheme.colorScheme.error,
@@ -503,10 +490,9 @@ private fun IdentityContent(
                         contentColor = MaterialTheme.colorScheme.onErrorContainer,
                     ) {
                         Text(
-                            text = "Another phone is trying to take over your reporting " +
-                                "identity. If that wasn't you, keep it here. If it was " +
-                                "you moving to a new phone, you can let it move now " +
-                                "instead of waiting.",
+                            text = "Another phone requested your reporting identity. If you " +
+                                "didn't request this, choose \"Keep it on this phone\". " +
+                                "Otherwise, you can approve the move now.",
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
@@ -521,8 +507,7 @@ private fun IdentityContent(
                                 DeadlineLine(
                                     lead = "Nothing moves without your answer until",
                                     deadline = deadline,
-                                    tail = "After that, the other phone can finish the " +
-                                        "move on its own.",
+                                    tail = "After that, the other phone can finish without approval.",
                                 )
                             }
                             AttendoPrimaryButton(onClick = onKeep, modifier = Modifier.fillMaxWidth()) {
@@ -542,8 +527,7 @@ private fun IdentityContent(
                         contentColor = MaterialTheme.colorScheme.onErrorContainer,
                     ) {
                         Text(
-                            text = "Couldn't check where this identity stands. The server " +
-                                "could not be reached.",
+                            text = "Couldn't reach the server to check the transfer.",
                             style = MaterialTheme.typography.bodySmall,
                         )
                         TextButton(onClick = onRetryStatus) { Text("Try again") }
@@ -558,7 +542,7 @@ private fun IdentityContent(
             // Frozen here means one-way-paused: unlike the owner side, using this
             // phone does NOT cancel the move.
             if (state.claimPending) {
-                item { SectionLabel("A move is waiting on the old phone") }
+                item { SectionLabel("Waiting for the old phone") }
                 item {
                     val isReplace = state.claimReplacesIdentity
                     TonalAlertBanner(
@@ -568,20 +552,15 @@ private fun IdentityContent(
                     ) {
                         Text(
                             text = if (isReplace) {
-                                "This phone is taking over the identity from an identity " +
-                                    "file, replacing its own. The old phone can cancel " +
-                                    "until the time below. Until the move is decided, this " +
-                                    "phone's community actions are paused: anything it " +
-                                    "files is kept and sent when the move is decided, and " +
-                                    "using this phone doesn't cancel the move.\n\nIf the " +
-                                    "move completes, this phone's own identity, everything " +
-                                    "it reported and its reputation, is permanently " +
-                                    "deleted. If the move is cancelled, this phone's " +
-                                    "identity is exactly as it was."
+                                "Replacement is pending. The old phone can still cancel. " +
+                                    "Community actions here are paused. Reports are saved and " +
+                                    "sent when the transfer is resolved. Using this phone won't " +
+                                    "cancel the move. If the transfer completes, this phone's " +
+                                    "previous identity, reports and reputation are permanently " +
+                                    "deleted. If it is cancelled or expires, all existing " +
+                                    "history stays intact."
                             } else {
-                                "This phone has claimed an identity from an identity " +
-                                    "file and is waiting out the window. The old phone " +
-                                    "can still cancel."
+                                "Transfer requested. The old phone can still cancel."
                             },
                             style = MaterialTheme.typography.bodySmall,
                         )
@@ -594,8 +573,7 @@ private fun IdentityContent(
                                 DeadlineLine(
                                     lead = "The old phone can cancel until",
                                     deadline = deadline,
-                                    tail = "After that, importing the same file again here " +
-                                        "finishes the move.",
+                                    tail = "Then import the same file again to finish.",
                                 )
                             }
                         }
@@ -619,10 +597,9 @@ private fun IdentityContent(
             item {
                 SectionHeaderWithInfo(
                     title = "Export",
-                    explanation = "You choose a passphrase, and Attendo writes an encrypted " +
-                        ".atid file to a place you pick. The code inside works for 3 " +
-                        "days and can move the identity once; exporting again makes a " +
-                        "fresh one. Up to 3 files a day.",
+                    explanation = "Choose a passphrase and save an encrypted .atid file. Each " +
+                        "code works once and expires in 3 days. Export again for a new code. " +
+                        "Limit of 3 files per day.",
                 )
             }
             item {
@@ -638,10 +615,8 @@ private fun IdentityContent(
             item {
                 SectionHeaderWithInfo(
                     title = "Import",
-                    explanation = "Pick an identity file from the other phone and give its " +
-                        "passphrase. The move starts a 24-hour window in which the " +
-                        "old phone can cancel; after the window, importing the same " +
-                        "file again finishes the move.",
+                    explanation = "Open the .atid file and enter its passphrase. The old phone " +
+                        "has 24 hours to cancel. Import the same file again after the wait to finish.",
                 )
             }
             item {
@@ -657,22 +632,19 @@ private fun IdentityContent(
             item {
                 SectionHeaderWithInfo(
                     title = "What this file is",
-                    explanation = "Your reports are filed under an anonymous ID created on " +
-                        "this phone. An identity file can move that ID, and every " +
-                        "report, poll and bit of reputation it has earned, to another " +
-                        "phone. It is the only way to do it: the ID is never in a " +
-                        "normal backup, never sent anywhere on its own, and never " +
-                        "written down anywhere on this phone.",
+                    explanation = "Your anonymous ID owns your reports, polls and reputation. An " +
+                        "encrypted .atid file moves them to another phone. Regular backups " +
+                        "exclude the ID. Attendo never sends the file automatically or keeps a " +
+                        "separate copy. If you use GitHub, sign in on the new phone instead.",
                 )
             }
 
             item {
                 SectionHeaderWithInfo(
                     title = "If this phone is lost",
-                    explanation = "On a new phone: import the identity file, wait out the 24-hour " +
-                        "window (the lost phone gets its chance to object), and import " +
-                        "the same file again to finish. The lost phone's identity stops " +
-                        "working the moment the move completes.",
+                    explanation = "Import your .atid file on the new phone. Wait 24 hours, then " +
+                        "import the same file again. The lost phone can cancel during the wait. " +
+                        "Once the move completes, its old identity stops working.",
                 )
             }
         }
@@ -765,7 +737,7 @@ private fun PassphraseDialog(
                 )
                 if (exporting) {
                     PassphraseField(
-                        label = "Repeat it",
+                        label = "Confirm passphrase",
                         value = repeat,
                         onChange = {
                             repeat = it
@@ -783,13 +755,12 @@ private fun PassphraseDialog(
                 }
                 Text(
                     text = if (exporting) {
-                        "At least $MIN_PASSPHRASE characters. Anyone with the file and " +
-                            "this passphrase can start the move. The old phone keeps " +
-                            "its 24-hour say, but pick something only you would guess.\n\n" +
-                            "There is no recovery: lose the passphrase and the file is " +
-                            "a sealed box."
+                        "Use at least $MIN_PASSPHRASE characters and choose a passphrase only " +
+                            "you know. Anyone with the file and passphrase can start a transfer. " +
+                            "The old phone has 24 hours to cancel. A lost passphrase can't be " +
+                            "recovered or used to reopen the file."
                     } else {
-                        "The passphrase that was set when this file was exported."
+                        "Enter the passphrase used to export this file."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -802,7 +773,7 @@ private fun PassphraseDialog(
                     exporting && passphrase.length < MIN_PASSPHRASE ->
                         error = "At least $MIN_PASSPHRASE characters"
                     exporting && passphrase != repeat ->
-                        error = "The two don't match"
+                        error = "Passphrases don't match"
                     !exporting && passphrase.isEmpty() ->
                         error = "Enter the passphrase"
                     else -> {
@@ -814,7 +785,7 @@ private fun PassphraseDialog(
                         onConfirm(chars)
                     }
                 }
-            }) { Text(if (exporting) "Encrypt and write" else "Open the file") }
+            }) { Text(if (exporting) "Encrypt and save" else "Open file") }
         },
         dismissButton = {
             TextButton(onClick = {

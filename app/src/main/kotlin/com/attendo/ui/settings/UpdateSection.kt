@@ -65,7 +65,7 @@ internal fun UpdatesSection(
 
                 when (panel.checkResult) {
                     UpdatePanel.CheckResult.UP_TO_DATE -> CheckNote("No update available.")
-                    UpdatePanel.CheckResult.FAILED -> CheckNote("Couldn't check for updates just now. Try again later.")
+                    UpdatePanel.CheckResult.FAILED -> CheckNote("Couldn't check for updates. Try again later.")
                     null -> Unit
                 }
             }

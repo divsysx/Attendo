@@ -133,8 +133,7 @@ fun RoomsScreen(
             !state.hasTimetable -> EmptyState(
                 icon = AttendoIcons.MeetingRoom,
                 title = "No timetable",
-                body = "The bundled timetable holds no bookings, so there is nothing to say " +
-                    "about rooms.",
+                body = "This timetable has no room bookings.",
             )
 
             else -> RoomsContent(
@@ -235,8 +234,7 @@ private fun RoomsContent(
         if (state.isFiltered && state.matchCount == 0 && !state.isNonTeachingDay) {
             item(key = "no-match") {
                 Text(
-                    text = "No room called \"${state.filter}\". The timetable names " +
-                        "${rooms(state.roomCount)}.",
+                    text = "No match for \"${state.filter}\". ${rooms(state.roomCount)} in the timetable.",
                     style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -252,8 +250,7 @@ private fun RoomsContent(
                 else state.queryDate?.let { "on ${it.shortLabel()}" } ?: "then"
                 GroupedTonalCard {
                     Text(
-                        text = "Not a teaching day. ${state.nonTeachingReason}. " +
-                            "No rooms are in use $whenLine.",
+                        text = "${state.nonTeachingReason}. No rooms are scheduled for classes $whenLine.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(16.dp),
@@ -287,7 +284,7 @@ private fun RoomsContent(
                 item(key = "all-busy") {
                     GroupedTonalCard {
                         Text(
-                            text = "Every room is in use this hour.",
+                            text = "All rooms are booked this hour.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(16.dp),
@@ -472,7 +469,7 @@ private fun BusyRoomRow(
 }
 
 internal const val ROOM_TIMELINE_EXPLANATION: String =
-    "Each block is one hour from 9 AM to 6 PM."
+    "Each block shows one hour, from 9 AM to 6 PM."
 
 /** Tiny 3-swatch visual key shown inside the `ⓘ` explanation panel for [RoomTimelineStrip]. */
 @OptIn(ExperimentalLayoutApi::class)

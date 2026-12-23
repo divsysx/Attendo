@@ -193,7 +193,7 @@ class BackupViewModel(
                         },
                         onFailure = { failure ->
                             BackupNotice(
-                                message = "The semester record could not be written. ${failure.readable()}",
+                                message = "Couldn't save the semester record. ${failure.readable()}",
                                 ok = false,
                             )
                         },
@@ -232,7 +232,7 @@ class BackupViewModel(
                         },
                         onFailure = { failure ->
                             BackupNotice(
-                                message = "That file could not be written. ${failure.readable()}",
+                                message = "Couldn't save the file. ${failure.readable()}",
                                 ok = false,
                             )
                         },
@@ -264,7 +264,7 @@ class BackupViewModel(
                     it.copy(
                         task = null,
                         notice = BackupNotice(
-                            message = "That file could not be opened.",
+                            message = "Couldn't open the file.",
                             ok = false,
                             hint = BackupMessages.CHOOSE_A_BACKUP,
                         ),
@@ -348,7 +348,7 @@ class BackupViewModel(
                         "Restored ${courses(summary.courses)} and ${classes(summary.sessions)}." +
                             summary.overallPercent?.let { " Overall: $it." }.orEmpty()
                     } else {
-                        "Your previous data is back."
+                        "Previous data restored."
                     },
                     ok = true,
                 )
@@ -359,8 +359,7 @@ class BackupViewModel(
             // fix in a file they never chose, so the short message is all they see.
             is RestoreResult.Refused -> {
                 BackupNotice(
-                    message = "The saved copy of your previous data could not be read, so " +
-                        "nothing was changed.",
+                    message = "Couldn't read the saved copy. Nothing changed.",
                     ok = false,
                 )
             }

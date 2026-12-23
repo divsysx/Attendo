@@ -89,7 +89,7 @@ fun CoursesScreen(
                 showDivider = scrolled,
                 actions = {
                     IconButton(onClick = onSeed) {
-                        Icon(AttendoIcons.AutoAwesome, contentDescription = "Seed from timetable")
+                        Icon(AttendoIcons.AutoAwesome, contentDescription = "Add from timetable")
                     }
                 },
             )
@@ -102,15 +102,14 @@ fun CoursesScreen(
 
                 state.isEmpty -> EmptyState(
                     icon = AttendoIcons.School,
-                    title = "Nothing tracked yet",
-                    body = "Pull your subjects out of the faculty timetable, or add them one " +
-                        "at a time.",
+                    title = "No courses yet",
+                    body = "Add courses from your timetable or enter them by hand.",
                     action = {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            AttendoPrimaryButton(onClick = onSeed) { Text("Seed from timetable") }
+                            AttendoPrimaryButton(onClick = onSeed) { Text("Add from timetable") }
                             AttendoSecondaryButton(onClick = onAddCourse) { Text("Add by hand") }
                         }
                     },
@@ -192,8 +191,8 @@ fun CoursesScreen(
     confirmDelete?.let { course ->
         ConfirmDialog(
             title = "Delete ${course.code}?",
-            body = "Every class and every attendance record for this course goes with it. " +
-                "Archiving keeps the record and stops it counting.",
+            body = "This permanently deletes every class and attendance record for this course. " +
+                "Archive it to keep its history and exclude it from attendance.",
             confirmLabel = "Delete",
             onConfirm = { viewModel.delete(course) },
             onDismiss = { confirmDelete = null },

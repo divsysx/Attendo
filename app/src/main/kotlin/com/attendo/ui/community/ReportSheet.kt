@@ -68,18 +68,18 @@ private val ROOM_KIND_ORDER = listOf(
 fun CommunityReportKind.sheetLabel(): String = when (this) {
     CommunityReportKind.ROOM_OCCUPIED_DESPITE_FREE -> "It's occupied"
     CommunityReportKind.ROOM_FREE_DESPITE_BUSY -> "It's free"
-    CommunityReportKind.EXTRA_CLASS_IN_ROOM -> "Extra class in here"
-    CommunityReportKind.CLASS_MOVED_HERE -> "A class moved in here"
-    CommunityReportKind.ROOM_OTHER -> "Something else about this room"
+    CommunityReportKind.EXTRA_CLASS_IN_ROOM -> "Extra class"
+    CommunityReportKind.CLASS_MOVED_HERE -> "Class moved here"
+    CommunityReportKind.ROOM_OTHER -> "Something else"
     // The class kinds have no composer anymore, but My Reports still renders rows
     // filed before this build, and its label comes from here.
-    CommunityReportKind.CLASS_CANCELLED -> "Class is cancelled"
-    CommunityReportKind.CLASS_MOVED -> "Class moved away"
+    CommunityReportKind.CLASS_CANCELLED -> "Class cancelled"
+    CommunityReportKind.CLASS_MOVED -> "Class moved elsewhere"
     CommunityReportKind.CLASS_ROOM_CHANGED -> "Different room"
     CommunityReportKind.CLASS_TIME_CHANGED -> "Different hour"
     CommunityReportKind.EXTRA_CLASS -> "Extra class"
     CommunityReportKind.CLASS_MISSING_FROM_TIMETABLE -> "Not on the timetable"
-    CommunityReportKind.CLASS_OTHER -> "Something else about this class"
+    CommunityReportKind.CLASS_OTHER -> "Something else"
     CommunityReportKind.UNRECOGNIZED -> "Report"
 }
 
@@ -165,7 +165,7 @@ fun ReportSheet(
                 .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Report it", style = MaterialTheme.typography.titleLarge)
+            Text("Report a change", style = MaterialTheme.typography.titleLarge)
             Text(
                 text = contextLine(
                     context = context,
@@ -176,7 +176,7 @@ fun ReportSheet(
             )
 
             Column {
-                Text("What's going on?", style = MaterialTheme.typography.labelMedium)
+                Text("What happened?", style = MaterialTheme.typography.labelMedium)
                 ChipChoice(
                     options = kinds,
                     selected = kind,
@@ -223,8 +223,8 @@ fun ReportSheet(
                         },
                     )
                     Text(
-                        text = "A claim is what you expect, not the timetable. Others " +
-                            "see it as community-reported until the hour comes.",
+                        text = "Students will see your prediction until that hour starts. " +
+                            "It won't change the timetable.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -307,8 +307,7 @@ fun ReportSheet(
             ) { Text("Cancel") }
 
             Text(
-                text = "Filed anonymously. Goes out when the phone is online; nothing " +
-                    "about you is attached.",
+                text = "Sent anonymously when you're online. Your name and email aren't included.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

@@ -88,28 +88,27 @@ private val IMPORT_MIME_TYPES = arrayOf(
 internal val AUTOMATIC_BACKUP_TITLE: String = "Automatic backup"
 
 internal val AUTOMATIC_BACKUP_OFF_NOTE: String =
-    "Off. Uninstalling Attendo removes its data, and reinstalling starts fresh. Keep an " +
-        "export if you want the semester back."
+    "Off. Uninstalling removes local data. A reinstall starts fresh. Keep an export " +
+        "to restore your semester."
 
 internal val AUTOMATIC_BACKUP_ON_NOTE: String =
-    "On. Android may copy your courses and attendance to your Google account, and may put " +
-        "them back if you reinstall Attendo or set up a new phone. Whether it does is up to " +
-        "Android and the phone's backup settings. It runs about once a day, while the phone " +
-        "is idle, charging and on Wi-Fi, and there is no way to check from here that a copy " +
-        "exists. Turning this off later stops new copies but cannot delete one Android has " +
-        "already stored."
+    "On. Android may back up your courses and attendance to your Google account and " +
+        "restore them after a reinstall or on a new phone. This is up to Android and " +
+        "your backup settings. Backups usually run about once a day while charging, " +
+        "idle and on Wi-Fi. Attendo has no way to check whether a copy exists. Turning " +
+        "this off stops new copies but cannot delete one Android has already stored."
 
 internal val AUTOMATIC_BACKUP_WHOSE_NOTE: String =
-    "This is Android's own backup, not something Attendo uploads. The export above is the " +
-        "copy you control."
+    "Android's own backup is not something Attendo uploads. Export a backup for a copy " +
+        "you control."
 
 internal val AUTOMATIC_BACKUP_CONFIRM_TITLE: String = "Turn on Android's automatic backup?"
 
 internal val AUTOMATIC_BACKUP_CONFIRM_BODY: String =
-    "Allow Android to back up your Attendo data, so it may be restored when you reinstall " +
-        "the app or move to a new device. Android decides when to back up and whether to " +
-        "restore. Attendo cannot check either, and turning this off later cannot delete a " +
-        "copy Android has already made. For a copy you control, use Export backup."
+    "Android may restore your data after a reinstall or on a new device. Android decides " +
+        "when to back up and whether to restore. Attendo cannot check either. Turning " +
+        "this off cannot delete a copy Android has already made. Use Export backup for a " +
+        "copy you control."
 
 // ---- Clear all Attendo data -----------------------------------------------------
 //
@@ -123,22 +122,19 @@ internal val CLEAR_ALL_BUTTON: String = "Clear all Attendo data"
 internal val CLEAR_ALL_CONFIRM_TITLE: String = "Clear all Attendo data?"
 
 internal val CLEAR_ALL_CONFIRM_BODY: String =
-    "This permanently removes all Attendo data stored on this device, including your " +
-        "attendance and settings. This cannot be undone.\n\nYour Automatic backup setting " +
-        "is not changed, and this does not delete any backup Android may already hold."
+    "This permanently removes all Attendo data from this phone, including your attendance " +
+        "and settings. This cannot be undone.\n\nYour Automatic backup setting is not " +
+        "changed. Existing Android backups are not deleted."
 
 internal val CLEAR_ALL_NOTE: String =
-    "Removes every course, class and setting Attendo keeps on this phone, and the app " +
-        "comes back as a fresh install. Export a backup first if there is anything you " +
-        "want to keep."
+    "Clears local courses, classes, attendance and settings. Attendo starts fresh. " +
+        "Export a backup first to keep your records."
 
 internal val ANDROID_RESTORE_HINT: String =
-    "Reinstalled Attendo and found old data waiting? Android may restore one of " +
-        "its own backups during installation. If that happens, Clear all Attendo data " +
-        "below starts fresh. So does Android's App info → Storage → Clear storage. Neither " +
-        "deletes the backup Android or Google may already be keeping, and Attendo does not " +
-        "control whether Android backs up or restores anything. A normal app update is " +
-        "different: it keeps your data exactly as it is."
+    "Android may restore old data when you reinstall Attendo. To start fresh, use Clear " +
+        "all Attendo data or App info → Storage → Clear storage. Neither deletes an " +
+        "existing Android or Google backup. Attendo does not control these backups or " +
+        "restores. A normal app update keeps your data."
 
 /**
  * Export, import, and the "Automatic backup" toggle for Android's own backup.
@@ -313,8 +309,7 @@ private fun BackupContent(
                     contentColor = MaterialTheme.colorScheme.onErrorContainer,
                 ) {
                     Text(
-                        text = "Attendo could not read its own data just now. Try leaving the screen " +
-                            "and coming back before exporting anything.",
+                        text = "Couldn't load your data. Reopen this screen before exporting.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -339,14 +334,10 @@ private fun BackupContent(
         item {
             SectionHeaderWithInfo(
                 title = "Backup file",
-                explanation = "One file with everything Attendo knows: every class and how much of it you " +
-                    "attended, every cancellation and what caused it, the classes that moved " +
-                    "and where they landed, timetable slots you have since stopped, the " +
-                    "semester dates, your holidays and your targets. Not just what today's " +
-                    "screen shows.\n\n" +
-                    "Keep it somewhere that is not this phone, like a drive, or send it to " +
-                    "yourself. A backup that only exists on the phone you lose is not a " +
-                    "backup.",
+                explanation = "A JSON backup includes courses, attendance, cancellations and " +
+                    "reasons, moved classes, current and retired timetable slots, semester " +
+                    "dates, holidays and targets. Keep a copy outside this phone so you can " +
+                    "restore it if the phone is lost.",
             )
         }
         item {
@@ -368,14 +359,10 @@ private fun BackupContent(
         item {
             SectionHeaderWithInfo(
                 title = "Records & spreadsheet",
-                explanation = "PDF saves a formatted summary of the active semester suitable for " +
-                    "printing or archiving.\n\n" +
-                    "CSV writes each class as one row: date, course, kind, hours planned, hours " +
-                    "attended, status, and more. Use it in a spreadsheet, or hand it to " +
-                    "anyone who wants to check the record. Neither format can be imported back: " +
-                    "flattening a semester into a report or rows loses which slot generated a " +
-                    "class and which cancelled class a moved one replaced, and a restore that " +
-                    "guesses at those is worse than no restore.",
+                explanation = "PDF saves a printable semester summary. CSV lists each class " +
+                    "with its date, course, type, planned hours, attended hours and status. " +
+                    "Neither format preserves everything needed for a restore. Use a JSON " +
+                    "backup to restore your data.",
             )
         }
         item {
@@ -398,9 +385,8 @@ private fun BackupContent(
             item {
                 SectionHeaderWithInfo(
                     title = "Undo",
-                    explanation = "A copy of what the last import replaced is still on this phone. " +
-                        "Putting it back consumes that copy, so this is one step backwards " +
-                        "rather than a switch between two sets of data.",
+                    explanation = "You can undo the last import once. Restoring your previous " +
+                        "data replaces the current records and uses up the saved copy.",
                 )
             }
             item {
@@ -417,10 +403,10 @@ private fun BackupContent(
         item {
             SectionHeaderWithInfo(
                 title = "Moving to a new phone",
-                explanation = "1. On the old phone: Export backup, and save the file somewhere the new one can reach.\n" +
-                    "2. Install Attendo on the new phone and open it once.\n" +
-                    "3. Import backup, check the preview against the old phone, then replace.\n" +
-                    "4. Compare the attendance figure on both phones before you wipe the old one.",
+                explanation = "1. Export a backup somewhere both phones can access.\n" +
+                    "2. Install and open Attendo on the new phone.\n" +
+                    "3. Import the backup and check the preview before replacing your data.\n" +
+                    "4. Compare attendance on both phones before wiping the old one.",
             )
         }
 
@@ -508,7 +494,7 @@ private fun RestorePreviewDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
-        title = { Text("Replace everything with this backup?") },
+        title = { Text("Replace current data with this backup?") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -549,8 +535,7 @@ private fun RestorePreviewDialog(
 
                 if (incoming.isEmpty) {
                     Note(
-                        "This backup has no courses and no classes in it. Restoring it would " +
-                            "leave Attendo empty.",
+                        "This backup is empty. Restoring it removes all current courses and classes.",
                         error = true,
                     )
                     Spacer(Modifier.height(4.dp))
@@ -558,22 +543,13 @@ private fun RestorePreviewDialog(
 
                 if (incoming.formatVersion < BackupCodec.FORMAT_VERSION) {
                     Note(
-                        "Written in backup format ${incoming.formatVersion} by an older Attendo, " +
-                            "and upgraded to format ${BackupCodec.FORMAT_VERSION} as it was read.",
+                        "Attendo upgraded this backup from format ${incoming.formatVersion} " +
+                            "to ${BackupCodec.FORMAT_VERSION}.",
                     )
                     Spacer(Modifier.height(4.dp))
                 }
 
-                Note(
-                    text = if (current == null || current.isEmpty) {
-                        "There is nothing on this phone to lose."
-                    } else {
-                        "Everything on this phone now (${courseCount(current)}, " +
-                            "${classes(current.sessions)}) is deleted and replaced. Attendo " +
-                            "saves a copy of it first, so you can undo this from this screen " +
-                            "straight afterwards."
-                    },
-                )
+                Note(text = restorePreviewCurrentDataNote(current))
             }
         },
         confirmButton = {
@@ -597,7 +573,7 @@ private fun NoticeDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
-        title = { Text(if (notice.ok) "Done" else "That did not work") },
+        title = { Text(if (notice.ok) "Done" else "Couldn't complete the operation") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -677,14 +653,29 @@ private fun Note(text: String, error: Boolean = false) {
 
 private val BackupTask.label: String
     get() = when (this) {
-        BackupTask.EXPORTING -> "Writing your backup…"
-        BackupTask.WRITING_CSV -> "Writing the spreadsheet…"
-        BackupTask.WRITING_PDF -> "Writing the semester record…"
-        BackupTask.READING -> "Checking the file…"
-        BackupTask.RESTORING -> "Restoring… Do not close Attendo."
-        BackupTask.UNDOING -> "Putting your previous data back…"
-        BackupTask.CLEARING -> "Clearing everything… Do not close Attendo."
+        BackupTask.EXPORTING -> "Saving backup…"
+        BackupTask.WRITING_CSV -> "Saving CSV…"
+        BackupTask.WRITING_PDF -> "Saving PDF…"
+        BackupTask.READING -> "Checking backup…"
+        BackupTask.RESTORING -> "Restoring backup. Keep Attendo open."
+        BackupTask.UNDOING -> "Restoring previous data…"
+        BackupTask.CLEARING -> "Clearing data. Keep Attendo open."
     }
+
+/**
+ * Current-data note in the restore preview dialog: distinguishes genuinely empty data from an
+ * unavailable summary so the preview never reassures the user when current data couldn't be read.
+ */
+internal fun restorePreviewCurrentDataNote(current: BackupSummary?): String = when {
+    current == null ->
+        "Couldn't check your current data. Restoring this backup replaces existing attendance records."
+    current.isEmpty ->
+        "No existing courses or classes to replace."
+    else ->
+        "This replaces your current attendance data, including ${courseCount(current)} and " +
+            "${classes(current.sessions)}. Existing records are deleted. Attendo saves a copy " +
+            "first, so you can undo the import once from this screen."
+}
 
 /** "6 courses", with the archived ones called out — they still carry their history. */
 private fun courseCount(summary: BackupSummary): String =

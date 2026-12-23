@@ -84,11 +84,11 @@ class ReportingIdentityWordsTest {
         // surface: a declined report, a refused vote or poll, and the identity
         // screen's own export refusal.
         assertEquals(
-            "Your identity has moved to another phone. Check Reporting identity in Settings.",
+            "Your identity moved to another phone. Open Settings → Reporting identity.",
             reportFailureLine("identity_superseded"),
         )
         assertEquals(
-            "Your identity has moved to another phone. Check Reporting identity in Settings.",
+            "Your identity moved to another phone. Open Settings → Reporting identity.",
             pollFailureLine("identity_superseded"),
         )
         assertReadable("identity_superseded", exportRefusalLine("identity_superseded"))
@@ -135,8 +135,8 @@ class ReportingIdentityWordsTest {
         val text = IDENTITY_FILE_CONFIRM_REPLACE
         for (phrase in listOf(
             "never merge two",
-            "deleted for good",
-            "every report, poll, vote and verification",
+            "deletes it for good",
+            "Every report, poll, vote and verification",
             "the reputation it earned",
             "its transfer history",
             "permanently erased from Attendo's servers",
@@ -145,10 +145,10 @@ class ReportingIdentityWordsTest {
             "Nothing is deleted straight away",
             "24-hour",
             "cancel the move",
-            "paused while it waits",
-            "kept and sent once the move is decided",
-            "deletion happens only if and when the move completes",
-            "If it is cancelled or runs out, this phone keeps its own identity",
+            "pause while you wait",
+            "saved and sent once the move is resolved",
+            "Deletion happens only when the move completes",
+            "If it is cancelled or expires, this phone keeps its identity",
         )) {
             assertTrue(
                 "The destructive confirmation must say \"$phrase\" — a student acting " +
@@ -166,12 +166,12 @@ class ReportingIdentityWordsTest {
         // decided — anything that reads as a decline invites a re-file, and the
         // duplicate would be a second report for the same thing.
         assertEquals(
-            "Your identity is moving phones. Check Reporting identity in Settings. " +
-                "This report is kept and will send when the move is decided.",
+            "Identity transfer in progress. Your report is saved and will send once the transfer is resolved. " +
+                "Open Settings → Reporting identity.",
             reportFailureLine("identity_frozen"),
         )
         assertEquals(
-            "Your identity is moving phones. Check Reporting identity in Settings.",
+            "Identity transfer in progress. Open Settings → Reporting identity.",
             pollFailureLine("identity_frozen"),
         )
     }

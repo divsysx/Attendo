@@ -184,14 +184,13 @@ fun DashboardScreen(
             !state.anyCourses -> EmptyState(
                 icon = AttendoIcons.School,
                 title = "No courses yet",
-                body = "Seed them from the faculty timetable. Pick your section and your " +
-                    "lab batch, or add them one at a time.",
+                body = "Choose your section and lab batch, or add courses by hand.",
                 action = {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        AttendoPrimaryButton(onClick = onSeed) { Text("Seed from timetable") }
+                        AttendoPrimaryButton(onClick = onSeed) { Text("Add from timetable") }
                         AttendoSecondaryButton(onClick = onOpenCourses) { Text("Add by hand") }
                     }
                 },
@@ -249,7 +248,7 @@ fun DashboardScreen(
                     CircularProgressIndicator(Modifier.size(20.dp))
                     Spacer(Modifier.width(12.dp))
                     Text(
-                        text = "Writing the spreadsheet…",
+                        text = "Saving CSV…",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
@@ -260,7 +259,7 @@ fun DashboardScreen(
         is DashboardCsvExportState.Notice -> AlertDialog(
             onDismissRequest = viewModel::dismissCsvNotice,
             containerColor = MaterialTheme.colorScheme.surface,
-            title = { Text(if (exportState.ok) "Done" else "That did not work") },
+            title = { Text(if (exportState.ok) "Done" else "Couldn't export attendance") },
             text = {
                 Text(
                     text = exportState.message,
@@ -327,13 +326,12 @@ private fun DashboardDialogHost(
         is DashboardDialog.MissedBacklog -> AlertDialog(
             onDismissRequest = onDismiss,
             containerColor = MaterialTheme.colorScheme.surface,
-            title = { Text("Miss all of them?") },
+            title = { Text("Mark all as missed?") },
             text = {
                 Text(
-                    text = "Every unmarked class ${backlogRangeDialogPhrase(dialog.dates, today)} " +
-                        "will be recorded as missed. They still count as held, so they lower " +
-                        "your attendance.\n\n" +
-                        "Classes you have already marked are left alone.",
+                    text = "Mark all finished, unmarked classes ${backlogRangeDialogPhrase(dialog.dates, today)} " +
+                        "as missed. They count as held and lower your attendance.\n\n" +
+                        "Already marked classes stay unchanged.",
                     style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                 )
@@ -343,7 +341,7 @@ private fun DashboardDialogHost(
                     onMarkBacklogAbsent()
                     onDismiss()
                 }) {
-                    Text("I missed all of them")
+                    Text("Mark all missed")
                 }
             },
             dismissButton = {
@@ -352,9 +350,9 @@ private fun DashboardDialogHost(
         )
 
         is DashboardDialog.CancelBacklog -> CancelReasonDialog(
-            body = "Every unmarked class ${backlogRangeDialogPhrase(dialog.dates, today)} " +
-                "stops counting, on both sides of the fraction.\n\n" +
-                "Classes you have already marked are left alone.",
+            body = "Cancel all finished, unmarked classes ${backlogRangeDialogPhrase(dialog.dates, today)}. " +
+                "Cancelled classes don't affect your percentage.\n\n" +
+                "Already marked classes stay unchanged.",
             onPick = { reason ->
                 onCancelBacklog(reason)
                 onDismiss()
@@ -373,7 +371,7 @@ private fun CancelReasonDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
-        title = { Text("Cancel every unmarked class?") },
+        title = { Text("Cancel all unmarked classes?") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -679,7 +677,7 @@ private fun BacklogCard(
     ) {
         Column(Modifier.padding(16.dp)) {
             Text(
-                text = "${days(dates.size)} awaiting review",
+                text = "${days(dates.size)} to review",
                 style = MaterialTheme.typography.titleMedium,
                 color = bands.onPending,
             )
@@ -718,7 +716,7 @@ private fun BacklogCard(
             }
             if (dates.size > 1) {
                 TextButton(onClick = onMarkAllAbsent) {
-                    Text("I missed all of them", color = bands.onPending)
+                    Text("Mark all missed", color = bands.onPending)
                 }
             }
         }
@@ -959,14 +957,13 @@ internal fun backlogDescription(dates: List<LocalDate>, today: LocalDate): Strin
     if (dates.isEmpty()) return ""
 
     val phrase = when {
-        dates.size == 1 && dates.first() == today -> "Today's classes are"
-        dates.size == 1 -> "Classes from ${dates.first().shortLabel()} are"
-        dates.last() == today -> "Classes from ${dates.first().shortLabel()} to today are"
-        else -> "Classes from ${dates.first().shortLabel()} to ${dates.last().shortLabel()} are"
+        dates.size == 1 && dates.first() == today -> "Today's classes"
+        dates.size == 1 -> "Classes from ${dates.first().shortLabel()}"
+        dates.last() == today -> "Classes from ${dates.first().shortLabel()} to today"
+        else -> "Classes from ${dates.first().shortLabel()} to ${dates.last().shortLabel()}"
     }
 
-    return "$phrase awaiting review. Unmarked classes count for nothing on either " +
-        "side of the fraction until you review them."
+    return "$phrase need review. Unmarked classes don't affect your percentage."
 }
 
 internal fun backlogReviewTarget(dates: List<LocalDate>): LocalDate? = dates.firstOrNull()
@@ -983,7 +980,7 @@ internal fun todayCardEmptyText(
 ): String? = when {
     today.isAfter(termEnd) -> "Term ended on ${termEnd.fullLabel()}."
     plan == null || !plan.isTeachingDay -> "Not a teaching day."
-    !plan.hasAnything -> "Nothing timetabled."
+    !plan.hasAnything -> "No classes scheduled."
     else -> null
 }
 
@@ -1009,7 +1006,7 @@ private fun TimetableMigrationBanner(
     } else if (notice.renamedCount > 0) {
         "${notice.renamedCount} subject${if (notice.renamedCount == 1) "" else "s"} renamed."
     } else {
-        "Slots refreshed."
+        "Schedule updated."
     }
     TonalAlertBanner(
         accentColor = MaterialTheme.colorScheme.primary,
@@ -1023,8 +1020,8 @@ private fun TimetableMigrationBanner(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = "Timetable updated (effective ${notice.effectiveFrom.shortLabel()}) — " +
-                    "$changeClause Past attendance wasn't touched.",
+                text = "Timetable updated from ${notice.effectiveFrom.shortLabel()}. " +
+                    "$changeClause Past attendance is unchanged.",
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.weight(1f),
             )

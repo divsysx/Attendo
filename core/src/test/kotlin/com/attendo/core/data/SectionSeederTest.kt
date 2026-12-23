@@ -322,7 +322,7 @@ class SectionSeederTest {
         val lab = plan().clashes.first { "DSD" in it.subjects }
 
         assertEquals(listOf("DBMS", "DSD"), lab.subjects)
-        assertEquals("Wed 4–5 PM: DBMS (A1) vs DSD (A2)", lab.label)
+        assertEquals("Wed 4–6 PM: DBMS (A1) vs DSD (A2)", lab.label)
     }
 
     @Test
@@ -334,17 +334,287 @@ class SectionSeederTest {
     }
 
     @Test
-    fun `a clash is reported for every hour a block overlaps`() {
-        // The DSD/DBMS labs are two hours, so both hours conflict.
-        assertEquals(listOf(16, 17), plan().clashes.filter { "DSD" in it.subjects }.map { it.startHour })
+    fun `a multi-hour overlap merges into a single clash`() {
+        val clash = plan().clashes.single { "DSD" in it.subjects }
+
+        assertEquals(16, clash.startHour)
+        assertEquals(2, clash.units)
+        assertEquals(18, clash.endHour)
+        assertEquals("Wed 4–6 PM: DBMS (A1) vs DSD (A2)", clash.label)
     }
 
     @Test
     fun `clashes come out in weekly order`() {
-        assertEquals(
-            listOf(DayOfWeek.WEDNESDAY to 16, DayOfWeek.WEDNESDAY to 17),
-            plan().clashes.map { it.dayOfWeek to it.startHour },
+        val multiDay = listOf(
+            booking(DayOfWeek.FRIDAY, 13, units = 2, room = "201", subject = "DEPV"),
+            booking(DayOfWeek.FRIDAY, 13, units = 2, room = "202", subject = "MED"),
+            booking(DayOfWeek.MONDAY, 11, units = 2, room = "R1", subject = "EMT", kind = SessionKind.PRACTICAL, batch = "A2"),
+            booking(DayOfWeek.MONDAY, 11, units = 2, room = "R2", subject = "LIC", kind = SessionKind.PRACTICAL, batch = "A1"),
+            booking(DayOfWeek.WEDNESDAY, 16, units = 2, room = "R4", subject = "DSD", kind = SessionKind.PRACTICAL, batch = "A2"),
+            booking(DayOfWeek.WEDNESDAY, 16, units = 2, room = "R4", subject = "DBMS", kind = SessionKind.PRACTICAL, batch = "A1"),
         )
+        val clashes = SectionSeeder.plan(multiDay, "3rd Yr CSE-A", termStart).clashes
+
+        assertEquals(
+            listOf(
+                DayOfWeek.MONDAY to 11,
+                DayOfWeek.WEDNESDAY to 16,
+                DayOfWeek.FRIDAY to 13,
+            ),
+            clashes.map { it.dayOfWeek to it.startHour },
+        )
+        assertEquals(
+            listOf(
+                "Mon 11 AM–1 PM: EMT (A2) vs LIC (A1)",
+                "Wed 4–6 PM: DBMS (A1) vs DSD (A2)",
+                "Fri 1–3 PM: DEPV vs MED",
+            ),
+            clashes.map { it.label },
+        )
+    }
+
+    @Test
+    fun `two-hour afternoon elective overlap merges into one range`() {
+        val rows = listOf(
+            booking(DayOfWeek.FRIDAY, 13, units = 2, room = "201", subject = "DEPV"),
+            booking(DayOfWeek.FRIDAY, 13, units = 2, room = "202", subject = "MED"),
+        )
+        val clashes = SectionSeeder.plan(rows, "3rd Yr CSE-A", termStart).clashes
+
+        assertEquals(1, clashes.size)
+        assertEquals("Fri 1–3 PM: DEPV vs MED", clashes.single().label)
+        assertEquals(2, clashes.single().units)
+        assertEquals(15, clashes.single().endHour)
+    }
+
+    @Test
+    fun `two-hour overlap across noon formats meridiem once on each side`() {
+        val rows = listOf(
+            booking(DayOfWeek.MONDAY, 11, units = 2, room = "R1", subject = "EMT", kind = SessionKind.PRACTICAL, batch = "A2"),
+            booking(DayOfWeek.MONDAY, 11, units = 2, room = "R2", subject = "LIC", kind = SessionKind.PRACTICAL, batch = "A1"),
+        )
+        val clashes = SectionSeeder.plan(rows, "3rd Yr CSE-A", termStart).clashes
+
+        assertEquals(1, clashes.size)
+        assertEquals("Mon 11 AM–1 PM: EMT (A2) vs LIC (A1)", clashes.single().label)
+    }
+
+    @Test
+    fun `one-hour overlap keeps single-hour label`() {
+        val rows = listOf(
+            booking(DayOfWeek.TUESDAY, 10, units = 1, room = "201", subject = "DEPV"),
+            booking(DayOfWeek.TUESDAY, 10, units = 1, room = "202", subject = "MED"),
+        )
+        val clash = SectionSeeder.plan(rows, "3rd Yr CSE-A", termStart).clashes.single()
+
+        assertEquals(1, clash.units)
+        assertEquals(11, clash.endHour)
+        assertEquals("Tue 10–11 AM: DEPV vs MED", clash.label)
+    }
+
+    @Test
+    fun `partial overlap between two-hour and one-hour classes produces only the intersection`() {
+        val rows = listOf(
+            booking(DayOfWeek.THURSDAY, 13, units = 2, room = "201", subject = "DEPV"),
+            booking(DayOfWeek.THURSDAY, 14, units = 1, room = "202", subject = "MED"),
+        )
+        val clash = SectionSeeder.plan(rows, "3rd Yr CSE-A", termStart).clashes.single()
+
+        assertEquals(14, clash.startHour)
+        assertEquals(1, clash.units)
+        assertEquals("Thu 2–3 PM: DEPV vs MED", clash.label)
+    }
+
+    @Test
+    fun `three-hour identical overlap merges into one three-hour range`() {
+        val rows = listOf(
+            booking(DayOfWeek.MONDAY, 14, units = 3, room = "L1", subject = "DEPV"),
+            booking(DayOfWeek.MONDAY, 14, units = 3, room = "L2", subject = "MED"),
+        )
+        val clash = SectionSeeder.plan(rows, "3rd Yr CSE-A", termStart).clashes.single()
+
+        assertEquals(14, clash.startHour)
+        assertEquals(3, clash.units)
+        assertEquals(17, clash.endHour)
+        assertEquals("Mon 2–5 PM: DEPV vs MED", clash.label)
+    }
+
+    @Test
+    fun `participant change halfway through keeps separate ranges`() {
+        val rows = listOf(
+            booking(DayOfWeek.MONDAY, 13, units = 2, room = "201", subject = "A"),
+            booking(DayOfWeek.MONDAY, 13, units = 1, room = "202", subject = "B"),
+            booking(DayOfWeek.MONDAY, 14, units = 1, room = "203", subject = "C"),
+        )
+        val clashes = SectionSeeder.plan(rows, "3rd Yr CSE-A", termStart).clashes
+
+        assertEquals(
+            listOf("Mon 1–2 PM: A vs B", "Mon 2–3 PM: A vs C"),
+            clashes.map { it.label },
+        )
+    }
+
+    @Test
+    fun `same subjects with different rooms or batches stay separate`() {
+        val rows = listOf(
+            booking(DayOfWeek.TUESDAY, 13, units = 1, room = "R1", subject = "A", batch = "A1"),
+            booking(DayOfWeek.TUESDAY, 13, units = 1, room = "R2", subject = "B", batch = "A2"),
+            booking(DayOfWeek.TUESDAY, 14, units = 1, room = "R3", subject = "A", batch = "A1"),
+            booking(DayOfWeek.TUESDAY, 14, units = 1, room = "R2", subject = "B", batch = "A2"),
+        )
+        val clashes = SectionSeeder.plan(rows, "3rd Yr CSE-A", termStart).clashes
+
+        assertEquals(2, clashes.size)
+        assertEquals(listOf("Tue 1–2 PM: A (A1) vs B (A2)", "Tue 2–3 PM: A (A1) vs B (A2)"), clashes.map { it.label })
+    }
+
+    @Test
+    fun `gap between identical subject collisions stays separate`() {
+        val rows = listOf(
+            booking(DayOfWeek.WEDNESDAY, 10, units = 1, room = "201", subject = "DEPV"),
+            booking(DayOfWeek.WEDNESDAY, 10, units = 1, room = "202", subject = "MED"),
+            booking(DayOfWeek.WEDNESDAY, 12, units = 1, room = "201", subject = "DEPV"),
+            booking(DayOfWeek.WEDNESDAY, 12, units = 1, room = "202", subject = "MED"),
+        )
+        val clashes = SectionSeeder.plan(rows, "3rd Yr CSE-A", termStart).clashes
+
+        assertEquals(
+            listOf("Wed 10–11 AM: DEPV vs MED", "Wed 12–1 PM: DEPV vs MED"),
+            clashes.map { it.label },
+        )
+    }
+
+    @Test
+    fun `identical clashes on different weekdays stay separate`() {
+        val rows = listOf(
+            booking(DayOfWeek.MONDAY, 13, units = 1, room = "201", subject = "DEPV"),
+            booking(DayOfWeek.MONDAY, 13, units = 1, room = "202", subject = "MED"),
+            booking(DayOfWeek.TUESDAY, 13, units = 1, room = "201", subject = "DEPV"),
+            booking(DayOfWeek.TUESDAY, 13, units = 1, room = "202", subject = "MED"),
+        )
+        val clashes = SectionSeeder.plan(rows, "3rd Yr CSE-A", termStart).clashes
+
+        assertEquals(
+            listOf("Mon 1–2 PM: DEPV vs MED", "Tue 1–2 PM: DEPV vs MED"),
+            clashes.map { it.label },
+        )
+    }
+
+    @Test
+    fun `reversed input booking order produces the same deterministic clash`() {
+        val forward = listOf(
+            booking(DayOfWeek.FRIDAY, 13, units = 2, room = "201", subject = "DEPV"),
+            booking(DayOfWeek.FRIDAY, 13, units = 2, room = "202", subject = "MED"),
+        )
+        val clashesForward = SectionSeeder.plan(forward, "3rd Yr CSE-A", termStart).clashes
+        val clashesReversed = SectionSeeder.plan(forward.reversed(), "3rd Yr CSE-A", termStart).clashes
+
+        assertEquals(clashesForward, clashesReversed)
+    }
+
+    @Test
+    fun `unchecking an elective removes its clashes`() {
+        val rows = listOf(
+            booking(DayOfWeek.FRIDAY, 13, units = 2, room = "201", subject = "DEPV"),
+            booking(DayOfWeek.FRIDAY, 13, units = 2, room = "202", subject = "MED"),
+            booking(DayOfWeek.THURSDAY, 10, units = 2, room = "203", subject = "CRYPTO"),
+            booking(DayOfWeek.THURSDAY, 10, units = 2, room = "204", subject = "NLP"),
+        )
+        val full = SectionSeeder.plan(rows, "3rd Yr CSE-A", termStart)
+
+        assertEquals(2, SectionSeeder.clashesFor(full.proposals).size)
+
+        val withoutMed = full.proposals.filterNot { it.course.code == "MED" }
+        assertEquals(listOf("Thu 10 AM–12 PM: CRYPTO vs NLP"), SectionSeeder.clashesFor(withoutMed).map { it.label })
+
+        val withoutCrypto = withoutMed.filterNot { it.course.code == "CRYPTO" }
+        assertTrue(SectionSeeder.clashesFor(withoutCrypto).isEmpty())
+    }
+
+    @Test
+    fun `removing one participant from a three-course clash leaves the remaining overlap and merges`() {
+        val rows = listOf(
+            booking(DayOfWeek.FRIDAY, 13, units = 2, room = "201", subject = "A"),
+            booking(DayOfWeek.FRIDAY, 13, units = 2, room = "202", subject = "B"),
+            booking(DayOfWeek.FRIDAY, 13, units = 1, room = "203", subject = "C"),
+        )
+        val full = SectionSeeder.plan(rows, "3rd Yr CSE-A", termStart)
+        assertEquals(
+            listOf("Fri 1–2 PM: A vs B vs C", "Fri 2–3 PM: A vs B"),
+            full.clashes.map { it.label },
+        )
+
+        val withoutC = full.proposals.filterNot { it.course.code == "C" }
+        assertEquals(
+            listOf("Fri 1–3 PM: A vs B"),
+            SectionSeeder.clashesFor(withoutC).map { it.label },
+        )
+    }
+
+    @Test
+    fun `unchecking theory keeps lab independently selectable and clash-checked`() {
+        val rows = listOf(
+            booking(DayOfWeek.MONDAY, 9, units = 1, room = "201", subject = "EDC"),
+            booking(DayOfWeek.MONDAY, 9, units = 1, room = "202", subject = "MED"),
+            booking(DayOfWeek.TUESDAY, 14, units = 2, room = "L1", subject = "EDC", kind = SessionKind.PRACTICAL),
+            booking(DayOfWeek.TUESDAY, 14, units = 2, room = "L2", subject = "DEPV", kind = SessionKind.PRACTICAL),
+        )
+        val full = SectionSeeder.plan(rows, "3rd Yr CSE-A", termStart)
+        val withoutTheory = full.proposals.filterNot { it.course.code == "EDC" }
+
+        assertEquals(
+            listOf("Tue 2–4 PM: DEPV vs EDC"),
+            SectionSeeder.clashesFor(withoutTheory).map { it.label },
+        )
+    }
+
+    @Test
+    fun `tutorial and group suffix normalization maps source bookings to the right proposal`() {
+        val rows = listOf(
+            booking(DayOfWeek.MONDAY, 10, units = 1, room = "201", subject = "PSCS-B"),
+            booking(DayOfWeek.MONDAY, 10, units = 1, room = "202", subject = "MED"),
+            booking(DayOfWeek.TUESDAY, 11, units = 1, room = "203", subject = "EDC-T"),
+            booking(DayOfWeek.TUESDAY, 11, units = 1, room = "204", subject = "DEPV"),
+        )
+        val full = SectionSeeder.plan(rows, "3rd Yr CSE-A", termStart, subjects = subjects)
+
+        val onlyPscsAndMed = full.proposals.filter { it.course.code in setOf("PSCS", "MED") }
+        assertEquals(listOf("Mon 10–11 AM: MED vs PSCS-B"), SectionSeeder.clashesFor(onlyPscsAndMed).map { it.label })
+
+        val onlyEdcTutAndDepv = full.proposals.filter { it.course.code in setOf("EDC Tutorial", "DEPV") }
+        assertEquals(listOf("Tue 11 AM–12 PM: DEPV vs EDC-T"), SectionSeeder.clashesFor(onlyEdcTutAndDepv).map { it.label })
+    }
+
+    @Test
+    fun `empty selection produces no clashes`() {
+        assertTrue(SectionSeeder.clashesFor(emptyList()).isEmpty())
+    }
+
+    @Test
+    fun `secondary G3 scheme retains secondary labs and needsBatchCheck`() {
+        val rows = listOf(
+            booking(DayOfWeek.MONDAY, 9, units = 2, room = "L1", subject = "EE1", kind = SessionKind.PRACTICAL, section = "1st Yr EE-B", batch = "B1"),
+            booking(DayOfWeek.TUESDAY, 9, units = 2, room = "L1", subject = "EE1", kind = SessionKind.PRACTICAL, section = "1st Yr EE-B", batch = "B2"),
+            booking(DayOfWeek.WEDNESDAY, 14, units = 2, room = "W1", subject = "AEW-I", kind = SessionKind.PRACTICAL, section = "1st Yr EE-B", batch = "G3"),
+            booking(DayOfWeek.THURSDAY, 14, units = 2, room = "W1", subject = "AEW-I", kind = SessionKind.PRACTICAL, section = "1st Yr EE-B", batch = "G4"),
+        )
+        val aPlan = SectionSeeder.plan(rows, "1st Yr EE-B", termStart, batch = "B1")
+        val aew = aPlan.proposals.single { it.course.code == "AEW-I Lab" }
+
+        assertTrue(aew.needsBatchCheck)
+        assertEquals(listOf("G3", "G4"), aew.batches)
+        assertEquals(4, aew.unitsPerWeek)
+    }
+
+    @Test
+    fun `roomless sports hour overlap is preserved in clashes`() {
+        val rows = listOf(
+            booking(DayOfWeek.FRIDAY, 15, units = 2, room = null, subject = "FIT INDIA"),
+            booking(DayOfWeek.FRIDAY, 15, units = 2, room = "204", subject = "MED"),
+        )
+        val clashes = SectionSeeder.plan(rows, "3rd Yr CSE-A", termStart).clashes
+
+        assertEquals(listOf("Fri 3–5 PM: FIT INDIA vs MED"), clashes.map { it.label })
     }
 
     @Test

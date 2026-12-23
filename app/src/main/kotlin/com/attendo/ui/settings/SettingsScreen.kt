@@ -60,7 +60,6 @@ import com.attendo.ui.components.SectionLabel
 import com.attendo.ui.components.TonalAlertBanner
 import com.attendo.ui.classes
 import com.attendo.ui.courses
-import com.attendo.ui.days
 import com.attendo.ui.fullLabel
 import com.attendo.ui.theme.LocalShowDetailedExplanations
 
@@ -216,10 +215,9 @@ private fun SettingsContent(
                 SettingRow(
                     label = "Your name",
                     value = state.displayNameLabel,
-                    explanation = "Used to greet you on the Attendance tab, and to say whose file it " +
-                        "is when you import a backup. It is a label rather than a login: no " +
-                        "row is keyed by it. It travels with your account's copy of your " +
-                        "settings if you sign in, and stays on this phone if you do not.",
+                    explanation = "Used for greetings and backup previews. It isn't a login. " +
+                        "Your name syncs with your settings when you sign in. Otherwise, " +
+                        "it stays on this phone.",
                     onClick = { onDialog(SettingsDialog.DisplayName) },
                 )
                 if (accountState.available) {
@@ -227,8 +225,7 @@ private fun SettingsContent(
                     SettingRow(
                         label = "Manage your Attendo account",
                         value = "Open",
-                        explanation = "Your GitHub sign-in, and the account your Community " +
-                            "reports are associated with.",
+                        explanation = "Manage your GitHub sign-in, attendance sync and Community identity.",
                         onClick = onOpenAccount,
                     )
                 }
@@ -248,9 +245,8 @@ private fun SettingsContent(
                 SettingRow(
                     label = "Attendance Targets",
                     value = state.targetsSummary,
-                    explanation = "The threshold your overall figure is judged against, what a new " +
-                        "course starts at, and the one place a single percentage can be " +
-                        "applied to the courses you already have.",
+                    explanation = "Set your overall target, the default for new courses or one " +
+                        "target for all active courses.",
                     onClick = onOpenTargets,
                 )
                 InternalRowDivider()
@@ -269,8 +265,7 @@ private fun SettingsContent(
                 SettingRow(
                     label = "Holidays",
                     value = state.holidaysSummary,
-                    explanation = "A class on a holiday is cancelled rather than missed, so it " +
-                        "counts for neither side of your percentage.",
+                    explanation = "Unmarked classes on holidays are cancelled. They don't affect your percentage.",
                     onClick = onOpenHolidays,
                 )
                 // Hidden outright for a section the timetable teaches on Saturday every week.
@@ -285,8 +280,13 @@ private fun SettingsContent(
             }
         }
         item {
+            val teachingDaysLabel = if (state.teachingDays == 1) {
+                "1 teaching day"
+            } else {
+                "${state.teachingDays} teaching days"
+            }
             Text(
-                text = "${days(state.teachingDays)} of teaching · ${state.teachingDaysSoFar} gone",
+                text = "$teachingDaysLabel · ${state.teachingDaysSoFar} elapsed",
                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp),
@@ -306,7 +306,7 @@ private fun SettingsContent(
                         if (state.settings.section != null) {
                             TextButton(onClick = viewModel::clearSection) { Text("Clear") }
                         }
-                        TextButton(onClick = onSeed) { Text("Seed") }
+                        TextButton(onClick = onSeed) { Text("Add courses") }
                     }
                     Text(
                         text = "Tracking ${courses(state.courseCount)} · " +
@@ -320,8 +320,7 @@ private fun SettingsContent(
                     label = "Check for timetable update",
                     value = state.timetableCheckStatus
                         ?: state.timetableRevision.ifBlank { "Check" },
-                    explanation = "Checks for official mid-semester revisions or a new semester " +
-                        "timetable without needing an app update.",
+                    explanation = "Check for timetable changes or a new semester without updating the app.",
                     onClick = viewModel::checkForTimetableUpdate,
                 )
             }
@@ -330,9 +329,8 @@ private fun SettingsContent(
         item {
             SectionHeaderWithInfo(
                 title = "Attendance counted from",
-                explanation = "${state.attendanceStart.basis.explanation} For a spot admission " +
-                    "or a late transfer. Nothing is deleted either way: classes held before you " +
-                    "arrived stay in your history and can still be opened.",
+                explanation = "${state.attendanceStart.basis.explanation} Joined late? " +
+                    "Choose your joining date. Earlier classes remain in your history.",
                 modifier = Modifier.padding(top = 4.dp),
             )
         }
@@ -364,7 +362,7 @@ private fun SettingsContent(
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
                     ) {
                         Text(
-                            text = "Set the date, or this reads the same as the university's figure.",
+                            text = "Until you choose a date, attendance counts from the semester start.",
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
@@ -391,16 +389,15 @@ private fun SettingsContent(
                 SettingSwitchRow(
                     label = "Use dynamic colours",
                     checked = appearance.dynamicColors,
-                    explanation = "Use colours from your device when available. Off, Attendo " +
-                        "always uses its own colours.",
+                    explanation = "Use your device colours when available. Turn this off to use " +
+                        "Attendo's colours.",
                     onCheckedChange = viewModel::setDynamicColors,
                 )
                 InternalRowDivider()
                 SettingSwitchRow(
                     label = "Show detailed explanations",
                     checked = appearance.showDetailedExplanations,
-                    explanation = "Automatically expand inline help notes across Settings " +
-                        "instead of tapping the info icon.",
+                    explanation = "Show all help notes in Settings.",
                     onCheckedChange = viewModel::setShowDetailedExplanations,
                 )
             }
@@ -412,35 +409,31 @@ private fun SettingsContent(
                 SettingRow(
                     label = "Export or import a backup",
                     value = "Open",
-                    explanation = "A semester's attendance cannot be reconstructed from anything " +
-                        "else, not from the timetable, and not from memory. Export a file, " +
-                        "keep it off this phone, and import it on the next one.",
+                    explanation = "Save a backup outside this phone. Import it to restore " +
+                        "attendance on another device.",
                     onClick = onOpenBackup,
                 )
                 InternalRowDivider()
                 SettingRow(
                     label = "My reports and polls",
                     value = "Open",
-                    explanation = "Everything you have reported or asked, in one place, with " +
-                        "the undo and withdraw actions that belong to their owner. All of it " +
-                        "is filed anonymously under a random ID created on this phone.",
+                    explanation = "View, undo or withdraw your reports and polls. They use a " +
+                        "random, anonymous ID.",
                     onClick = onOpenMyCommunity,
                 )
                 InternalRowDivider()
                 SettingRow(
                     label = "Move or restore my reporting identity",
                     value = "Open",
-                    explanation = "A separate, encrypted file that can move the anonymous ID " +
-                        "your reports are filed under to a new phone. Never part of the backup " +
-                        "above, and the old phone keeps a 24-hour say in any move.",
+                    explanation = "Move your reporting ID with an encrypted .atid file. Regular " +
+                        "backups exclude it. The old phone has 24 hours to cancel.",
                     onClick = onOpenReportingIdentity,
                 )
                 InternalRowDivider()
                 SettingRow(
                     label = "Report a bug or suggest an improvement",
                     value = "Send",
-                    explanation = "Opens your email app with the message started for you. " +
-                        "Nothing is sent from inside Attendo.",
+                    explanation = "Opens a draft in your email app. You choose whether to send it.",
                     onClick = onFeedback,
                 )
             }
@@ -448,12 +441,10 @@ private fun SettingsContent(
 
         item {
             SectionHeaderWithInfo(
-                title = "How the percentage is worked out",
-                explanation = "Attendance is counted in hours, not in classes. Sitting " +
-                    "through one hour of a two-hour lab is 50% of that lab, and the course " +
-                    "figure is every hour attended divided by every hour held, never an " +
-                    "average of averages. Cancelled classes count for neither side, and a " +
-                    "class stays out of the maths entirely until it is marked.",
+                title = "How attendance is calculated",
+                explanation = "Attendance is hours attended divided by hours held. One hour of " +
+                    "a two-hour lab counts as 50%. Overall attendance uses total hours across " +
+                    "courses. Cancelled and unmarked classes don't count.",
                 modifier = Modifier.padding(top = 4.dp),
             )
         }
@@ -467,8 +458,8 @@ private fun SettingsContent(
                     contentColor = MaterialTheme.colorScheme.onErrorContainer,
                 ) {
                     Text(
-                        text = "These lines of the bundled timetable could not be read, so " +
-                            "whatever they described is missing from the Rooms tab.",
+                        text = "Couldn't read these timetable lines. Their bookings are missing " +
+                            "from Rooms.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     state.problems.forEach { problem ->
@@ -514,7 +505,7 @@ private fun SettingsContent(
                 SettingLinkRow(
                     icon = Icons.Filled.Star,
                     label = "Enjoying Attendo? Star the project on GitHub",
-                    subtitle = "View source code — Attendo is open source under the MIT licence.",
+                    subtitle = "View source code. Attendo uses the MIT licence.",
                     value = "GitHub",
                     onClick = { context.openUrl(GITHUB_REPO_URL) },
                 )
@@ -522,8 +513,8 @@ private fun SettingsContent(
                 SettingLinkRow(
                     icon = AttendoIcons.LocalCafe,
                     label = "Support development",
-                    subtitle = "Attendo is free, with no ads and no paid tier. A coffee is a " +
-                        "thank-you rather than a subscription.",
+                    subtitle = "Attendo is free, with no ads or paid plans. A coffee is a " +
+                        "one-time contribution.",
                     value = "Buy me a coffee",
                     onClick = { context.openUrl(SUPPORT_URL) },
                 )
@@ -569,7 +560,7 @@ private fun PendingRolloverRow(
             )
         }
         Text(
-            text = "Start rollover",
+            text = "Start new semester",
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.primary,
         )
@@ -743,7 +734,7 @@ private fun NameDialog(
                 OutlinedTextField(
                     value = text,
                     onValueChange = { typed -> if (typed.length <= MAX_NAME_LENGTH) text = typed },
-                    label = { Text("First name is plenty") },
+                    label = { Text("First name") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Words,
@@ -752,7 +743,7 @@ private fun NameDialog(
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "Leave it empty for a plain \"Hi\".",
+                    text = "Leave blank to use \"Hi\".",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

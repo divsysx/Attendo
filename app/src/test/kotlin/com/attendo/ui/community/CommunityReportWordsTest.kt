@@ -109,7 +109,7 @@ class CommunityReportWordsTest {
         // refusal's job is to send the student to the report kind that fits now. It
         // belongs to the complete set below — a code a student will read raw is a bug.
         assertEquals(
-            "That hour has already started. Report what you see instead.",
+            "That hour has started. Report what you see now.",
             reportFailureLine("invalid_target"),
         )
     }
@@ -212,14 +212,14 @@ class CommunityReportWordsTest {
         // claim block 0007 added: the `{ok, code}` envelopes plus `not_authenticated`,
         // which is raised as a SQL exception and so arrives by a different road. A code
         // added to the RPC without a line here is a code a student will read raw.
-        assertEquals("That day is too far off to report about", reportFailureLine("date_out_of_range"))
-        assertEquals("You already reported this. It only counts once.", reportFailureLine("duplicate_report"))
-        assertEquals("You're reporting a lot right now. Give it a minute.", reportFailureLine("rate_limited_short"))
-        assertEquals("You've reported a lot today.", reportFailureLine("rate_limited_day"))
+        assertEquals("That date is outside the reporting window.", reportFailureLine("date_out_of_range"))
+        assertEquals("Already reported. It only counts once.", reportFailureLine("duplicate_report"))
+        assertEquals("Too many reports. Try again later.", reportFailureLine("rate_limited_short"))
+        assertEquals("You've reached the daily report limit.", reportFailureLine("rate_limited_day"))
         assertEquals("You're temporarily unable to report", reportFailureLine("restricted"))
         assertEquals("That report type isn't recognised", reportFailureLine("invalid_kind"))
-        assertEquals("That report was missing something", reportFailureLine("invalid_payload"))
-        assertEquals("That hour isn't in the teaching day", reportFailureLine("invalid_start_hour"))
+        assertEquals("Check the report details and try again.", reportFailureLine("invalid_payload"))
+        assertEquals("Choose an hour within the teaching day.", reportFailureLine("invalid_start_hour"))
         assertEquals("The note was too long", reportFailureLine("note_too_long"))
         assertEquals("That room name is too long", reportFailureLine("room_too_long"))
         assertEquals(

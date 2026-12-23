@@ -157,7 +157,7 @@ fun PercentHeadline(
                 )
             }
             Text(
-                text = if (tally.isEmpty) "Nothing held yet" else "${tally.unitsAttended} of ${hours(tally.unitsHeld)}",
+                text = if (tally.isEmpty) "No classes held yet" else "${tally.unitsAttended} of ${hours(tally.unitsHeld)}",
                 style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
@@ -214,8 +214,8 @@ fun TermMarginPill(
         TermTargetStatus.ON_TRACK -> {
             val text = when {
                 advice.remainingScheduledUnits == 0 -> "Target met"
-                advice.effectiveUnitsCanSkip == 0 -> "On edge · 0h"
-                else -> "+${advice.effectiveUnitsCanSkip}h safe"
+                advice.effectiveUnitsCanSkip == 0 -> "0h to spare"
+                else -> "${advice.effectiveUnitsCanSkip}h to spare"
             }
             Triple(text, bands.full, bands.onFull)
         }
@@ -322,7 +322,7 @@ internal fun formatTermTargetAdvice(termAdvice: TermTargetAdvice): String {
         TermTargetStatus.NO_CLASSES_HELD -> if (termAdvice.termEnded) {
             "No classes held"
         } else {
-            "Target $targetText%. Nothing held yet"
+            "$targetText% target · No classes held yet"
         }
 
         TermTargetStatus.NO_TARGET -> "No target set"
@@ -332,9 +332,9 @@ internal fun formatTermTargetAdvice(termAdvice: TermTargetAdvice): String {
         TermTargetStatus.TERM_ENDED_MISSED -> "$targetText% target missed"
 
         TermTargetStatus.ON_TRACK -> if (termAdvice.remainingScheduledUnits == 0) {
-            "Target $targetText% met · no scheduled classes left"
+            "$targetText% target met · No classes left"
         } else {
-            "You can miss ${hours(termAdvice.effectiveUnitsCanSkip)} more and stay above $targetText%"
+            "You can miss ${hours(termAdvice.effectiveUnitsCanSkip)} and still meet $targetText%."
         }
 
         TermTargetStatus.CATCH_UP_POSSIBLE ->
@@ -360,6 +360,7 @@ internal fun formatTermTargetAdvice(termAdvice: TermTargetAdvice): String {
 fun TargetAdviceLine(
     advice: TermTargetAdvice,
     modifier: Modifier = Modifier,
+    text: String = formatTermTargetAdvice(advice),
 ) {
     val color = when (advice.status) {
         TermTargetStatus.TERM_ENDED_MISSED,
@@ -370,7 +371,7 @@ fun TargetAdviceLine(
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     Text(
-        text = formatTermTargetAdvice(advice),
+        text = text,
         style = MaterialTheme.typography.bodySmall,
         color = color,
         maxLines = 2,
@@ -386,13 +387,13 @@ fun TargetAdviceLine(
     val targetText = advice.target.format(2)
     val text = when {
         advice.current == null ->
-            "Target $targetText%. Nothing held yet"
+            "$targetText% target · No classes held yet"
         !advice.targetReachable ->
-            "A $targetText% target can no longer be reached"
+            "$targetText% target is out of reach"
         advice.meetsTarget && advice.unitsCanSkip == Int.MAX_VALUE ->
             "No target set"
         advice.meetsTarget ->
-            "You can miss ${hours(advice.unitsCanSkip)} more and stay above $targetText%"
+            "You can miss ${hours(advice.unitsCanSkip)} and still meet $targetText%."
         else ->
             "Attend the next ${hours(advice.unitsMustAttend)} to reach $targetText%"
     }

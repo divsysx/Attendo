@@ -68,7 +68,7 @@ private fun FeedbackDialog(
         title = { Text("Send feedback") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("What kind of feedback is it?", style = MaterialTheme.typography.bodyMedium)
+                Text("What would you like to share?", style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(16.dp))
                 TextButton(onClick = onReportBug, modifier = Modifier.fillMaxWidth()) {
                     Text("Report a bug", modifier = Modifier.fillMaxWidth())
@@ -78,8 +78,7 @@ private fun FeedbackDialog(
                 }
                 Spacer(Modifier.height(16.dp))
                 Text(
-                    text = "Either opens your email app with the message started for you. " +
-                        "You can also open an issue on GitHub instead.",
+                    text = "Choose an option to open an email draft, or open an issue on GitHub.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -164,11 +163,11 @@ private fun Context.sendFeedbackEmail(email: FeedbackEmail) {
 
 /** What the student is told when the phone cannot send the email at all. */
 internal val NO_MAIL_APP_MESSAGE: String =
-    "No email app was found on this phone. You can open an issue on GitHub instead."
+    "No email app found. Open an issue on GitHub instead."
 
 /** What the student is told when a link cannot be opened because no browser answered. */
 internal val NO_BROWSER_MESSAGE: String =
-    "No app on this phone could open that link."
+    "Couldn't open this link on your phone."
 
 /**
  * Opens a URL in whatever the phone uses for links — the one way Attendo leaves itself for

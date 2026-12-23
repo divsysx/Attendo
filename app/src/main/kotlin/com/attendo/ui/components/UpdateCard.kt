@@ -59,7 +59,7 @@ internal fun UpdateCard(
         }
 
         is UpdateState.Verifying -> UpdateCardFrame(state.manifest, modifier) {
-            StatusBody("Checking the update…")
+            StatusBody("Verifying update…")
         }
 
         is UpdateState.VerificationFailed -> UpdateCardFrame(state.manifest, modifier) {
@@ -71,7 +71,7 @@ internal fun UpdateCard(
         }
 
         is UpdateState.Installing -> UpdateCardFrame(state.manifest, modifier) {
-            StatusBody("Android will take it from here. It will ask you to confirm the installation.")
+            StatusBody("Android will ask you to confirm installation.")
         }
     }
 }
@@ -125,7 +125,7 @@ private fun DownloadingBody(state: UpdateState.Downloading, onCancel: () -> Unit
 @Composable
 private fun DownloadFailedBody(onRetry: () -> Unit, onDismiss: () -> Unit) {
     Text(
-        text = "The download didn't finish. Check your connection and try again.",
+        text = "Download interrupted. Check your connection and try again.",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -138,7 +138,7 @@ private fun DownloadFailedBody(onRetry: () -> Unit, onDismiss: () -> Unit) {
 @Composable
 private fun VerificationFailedBody(onRetry: () -> Unit, onDismiss: () -> Unit) {
     Text(
-        text = "We couldn't verify this update, so it wasn't installed.",
+        text = "Couldn't verify the update. Nothing was installed.",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -151,7 +151,7 @@ private fun VerificationFailedBody(onRetry: () -> Unit, onDismiss: () -> Unit) {
 @Composable
 private fun ReadyToInstallBody(onInstall: () -> Unit) {
     Text(
-        text = "The update is downloaded and ready. Android will ask you to confirm before anything is installed.",
+        text = "Update ready. Android will ask for confirmation before installing.",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -188,7 +188,7 @@ private fun WhatsNew(manifest: UpdateManifest) {
     manifest.apkSizeBytes?.let { size ->
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "Update size: about ${sizeLabel(size)}",
+            text = "About ${sizeLabel(size)}",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.attendo.core.data.SeedClash
 import com.attendo.core.data.SeedPlan
 import com.attendo.core.data.SeedProposal
 import com.attendo.core.data.SectionSeeder
@@ -17,6 +18,8 @@ import com.attendo.data.Timetable
 import com.attendo.data.TimetableMigrator
 import com.attendo.data.TimetableRepository
 import com.attendo.ui.container
+import com.attendo.ui.courses
+import com.attendo.ui.hours
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -43,11 +46,18 @@ data class SeedUiState(
 ) {
     val proposals: List<SeedProposal> get() = plan?.proposals.orEmpty()
 
-    val chosen: List<SeedProposal> get() = proposals.filter { it.course.code in selected }
+    val chosen: List<SeedProposal>
+        get() = proposals.filter { it.course.code in selected && !isTracked(it) }
+
+    val clashes: List<SeedClash>
+        get() = SectionSeeder.clashesFor(chosen)
 
     val canApply: Boolean get() = chosen.isNotEmpty()
 
     val unitsChosen: Int get() = chosen.sumOf { it.unitsPerWeek }
+
+    val selectionSummary: String
+        get() = "${courses(chosen.size)} · ${hours(unitsChosen)}/week"
 
     fun isTracked(proposal: SeedProposal): Boolean = proposal.course.code in alreadyTracked
 }
@@ -71,8 +81,8 @@ class SeedViewModel(
 
     private val choice = MutableStateFlow(Choice(settings.current.section, settings.current.batch))
 
-    /** Null means "the student has not touched the ticks", which is what [defaultFor] fills. */
-    private val selection = MutableStateFlow<Set<String>?>(null)
+    /** Tracks explicit user choices so switching batches within a section preserves manual exclusions. */
+    private val selection = MutableStateFlow(SelectionOverrides())
     private val created = MutableStateFlow<Int?>(null)
     private val applying = MutableStateFlow(false)
 
@@ -112,7 +122,7 @@ class SeedViewModel(
             batch = current.batch,
             batchOptions = plan?.batchOptions.orEmpty(),
             plan = plan,
-            selected = ticked ?: defaultFor(plan, tracked),
+            selected = reconcileSelection(plan, tracked, ticked),
             alreadyTracked = tracked,
             problems = loadedTimetable.problems.size,
             created = createdCount,
@@ -120,29 +130,38 @@ class SeedViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), SeedUiState())
 
     fun setSection(section: String) {
-        // A batch label only means something within a section, so changing section drops it.
+        // A batch label only means something within a section, so changing section drops it
+        // and resets manual selections to the new section's defaults.
         choice.value = Choice(section, null)
-        selection.value = null
+        selection.value = SelectionOverrides()
     }
 
     fun setBatch(batch: String?) {
         choice.value = choice.value.copy(batch = batch)
-        selection.value = null
     }
 
     fun toggle(code: String) {
-        val current = state.value.selected
-        selection.value = if (code in current) current - code else current + code
+        val currentlySelected = code in state.value.selected
+        val current = selection.value
+        selection.value = if (currentlySelected) {
+            current.copy(
+                included = current.included - code,
+                excluded = current.excluded + code,
+            )
+        } else {
+            current.copy(
+                included = current.included + code,
+                excluded = current.excluded - code,
+            )
+        }
     }
 
     fun selectAll() {
-        selection.value = state.value.proposals
-            .filterNot { state.value.isTracked(it) }
-            .mapTo(mutableSetOf()) { it.course.code }
+        selection.value = SelectionOverrides(defaultSelected = true)
     }
 
     fun selectNone() {
-        selection.value = emptySet()
+        selection.value = SelectionOverrides(defaultSelected = false)
     }
 
     /**
@@ -174,13 +193,27 @@ class SeedViewModel(
         }
     }
 
-    /** Everything not already tracked, which is what a first-run student wants ticked. */
-    private fun defaultFor(plan: SeedPlan?, tracked: Set<String>): Set<String> =
+    /** Reconciles explicit inclusions/exclusions against the current plan's eligible untracked courses. */
+    private fun reconcileSelection(
+        plan: SeedPlan?,
+        tracked: Set<String>,
+        overrides: SelectionOverrides,
+    ): Set<String> =
         plan?.proposals
+            ?.asSequence()
             ?.map { it.course.code }
             ?.filterNot { it in tracked }
+            ?.filter { code ->
+                if (overrides.defaultSelected) code !in overrides.excluded else code in overrides.included
+            }
             ?.toSet()
             .orEmpty()
+
+    private data class SelectionOverrides(
+        val defaultSelected: Boolean = true,
+        val included: Set<String> = emptySet(),
+        val excluded: Set<String> = emptySet(),
+    )
 
     private data class Choice(val section: String?, val batch: String?)
 

@@ -134,7 +134,7 @@ fun CourseEditorScreen(
                         keyboardOptions = KeyboardOptions(
                             capitalization = KeyboardCapitalization.Characters,
                         ),
-                        supportingText = { Text("How it appears in the timetable.") },
+                        supportingText = { Text("Use the timetable code.") },
                         modifier = Modifier.fillMaxWidth(),
                     )
 
@@ -185,8 +185,8 @@ fun CourseEditorScreen(
                         Column(Modifier.weight(1f)) {
                             Text("Archived", style = MaterialTheme.typography.bodyLarge)
                             Text(
-                                text = "Keeps the record, stops it counting and stops generating " +
-                                    "classes.",
+                                text = "Keeps your history, excludes this course from attendance " +
+                                    "and stops adding classes.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -206,8 +206,7 @@ fun CourseEditorScreen(
                 } else {
                     SectionHeaderWithInfo(
                         title = "Weekly slots",
-                        explanation = "Editing or removing a slot retires it from today forward so " +
-                            "past marked classes stay untouched.",
+                        explanation = "Changes apply from today. Past marked classes stay unchanged.",
                     ) {
                         IconButton(onClick = { addingSlot = true }) {
                             Icon(Icons.Filled.Add, contentDescription = "Add a slot")
@@ -218,8 +217,7 @@ fun CourseEditorScreen(
                 if (state.slots.isEmpty()) {
                     GroupedTonalCard {
                         Text(
-                            text = "No slots yet. Without one, this course never produces a class " +
-                                "to mark.",
+                            text = "Add a weekly slot to schedule classes automatically.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(16.dp),
@@ -237,8 +235,8 @@ fun CourseEditorScreen(
                         }
                     }
                     Text(
-                        text = "${hours(state.unitsPerWeek)} a week" +
-                            if (state.isNew) " · slots are written when you save." else "",
+                        text = "${hours(state.unitsPerWeek)}/week" +
+                            if (state.isNew) " · Saved with the course" else "",
                         style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -344,7 +342,7 @@ private fun SlotDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
-        title = { Text(if (initial.isNew) "Add a slot" else "Change this slot") },
+        title = { Text(if (initial.isNew) "Add a slot" else "Edit slot") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("Day", style = MaterialTheme.typography.labelMedium)
@@ -400,7 +398,7 @@ private fun SlotDialog(
                 if (clashes) {
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "Another slot on this course already covers that hour.",
+                        text = "This overlaps another slot for this course.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )

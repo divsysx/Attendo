@@ -95,7 +95,7 @@ fun PollSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "Ask the room",
+                text = "Create a poll",
                 style = MaterialTheme.typography.titleLarge,
             )
             Text(
@@ -204,7 +204,7 @@ fun PollSheet(
                     }
                 },
             ) {
-                Text(if (sending) "Asking…" else "Ask")
+                Text(if (sending) "Posting…" else "Post poll")
             }
             TextButton(
                 onClick = onDismiss,
@@ -213,8 +213,11 @@ fun PollSheet(
             ) { Text("Cancel") }
 
             Text(
-                text = "Asked anonymously. Polls close with the class day. " +
-                    "Yesterday's question is nobody's.",
+                text = if (context.room != null) {
+                    "Anonymous poll. Voting closes in 3 hours."
+                } else {
+                    "Anonymous poll."
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

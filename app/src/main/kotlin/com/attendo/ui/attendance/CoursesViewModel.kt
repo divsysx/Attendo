@@ -45,7 +45,7 @@ data class SemesterGroup(
     val courseTermAdvice: Map<Long, TermTargetAdvice> = emptyMap(),
 ) {
     /** "Odd semester 2026–27", or the words for a course with no term. */
-    val label: String get() = semester?.label ?: "Not in a semester"
+    val label: String get() = semester?.label ?: "No semester"
 
     val subtitle: String? get() = semester?.rangeLabel
 
