@@ -317,4 +317,86 @@ class TimetableMigratorTest {
         )
         assertNull(recreated.migrationNotice.value)
     }
+
+    @Test
+    fun `mid-semester seq 2 to seq 3 emits Dashboard TimetableMigrationNotice even when user section slots are unchanged`() = runBlocking {
+        // Seed 2027 EVEN semester with ADEC in room 204 under seq 2.
+        val semId = database.semesterDao().insert(
+            Semester(
+                year = 2027,
+                type = SemesterType.EVEN,
+                startDate = LocalDate.of(2026, 12, 23),
+                endDate = LocalDate.of(2027, 4, 30),
+            ).toEntity(),
+        )
+        settings.setTermDates(LocalDate.of(2026, 12, 23), LocalDate.of(2027, 4, 30), notifyWrite = false)
+        settings.setSection("2nd Yr CSE-A", null)
+        val courseId = database.courseDao().insert(
+            Course(
+                name = "Analog and Digital Electronic Circuits",
+                code = "ADEC",
+                targetPercent = Percent.DEFAULT_TARGET,
+                semesterId = semId,
+            ).toEntity(),
+        )
+        database.patternDao().insert(
+            SessionPattern(
+                courseId = courseId,
+                dayOfWeek = DayOfWeek.MONDAY,
+                startHour = 9,
+                units = 2,
+                kind = SessionKind.LECTURE,
+                room = "204",
+                effectiveFrom = LocalDate.of(2026, 12, 23),
+            ).toEntity(),
+        )
+
+        // seq 3 refreshes timetable in same 2027 EVEN term; ADEC stays in room 204 (e.g. another section changed).
+        writeActiveBundle(
+            sequence = 3,
+            revision = "2027-even-r2",
+            termYear = 2027,
+            termType = "EVEN",
+            termStart = "2026-12-23",
+            termEnd = "2027-04-30",
+            room = "204",
+            effectiveFrom = "2027-02-10",
+        )
+
+        val repo = TimetableRepository(
+            context = context,
+            publicKeySpki = publicKeySpki,
+            fetchRemote = { _, _ -> ConditionalTextResponse.NotModified },
+        )
+        val migrator = TimetableMigrator(
+            context = context,
+            attendance = attendance,
+            timetables = repo,
+            settings = settings,
+            semesters = semesters,
+            clock = { LocalDate.of(2027, 2, 12) },
+        )
+        migrator.markApplied(2)
+
+        val dashboardVm = com.attendo.ui.attendance.DashboardViewModel(
+            attendance = attendance,
+            semesters = semesters,
+            settings = settings,
+            timetables = repo,
+            timetableMigration = migrator,
+        )
+
+        val plan = migrator.run()
+
+        assertNotNull(plan)
+        assertEquals(3, migrator.appliedSequence)
+        val notice = dashboardVm.timetableMigrationNotice.value
+        assertNotNull("Expected Dashboard TimetableMigrationNotice after mid-sem seq 2 -> seq 3", notice)
+        assertEquals(3, notice?.sequence)
+        assertEquals(LocalDate.of(2027, 2, 10), notice?.effectiveFrom)
+        assertEquals(0, notice?.slotsMoved)
+
+        dashboardVm.dismissTimetableMigrationNotice()
+        assertNull(dashboardVm.timetableMigrationNotice.value)
+    }
 }

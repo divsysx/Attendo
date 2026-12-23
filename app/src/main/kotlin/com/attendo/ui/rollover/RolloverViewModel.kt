@@ -196,6 +196,12 @@ class RolloverViewModel(
             is RolloverDecision.None -> {
                 _pendingRollover.value = null
                 _state.value = RolloverUiState.Idle
+                // If this install still has zero tracked data (e.g. immediately after Clear All +
+                // live OTA seq 2), ensure SettingsStore term dates stay synced with the active
+                // bundle's termHint verbatim even when the semester row already matches.
+                if (!hasTrackedData) {
+                    rollover.syncFreshTermDates(target)
+                }
             }
 
             is RolloverDecision.RolloverRequired -> {

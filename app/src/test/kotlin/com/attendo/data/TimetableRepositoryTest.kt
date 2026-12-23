@@ -192,7 +192,7 @@ class TimetableRepositoryTest {
         val r2 = repo.refreshIfDue(force = false)
         assertTrue(r2 is TimetableRefreshResult.Skipped)
 
-        // Forced refresh with downgrade/equal sequence fails closed and keeps seq 2.
+        // Forced refresh with equal sequence returns UpToDate and keeps seq 2.
         nextResponse = ConditionalTextResponse.Modified(
             body = signedBundle(sequence = 2, revision = "2026-odd-r2-dup", room = "999"),
             etag = "\"etag-2-dup\"",
@@ -201,5 +201,44 @@ class TimetableRepositoryTest {
         assertTrue(r3 is TimetableRefreshResult.UpToDate)
         assertEquals("401", repo.timetable.value.bookings.single().room)
         assertEquals(1, callbackCount)
+    }
+
+    @Test
+    fun `downgrade seq 3 to seq 2 returns UpToDate while bad signature returns Failed`() = runBlocking {
+        val dir = File(context.filesDir, TimetableRepository.DIRECTORY_NAME).apply { mkdirs() }
+        File(dir, TimetableRepository.ACTIVE_FILE_NAME).writeText(
+            signedBundle(sequence = 3, revision = "2027-even-r2", room = "318"),
+        )
+
+        var nextResponse: ConditionalTextResponse = ConditionalTextResponse.Modified(
+            body = signedBundle(sequence = 2, revision = "2027-even-r1", room = "204"),
+            etag = "\"etag-2\"",
+        )
+        var callbackCount = 0
+        val repo = TimetableRepository(
+            context = context,
+            publicKeySpki = publicKeySpki,
+            fetchRemote = { _, _ -> nextResponse },
+            onTimetableUpdated = { callbackCount++ },
+        )
+
+        assertEquals(3, repo.timetable().sequence)
+
+        // Validly signed older bundle (seq 3 -> seq 2) is UpToDate, not Failed, and never downgrades.
+        val downgrade = repo.refreshIfDue(force = true)
+        assertEquals(TimetableRefreshResult.UpToDate, downgrade)
+        assertEquals(3, repo.timetable.value.sequence)
+        assertEquals("318", repo.timetable.value.bookings.single().room)
+        assertEquals(0, callbackCount)
+
+        // Genuine bad signature still fails closed as Failed.
+        nextResponse = ConditionalTextResponse.Modified(
+            body = signedBundle(sequence = 4, revision = "2027-even-r3", room = "505").replace("505", "999"),
+            etag = "\"etag-bad\"",
+        )
+        val tampered = repo.refreshIfDue(force = true)
+        assertEquals(TimetableRefreshResult.Failed, tampered)
+        assertEquals(3, repo.timetable.value.sequence)
+        assertEquals("318", repo.timetable.value.bookings.single().room)
     }
 }

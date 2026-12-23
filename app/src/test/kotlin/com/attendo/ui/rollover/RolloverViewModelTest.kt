@@ -29,6 +29,7 @@ import com.attendo.data.db.toEntity
 import com.attendo.data.update.ConditionalTextResponse
 import com.attendo.ui.settings.SettingsViewModel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import org.junit.After
@@ -423,5 +424,169 @@ class RolloverViewModelTest {
         assertEquals(LocalDate.of(2027, 5, 8), settings.current.calendar.termEnd)
         assertNull(vm.pendingRollover.value)
         assertEquals(3, migrator.appliedSequence)
+    }
+
+    @Test
+    fun `clear all data followed by live seq 2 adopts 2027 EVEN termHint dates verbatim in Room and SettingsStore`() = runBlocking {
+        // Simulate prior state: Room already has 2027 EVEN (e.g. from reset race) while SettingsStore
+        // fell back to 2026 ODD default dates, AND test AppReset.clearEverything() + live seq 2 fetch.
+        seedTrackedOddSemester()
+        val seq2 = signedBundle(
+            sequence = 2,
+            revision = "2027-even-r1",
+            termYear = 2027,
+            termType = "EVEN",
+            termStart = "2026-12-23",
+            termEnd = "2027-04-30",
+            effectiveFrom = "2026-12-23",
+        )
+        writeActiveBundle(seq2)
+
+        val oldRepo = TimetableRepository(
+            context = context,
+            publicKeySpki = publicKeySpki,
+            fetchRemote = { _, _ -> ConditionalTextResponse.NotModified },
+        )
+        val oldMigrator = TimetableMigrator(context, attendance, oldRepo, settings, semesters, rollover = rollover)
+        val oldStore = androidx.lifecycle.ViewModelStore()
+        val oldProvider = androidx.lifecycle.ViewModelProvider(
+            oldStore,
+            object : androidx.lifecycle.ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
+                    RolloverViewModel(
+                        semesters = semesters,
+                        rollover = rollover,
+                        backup = backup,
+                        documents = documents,
+                        timetables = oldRepo,
+                        timetableMigration = oldMigrator,
+                        attendance = attendance,
+                    ) as T
+            },
+        )
+        val oldVm = oldProvider[RolloverViewModel::class.java]
+        drainUntil { oldVm.state.value is RolloverUiState.Required }
+
+        // Clear all Attendo data and simulate AppReset.restartApp() terminating the old process
+        // (clearing the old ViewModelStore before the DB wipe, matching process shutdown).
+        oldStore.clear()
+        val appReset = com.attendo.data.AppReset(
+            context = context,
+            database = { database },
+            settings = settings,
+        )
+        appReset.clearEverything()
+
+        // After restart: SettingsStore has no explicit dates (defaults to 2026 ODD).
+        assertFalse(settings.hasExplicitTermDates)
+
+        val freshRepo = TimetableRepository(
+            context = context,
+            publicKeySpki = publicKeySpki,
+            fetchRemote = { _, _ -> ConditionalTextResponse.Modified(seq2, "\"etag-seq2\"") },
+        )
+        val freshMigrator = TimetableMigrator(context, attendance, freshRepo, settings, semesters, rollover = rollover)
+        val freshStore = androidx.lifecycle.ViewModelStore()
+        val freshProvider = androidx.lifecycle.ViewModelProvider(
+            freshStore,
+            object : androidx.lifecycle.ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
+                    RolloverViewModel(
+                        semesters = semesters,
+                        rollover = rollover,
+                        backup = backup,
+                        documents = documents,
+                        timetables = freshRepo,
+                        timetableMigration = freshMigrator,
+                        attendance = attendance,
+                    ) as T
+            },
+        )
+        val freshVm = freshProvider[RolloverViewModel::class.java]
+
+        // Cold start loads bundled seq 1 (2026 ODD) first before live OTA seq 2 arrives.
+        drainUntil {
+            freshRepo.timetable.value.isLoaded &&
+                runBlocking { semesters.currentSemester() != null }
+        }
+        assertEquals(RolloverUiState.Idle, freshVm.state.value)
+
+        // Live seq 2 arrives via OTA refresh (and via onTimetableUpdated -> migrator.run()).
+        val refreshed = freshRepo.refreshIfDue(force = true)
+        assertTrue(refreshed is com.attendo.data.TimetableRefreshResult.Updated)
+        freshMigrator.run()
+
+        drainUntil {
+            runBlocking { semesters.currentSemester()?.startDate == LocalDate.of(2026, 12, 23) } &&
+                settings.current.calendar.termStart == LocalDate.of(2026, 12, 23) &&
+                settings.current.calendar.termEnd == LocalDate.of(2027, 4, 30)
+        }
+
+        assertEquals(RolloverUiState.Idle, freshVm.state.value)
+        val active = semesters.currentSemester()
+        assertNotNull(active)
+        assertEquals(2027, active?.year)
+        assertEquals(SemesterType.EVEN, active?.type)
+        assertEquals(LocalDate.of(2026, 12, 23), active?.startDate)
+        assertEquals(LocalDate.of(2027, 4, 30), active?.endDate)
+        assertEquals(LocalDate.of(2026, 12, 23), settings.current.calendar.termStart)
+        assertEquals(LocalDate.of(2027, 4, 30), settings.current.calendar.termEnd)
+        freshStore.clear()
+    }
+
+    @Test
+    fun `SettingsViewModel checkForTimetableUpdate reports Timetable is up to date on seq 3 to seq 2 downgrade`() = runBlocking {
+        val seq3 = signedBundle(
+            sequence = 3,
+            revision = "2027-even-r2",
+            termYear = 2027,
+            termType = "EVEN",
+            termStart = "2026-12-23",
+            termEnd = "2027-04-30",
+            effectiveFrom = "2027-02-10",
+        )
+        val seq2 = signedBundle(
+            sequence = 2,
+            revision = "2027-even-r1",
+            termYear = 2027,
+            termType = "EVEN",
+            termStart = "2026-12-23",
+            termEnd = "2027-04-30",
+            effectiveFrom = "2026-12-23",
+        )
+        writeActiveBundle(seq3)
+
+        val repo = TimetableRepository(
+            context = context,
+            publicKeySpki = publicKeySpki,
+            fetchRemote = { _, _ -> ConditionalTextResponse.Modified(seq2, "\"etag-seq2\"") },
+        )
+        repo.ensureLoaded()
+        val settingsVm = SettingsViewModel(
+            attendance = attendance,
+            settings = settings,
+            timetables = repo,
+            version = AppVersion("1.3", 4L),
+            updates = null,
+            appearanceStore = AppearanceStore(context),
+            semesters = semesters,
+        )
+
+        val collector = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            settingsVm.state.collect { }
+        }
+        try {
+            drainUntil { settingsVm.state.value.loaded }
+            settingsVm.checkForTimetableUpdate()
+            drainUntil {
+                val s = settingsVm.state.value
+                s.loaded && !s.timetableChecking && s.timetableCheckStatus != null
+            }
+            assertEquals("Timetable is up to date", settingsVm.state.value.timetableCheckStatus)
+        } finally {
+            collector.cancel()
+        }
     }
 }

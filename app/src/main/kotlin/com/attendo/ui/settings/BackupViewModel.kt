@@ -10,12 +10,17 @@ import com.attendo.core.backup.Backup
 import com.attendo.core.backup.BackupMessages
 import com.attendo.core.backup.BackupReadResult
 import com.attendo.core.backup.BackupSummary
+import com.attendo.core.model.Semester
+import com.attendo.core.rollover.SemesterRecordRenderer
 import com.attendo.data.AndroidBackupStore
 import com.attendo.data.AppReset
 import com.attendo.data.AttendanceRepository
 import com.attendo.data.BackupRepository
 import com.attendo.data.DocumentStore
 import com.attendo.data.RestoreResult
+import com.attendo.data.RolloverRepository
+import com.attendo.data.SemesterRecordPdf
+import com.attendo.data.SemesterRepository
 import com.attendo.data.SettingsStore
 import com.attendo.ui.classes
 import com.attendo.ui.container
@@ -42,7 +47,7 @@ data class BackupNotice(
 )
 
 /** The one long operation the screen is in the middle of, if any. */
-enum class BackupTask { EXPORTING, WRITING_CSV, READING, RESTORING, UNDOING, CLEARING }
+enum class BackupTask { EXPORTING, WRITING_CSV, WRITING_PDF, READING, RESTORING, UNDOING, CLEARING }
 
 /** A backup file read and validated, waiting for the student to say yes. */
 data class PendingImport(
@@ -91,9 +96,13 @@ class BackupViewModel(
     private val settings: SettingsStore,
     private val androidBackup: AndroidBackupStore,
     private val appReset: AppReset,
+    private val rollover: RolloverRepository? = null,
+    private val semesters: SemesterRepository? = null,
     private val appScope: CoroutineScope? = null,
     private val clock: () -> LocalDate = LocalDate::now,
 ) : ViewModel() {
+
+    private var cachedSemester: Semester? = null
 
     private val _state = MutableStateFlow(BackupUiState(androidBackupEnabled = androidBackup.enabled.value))
 
@@ -137,6 +146,7 @@ class BackupViewModel(
 
     fun refresh() {
         viewModelScope.launch {
+            cachedSemester = runCatching { semesters?.currentSemester() }.getOrNull()
             val summary = runCatching { backup.currentSummary() }.getOrNull()
             _state.update {
                 it.copy(loaded = true, current = summary, canUndo = backup.canUndo)
@@ -152,9 +162,55 @@ class BackupViewModel(
     fun exportCsv(target: Uri) =
         export(target, BackupTask.WRITING_CSV) { backup.exportAttendanceCsv() }
 
+    /**
+     * Writes a Semester Record PDF for the active semester to [target], reusing
+     * [RolloverRepository.snapshotFor] and [SemesterRecordPdf.export].
+     */
+    fun exportPdf(target: Uri) {
+        val repo = rollover ?: return
+        if (_state.value.busy) return
+        _state.update { it.copy(task = BackupTask.WRITING_PDF, notice = null) }
+        viewModelScope.launch {
+            val result = runCatching {
+                val active = semesters?.currentSemester()
+                    ?: cachedSemester
+                    ?: Semester.of(settings.current.calendar)
+                cachedSemester = active
+                val doc = repo.snapshotFor(active)
+                val bytes = SemesterRecordPdf.export(doc)
+                documents.write(target, bytes)
+                documents.displayName(target)
+            }
+            _state.update { state ->
+                state.copy(
+                    task = null,
+                    notice = result.fold(
+                        onSuccess = { name ->
+                            BackupNotice(
+                                message = "Semester record saved to ${name ?: "the file you chose"}.",
+                                ok = true,
+                            )
+                        },
+                        onFailure = { failure ->
+                            BackupNotice(
+                                message = "The semester record could not be written. ${failure.readable()}",
+                                ok = false,
+                            )
+                        },
+                    ),
+                )
+            }
+        }
+    }
+
     fun suggestedBackupFileName(): String = backup.suggestedBackupFileName()
 
     fun suggestedCsvFileName(): String = backup.suggestedCsvFileName()
+
+    fun suggestedPdfFileName(): String {
+        val active = cachedSemester ?: Semester.of(settings.current.calendar)
+        return SemesterRecordRenderer.suggestedFileName(active, clock())
+    }
 
     private fun export(target: Uri, task: BackupTask, text: suspend () -> String) {
         if (_state.value.busy) return
@@ -341,6 +397,8 @@ class BackupViewModel(
                     settings = app.settings,
                     androidBackup = app.androidBackup,
                     appReset = app.appReset,
+                    rollover = app.rollover,
+                    semesters = app.semesters,
                     appScope = app.appScope,
                 )
             }

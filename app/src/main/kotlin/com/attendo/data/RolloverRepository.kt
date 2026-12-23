@@ -156,7 +156,9 @@ class RolloverRepository(
 
                 else -> existing
             }
-            courseDao.adoptOrphans(adopted.id, now().toEpochMilli())
+            if (hasTrackedData) {
+                courseDao.adoptOrphans(adopted.id, now().toEpochMilli())
+            }
             adopted
         }
 
@@ -164,9 +166,22 @@ class RolloverRepository(
         // explicit dates were configured yet) so Settings, Dashboard, and Seed use them verbatim
         // instead of falling back to AcademicCalendar.DEFAULT_2026_27.
         if (!hasTrackedData || !settings.hasExplicitTermDates) {
-            settings.setTermDates(established.startDate, established.endDate, notifyWrite = false)
+            syncFreshTermDates(established)
         }
         return established
+    }
+
+    /**
+     * Ensures [SettingsStore] holds [target]'s start/end dates verbatim on a fresh install
+     * without touching Room. Safe and idempotent to call from reactive collectors.
+     */
+    fun syncFreshTermDates(target: Semester) {
+        val currentCalendar = settings.current.calendar
+        val datesDiffer = currentCalendar.termStart != target.startDate ||
+            currentCalendar.termEnd != target.endDate
+        if (datesDiffer || !settings.hasExplicitTermDates) {
+            settings.setTermDates(target.startDate, target.endDate, notifyWrite = false)
+        }
     }
 
     // ---- the read-only record ------------------------------------------------

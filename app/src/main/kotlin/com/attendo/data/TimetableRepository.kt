@@ -150,7 +150,7 @@ class TimetableRepository(
                 val decoded = TimetableBundleCodec.decodeAndVerify(
                     rawJson = response.body,
                     publicKeySpkiBase64 = publicKeySpki,
-                    minSequence = current.sequence,
+                    minSequence = BUNDLED_SEQUENCE,
                 )
                 val bundle = when (decoded) {
                     is TimetableBundleResult.Valid -> decoded.bundle

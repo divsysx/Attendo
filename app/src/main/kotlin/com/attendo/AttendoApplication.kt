@@ -380,6 +380,7 @@ class AppContainer(context: Context) {
             timetables = timetable,
             settings = settings,
             semesters = semesters,
+            rollover = rollover,
             pullBeforeMigration = { attendanceSync?.pullBeforeMigration() },
         )
     }

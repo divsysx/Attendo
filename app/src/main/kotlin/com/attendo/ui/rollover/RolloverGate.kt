@@ -158,13 +158,13 @@ private fun RolloverChoice(
             Spacer(Modifier.height(4.dp))
 
             AttendoSecondaryButton(onClick = onExportPdf, modifier = Modifier.fillMaxWidth()) {
-                Text("Export semester record")
+                Text("Export semester record (PDF)")
             }
             AttendoSecondaryButton(onClick = onExportCsv, modifier = Modifier.fillMaxWidth()) {
-                Text("Export attendance CSV")
+                Text("Export attendance (CSV)")
             }
             AttendoSecondaryButton(onClick = onExportBackup, modifier = Modifier.fillMaxWidth()) {
-                Text("Export full backup")
+                Text("Export full backup (JSON)")
             }
             AttendoPrimaryButton(
                 onClick = { confirming = true },

@@ -123,6 +123,7 @@ import java.time.LocalDate
 fun DayReviewScreen(
     date: LocalDate,
     onBack: () -> Unit,
+    onOpenCourse: (Long) -> Unit = {},
     viewModel: DayReviewViewModel = viewModel(
         factory = DayReviewViewModel.factory(date),
     ),
@@ -172,6 +173,7 @@ fun DayReviewScreen(
                 state = state,
                 listState = listState,
                 viewModel = viewModel,
+                onOpenCourse = onOpenCourse,
                 onDialog = openDialog,
             )
         }
@@ -191,6 +193,7 @@ private fun DayContent(
     state: DayReviewUiState,
     listState: LazyListState,
     viewModel: DayReviewViewModel,
+    onOpenCourse: (Long) -> Unit,
     onDialog: (DayDialog) -> Unit,
 ) {
     LazyColumn(
@@ -216,6 +219,7 @@ private fun DayContent(
                 code = state.codeOf(row.courseId),
                 name = state.nameOf(row.courseId),
                 isFuture = state.isFuture,
+                onOpenCourse = { onOpenCourse(row.courseId) },
                 onToggleUnit = { index -> viewModel.toggleUnit(row, index) },
                 onApprove = { viewModel.approve(row) },
                 onAbsent = { viewModel.markAbsent(row) },
@@ -474,6 +478,7 @@ internal fun SessionCard(
     code: String,
     name: String,
     isFuture: Boolean,
+    onOpenCourse: () -> Unit = {},
     onToggleUnit: (Int) -> Unit,
     onApprove: () -> Unit,
     onAbsent: () -> Unit,
@@ -530,54 +535,71 @@ internal fun SessionCard(
                 )
 
                 Column(modifier = Modifier.weight(1f)) {
-                    // Row 1: monospace code + KindTag + status pill + overflow menu
+                    // Header block: tappable course code + name opens CourseDetailScreen,
+                    // kept cleanly separate from overflow menu, Split, unit pills, and action bar.
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalAlignment = Alignment.Top,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(
+                                    role = Role.Button,
+                                    onClickLabel = "Open course details for $code",
+                                    onClick = onOpenCourse,
+                                )
+                                .padding(vertical = 2.dp),
                         ) {
-                            Text(
-                                text = code,
-                                style = CodeRailStyle.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                            )
-                            KindTag(row.kind)
-                        }
-                        StatusPill(mark = mark, label = row.statusLabel())
-                        Box {
-                            IconButton(
-                                onClick = { menuOpen = true },
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.MoreVert,
-                                    contentDescription = "More actions for $code",
+                                Text(
+                                    text = code,
+                                    style = CodeRailStyle.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                )
+                                KindTag(row.kind)
+                            }
+                            Spacer(Modifier.height(2.dp))
+                            // Row 2: full course name spanning available width (up to 3 lines, no clip)
+                            Text(
+                                text = name,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 3,
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            StatusPill(mark = mark, label = row.statusLabel())
+                            Box {
+                                IconButton(
+                                    onClick = { menuOpen = true },
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.MoreVert,
+                                        contentDescription = "More actions for $code",
+                                    )
+                                }
+                                SessionMenu(
+                                    expanded = menuOpen,
+                                    row = row,
+                                    cancelled = cancelled,
+                                    onDismiss = { menuOpen = false },
+                                    onDialog = onDialog,
+                                    onReopen = onReopen,
+                                    onDelete = onDelete,
                                 )
                             }
-                            SessionMenu(
-                                expanded = menuOpen,
-                                row = row,
-                                cancelled = cancelled,
-                                onDismiss = { menuOpen = false },
-                                onDialog = onDialog,
-                                onReopen = onReopen,
-                                onDelete = onDelete,
-                            )
                         }
                     }
-
-                    // Row 2: full course name spanning full available width (up to 3 lines, no clip)
-                    Text(
-                        text = name,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 3,
-                    )
 
                     Spacer(Modifier.height(4.dp))
 

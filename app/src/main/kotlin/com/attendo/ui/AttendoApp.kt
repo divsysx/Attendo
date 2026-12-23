@@ -150,6 +150,7 @@ fun AttendoApp() {
                 DayReviewScreen(
                     date = date,
                     onBack = navController::popBackStack,
+                    onOpenCourse = { id -> navController.navigate(Routes.course(id)) },
                 )
             }
 

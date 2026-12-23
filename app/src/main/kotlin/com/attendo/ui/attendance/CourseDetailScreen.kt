@@ -208,6 +208,15 @@ private fun CourseDetailContent(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    state.instructorsLabel?.let { names ->
+                        Spacer(Modifier.height(6.dp))
+                        val prefix = if (state.instructors.size > 1) "Instructors" else "Instructor"
+                        Text(
+                            text = "$prefix: $names",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     if (stats.sessionsAwaitingReview > 0) {
                         Spacer(Modifier.height(6.dp))
                         Text(

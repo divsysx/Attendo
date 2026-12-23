@@ -45,6 +45,7 @@ class TimetableMigrator(
     private val timetables: TimetableRepository,
     private val settings: SettingsStore,
     private val semesters: SemesterRepository? = null,
+    private val rollover: RolloverRepository? = null,
     private val pullBeforeMigration: suspend () -> Unit = {},
     private val clock: () -> LocalDate = LocalDate::now,
 ) {
@@ -110,18 +111,23 @@ class TimetableMigrator(
         if (timetable.sequence <= lastApplied) return@withLock null
 
         // New-semester OTA guard: never auto-wipe or run mid-semester slot migration against
-        // courses from a previous (year, type) term. RolloverGate owns the transition.
+        // courses from a previous (year, type) term. RolloverGate owns the transition when
+        // tracked data exists.
         val currentSemester = semesters?.currentSemester()
         val bundleTerm = timetable.termHint?.toSemester()
         val existingCourses = attendance.courses.first()
         val existingSessions = attendance.sessions.first()
         val hasTrackedData = existingCourses.isNotEmpty() || existingSessions.isNotEmpty()
-        if (currentSemester != null && bundleTerm != null && !currentSemester.isSameTermAs(bundleTerm)) {
+        if (hasTrackedData && currentSemester != null && bundleTerm != null && !currentSemester.isSameTermAs(bundleTerm)) {
             return@withLock null
         }
 
-        // Fresh install with zero tracked data: stamp the active edition silently with no banner.
+        // Fresh install with zero tracked data: adopt the active bundle's termHint verbatim
+        // into both Room and SettingsStore and stamp the sequence silently with no banner.
         if (!hasTrackedData) {
+            if (bundleTerm != null) {
+                runCatching { rollover?.establishSilently(bundleTerm) }
+            }
             prefs.edit()
                 .putInt(KEY_SEQUENCE, timetable.sequence)
                 .putString(KEY_REVISION, timetable.revision)
@@ -130,7 +136,7 @@ class TimetableMigrator(
         }
 
         val currentSettings = settings.current
-        val section = currentSettings.section?.trim()?.takeIf { it.isNotEmpty() } ?: return@withLock null
+        val section = currentSettings.section?.trim()?.takeIf { it.isNotEmpty() }
 
         // Pull latest cloud state first when signed into a linked GitHub account so multiple
         // devices do not race duplicate pattern migrations.
@@ -142,43 +148,47 @@ class TimetableMigrator(
         val effectiveFrom = applicableCutovers.lastOrNull()?.effectiveFrom ?: clock()
         val renames = TimetableMigration.composeRenames(applicableCutovers)
 
-        val plan = TimetableMigration.plan(
-            courses = attendance.courses.first(),
-            patterns = attendance.patterns.first(),
-            incoming = SectionSeeder.plan(
-                bookings = timetable.bookings,
-                section = section,
-                termStart = effectiveFrom,
-                batch = currentSettings.batch,
-                subjects = timetable.subjects,
-                defaultTarget = currentSettings.courseTarget,
-                stemExceptions = timetable.stemExceptions,
-            ).proposals,
-            effectiveFrom = effectiveFrom,
-            renames = renames,
-        )
+        val plan = if (section != null) {
+            TimetableMigration.plan(
+                courses = attendance.courses.first(),
+                patterns = attendance.patterns.first(),
+                incoming = SectionSeeder.plan(
+                    bookings = timetable.bookings,
+                    section = section,
+                    termStart = effectiveFrom,
+                    batch = currentSettings.batch,
+                    subjects = timetable.subjects,
+                    defaultTarget = currentSettings.courseTarget,
+                    stemExceptions = timetable.stemExceptions,
+                ).proposals,
+                effectiveFrom = effectiveFrom,
+                renames = renames,
+            )
+        } else {
+            MigrationPlan(effectiveFrom = effectiveFrom)
+        }
 
-        attendance.applyTimetableMigration(plan)
-        val effectiveCalendar = settings.current.effectiveCalendar(timetable.recurringSaturdaySections)
-        attendance.syncSessions(effectiveCalendar, clock())
+        if (!plan.isEmpty) {
+            attendance.applyTimetableMigration(plan)
+            val effectiveCalendar = settings.current.effectiveCalendar(timetable.recurringSaturdaySections)
+            attendance.syncSessions(effectiveCalendar, clock())
+        }
 
         prefs.edit()
             .putInt(KEY_SEQUENCE, timetable.sequence)
             .putString(KEY_REVISION, timetable.revision)
             .apply()
 
-        if (!plan.isEmpty) {
-            val slotsMoved = maxOf(plan.addedCount, plan.retiredCount)
-            if (timetable.sequence > prefs.getInt(KEY_DISMISSED_NOTICE_SEQUENCE, 0)) {
-                val notice = TimetableMigrationNotice(
-                    sequence = timetable.sequence,
-                    effectiveFrom = plan.effectiveFrom,
-                    slotsMoved = slotsMoved,
-                    renamedCount = plan.renamedCount,
-                )
-                persistPendingNotice(notice)
-                _migrationNotice.value = notice
-            }
+        val slotsMoved = maxOf(plan.addedCount, plan.retiredCount)
+        if (timetable.sequence > prefs.getInt(KEY_DISMISSED_NOTICE_SEQUENCE, 0)) {
+            val notice = TimetableMigrationNotice(
+                sequence = timetable.sequence,
+                effectiveFrom = plan.effectiveFrom,
+                slotsMoved = slotsMoved,
+                renamedCount = plan.renamedCount,
+            )
+            persistPendingNotice(notice)
+            _migrationNotice.value = notice
         }
 
         plan

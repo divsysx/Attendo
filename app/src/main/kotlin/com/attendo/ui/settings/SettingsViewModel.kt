@@ -370,7 +370,7 @@ class SettingsViewModel(
             timetableCheck.value = TimetableCheckState(checking = true, status = "Checking…")
             val status = when (val result = timetables.refreshIfDue(force = true)) {
                 is TimetableRefreshResult.Updated -> "Updated to ${result.revision}"
-                TimetableRefreshResult.UpToDate, TimetableRefreshResult.Skipped -> "Up to date"
+                TimetableRefreshResult.UpToDate, TimetableRefreshResult.Skipped -> "Timetable is up to date"
                 TimetableRefreshResult.Failed -> "Couldn't check"
             }
             timetableCheck.value = TimetableCheckState(checking = false, status = status)

@@ -45,6 +45,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.attendo.core.backup.AttendanceCsv
 import com.attendo.core.backup.BackupCodec
 import com.attendo.core.backup.BackupSummary
+import com.attendo.core.rollover.SemesterRecordRenderer
 import com.attendo.ui.components.AttendoPrimaryButton
 import com.attendo.ui.components.AttendoSecondaryButton
 import com.attendo.ui.components.AttendoTopBar
@@ -168,6 +169,10 @@ fun BackupScreen(
         ActivityResultContracts.CreateDocument(AttendanceCsv.MIME_TYPE),
     ) { target -> if (target != null) viewModel.exportCsv(target) }
 
+    val savePdf = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(SemesterRecordRenderer.MIME_TYPE),
+    ) { target -> if (target != null) viewModel.exportPdf(target) }
+
     val openBackup = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { source -> if (source != null) viewModel.preview(source) }
@@ -195,6 +200,7 @@ fun BackupScreen(
                 listState = listState,
                 onExportBackup = { saveBackup.launch(viewModel.suggestedBackupFileName()) },
                 onImportBackup = { openBackup.launch(IMPORT_MIME_TYPES) },
+                onExportPdf = { savePdf.launch(viewModel.suggestedPdfFileName()) },
                 onExportCsv = { saveCsv.launch(viewModel.suggestedCsvFileName()) },
                 onUndo = viewModel::undoLastRestore,
                 onAndroidBackupChecked = { checked ->
@@ -285,6 +291,7 @@ private fun BackupContent(
     listState: LazyListState,
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
+    onExportPdf: () -> Unit,
     onExportCsv: () -> Unit,
     onUndo: () -> Unit,
     onAndroidBackupChecked: (Boolean) -> Unit,
@@ -349,10 +356,10 @@ private fun BackupContent(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     AttendoPrimaryButton(onClick = onExportBackup, modifier = Modifier.fillMaxWidth()) {
-                        Text("Export backup")
+                        Text("Export backup (JSON)")
                     }
                     AttendoSecondaryButton(onClick = onImportBackup, modifier = Modifier.fillMaxWidth()) {
-                        Text("Import backup")
+                        Text("Import backup (JSON)")
                     }
                 }
             }
@@ -360,21 +367,28 @@ private fun BackupContent(
 
         item {
             SectionHeaderWithInfo(
-                title = "Spreadsheet",
-                explanation = "Each class is one row: date, course, kind, hours planned, hours " +
+                title = "Records & spreadsheet",
+                explanation = "PDF saves a formatted summary of the active semester suitable for " +
+                    "printing or archiving.\n\n" +
+                    "CSV writes each class as one row: date, course, kind, hours planned, hours " +
                     "attended, status, and more. Use it in a spreadsheet, or hand it to " +
-                    "anyone who wants to check the record. It cannot be imported back: " +
-                    "flattening a semester into " +
-                    "rows loses which slot generated a class and which cancelled class a " +
-                    "moved one replaced, and a restore that guesses at those is worse " +
-                    "than no restore.",
+                    "anyone who wants to check the record. Neither format can be imported back: " +
+                    "flattening a semester into a report or rows loses which slot generated a " +
+                    "class and which cancelled class a moved one replaced, and a restore that " +
+                    "guesses at those is worse than no restore.",
             )
         }
         item {
             GroupedTonalCard {
-                Column(modifier = Modifier.padding(16.dp)) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AttendoSecondaryButton(onClick = onExportPdf, modifier = Modifier.fillMaxWidth()) {
+                        Text("Export semester record (PDF)")
+                    }
                     AttendoSecondaryButton(onClick = onExportCsv, modifier = Modifier.fillMaxWidth()) {
-                        Text("Export attendance CSV")
+                        Text("Export attendance (CSV)")
                     }
                 }
             }
@@ -665,6 +679,7 @@ private val BackupTask.label: String
     get() = when (this) {
         BackupTask.EXPORTING -> "Writing your backup…"
         BackupTask.WRITING_CSV -> "Writing the spreadsheet…"
+        BackupTask.WRITING_PDF -> "Writing the semester record…"
         BackupTask.READING -> "Checking the file…"
         BackupTask.RESTORING -> "Restoring… Do not close Attendo."
         BackupTask.UNDOING -> "Putting your previous data back…"
