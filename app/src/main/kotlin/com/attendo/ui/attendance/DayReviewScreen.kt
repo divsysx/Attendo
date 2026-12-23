@@ -685,57 +685,51 @@ internal fun SessionCard(
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
-
-            // Full-width bottom control bar — spans full card width so labels never truncate
-            when {
-                isFuture -> {
-                    Text(
-                        text = "Still to come. Mark it once the day is over.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-
-                cancelled -> {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TextButton(onClick = onReopen) {
-                            Text("Reopen", maxLines = 1, softWrap = false)
+            // Full-width bottom control bar — spans full card width so labels never truncate.
+            // Future days display their single upcoming-day notice inside DaySummaryCard above.
+            if (!isFuture) {
+                Spacer(Modifier.height(10.dp))
+                when {
+                    cancelled -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TextButton(onClick = onReopen) {
+                                Text("Reopen", maxLines = 1, softWrap = false)
+                            }
                         }
                     }
-                }
 
-                awaiting -> {
-                    SegmentedSessionBar(
-                        presentLabel = presentLabel,
-                        onPresent = {
-                            if (!reducedMotion) {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            }
-                            onApprove()
-                        },
-                        onAbsent = {
-                            if (!reducedMotion) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            }
-                            onAbsent()
-                        },
-                        onCancel = onCancel,
-                    )
-                }
+                    awaiting -> {
+                        SegmentedSessionBar(
+                            presentLabel = presentLabel,
+                            onPresent = {
+                                if (!reducedMotion) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                }
+                                onApprove()
+                            },
+                            onAbsent = {
+                                if (!reducedMotion) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                onAbsent()
+                            },
+                            onCancel = onCancel,
+                        )
+                    }
 
-                else -> {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TextButton(onClick = onReopen) {
-                            Text("Unmark", maxLines = 1, softWrap = false)
+                    else -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TextButton(onClick = onReopen) {
+                                Text("Unmark", maxLines = 1, softWrap = false)
+                            }
                         }
                     }
                 }

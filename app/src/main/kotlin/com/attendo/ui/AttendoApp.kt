@@ -203,6 +203,7 @@ fun AttendoApp() {
                     onOpenTargets = { navController.navigate(Routes.TARGETS) },
                     onOpenHolidays = { navController.navigate(Routes.HOLIDAYS) },
                     onOpenWorkingSaturdays = { navController.navigate(Routes.WORKING_SATURDAYS) },
+                    onOpenRollover = rolloverViewModel::openPendingRollover,
                 )
             }
 

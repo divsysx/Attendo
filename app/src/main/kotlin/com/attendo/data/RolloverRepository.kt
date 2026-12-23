@@ -110,16 +110,63 @@ class RolloverRepository(
      * existed: it is a no-op when there are no orphans, and the one place a course written by the
      * seeder or editor without a semester id is taken into the term it was actually taught in.
      */
-    suspend fun establishSilently(bundled: Semester): Semester = database.withTransaction {
-        val existing = semesterDao.current()?.toModel()
-        val established = if (existing != null && existing.isSameTermAs(bundled)) {
-            existing
-        } else {
-            val id = semesterDao.insert(bundled.copy(id = 0L, archived = false).toEntity().owed(now()))
-            bundled.copy(id = id, archived = false)
+    suspend fun establishSilently(bundled: Semester): Semester {
+        var hasTrackedData = false
+        val established = database.withTransaction {
+            hasTrackedData = courseDao.all().isNotEmpty() || sessionDao.all().isNotEmpty()
+            val existingEntity = semesterDao.current()
+            val existing = existingEntity?.toModel()
+            val adopted = when {
+                existing == null -> {
+                    val id = semesterDao.insert(
+                        bundled.copy(id = 0L, archived = false).toEntity().owed(now()),
+                    )
+                    bundled.copy(id = id, archived = false)
+                }
+
+                existing.isSameTermAs(bundled) -> {
+                    if (!hasTrackedData &&
+                        (existing.startDate != bundled.startDate || existing.endDate != bundled.endDate)
+                    ) {
+                        val updated = existingEntity.copy(
+                            startDate = bundled.startDate,
+                            endDate = bundled.endDate,
+                            archived = false,
+                        ).owed(now())
+                        semesterDao.update(updated)
+                        updated.toModel()
+                    } else {
+                        existing
+                    }
+                }
+
+                !hasTrackedData -> {
+                    // Fresh install with zero courses and zero sessions: replace the empty
+                    // placeholder semester row with the active bundle's termHint verbatim.
+                    attendance.recordRemoval(
+                        AttendanceSyncStore.DeletedRows(semesters = semesterDao.all()),
+                        now(),
+                    )
+                    semesterDao.deleteAll()
+                    val id = semesterDao.insert(
+                        bundled.copy(id = 0L, archived = false).toEntity().owed(now()),
+                    )
+                    bundled.copy(id = id, archived = false)
+                }
+
+                else -> existing
+            }
+            courseDao.adoptOrphans(adopted.id, now().toEpochMilli())
+            adopted
         }
-        courseDao.adoptOrphans(established.id, now().toEpochMilli())
-        established
+
+        // Sync active termHint start/end dates into SettingsStore on fresh installs (or when no
+        // explicit dates were configured yet) so Settings, Dashboard, and Seed use them verbatim
+        // instead of falling back to AcademicCalendar.DEFAULT_2026_27.
+        if (!hasTrackedData || !settings.hasExplicitTermDates) {
+            settings.setTermDates(established.startDate, established.endDate, notifyWrite = false)
+        }
+        return established
     }
 
     // ---- the read-only record ------------------------------------------------

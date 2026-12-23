@@ -49,18 +49,27 @@ sealed interface RolloverDecision {
 /**
  * Decides what to do about a semester change.
  *
- * Comparison is on identity ([Semester.isSameTermAs]: year + type), never on dates. The student
- * may have corrected their term dates, and a semester whose end date was fixed in March is still
- * the semester it was in July — that is the whole reason [Semester.isSameTermAs] ignores dates.
- * Detecting a rollover on dates would re-prompt every time a date is edited.
+ * Comparison is on identity ([Semester.isSameTermAs]: year + type), never on dates, once the
+ * student has tracked data ([hasTrackedData] == true). The student may have corrected their term
+ * dates, and a semester whose end date was fixed in March is still the semester it was in July —
+ * that is the whole reason [Semester.isSameTermAs] ignores dates. Detecting a rollover on dates
+ * would re-prompt every time a date is edited.
  *
- * Detection is driven by the *bundled* calendar (a compile-time constant), not by the student's
- * customised term dates and not by the app version. Comparing versions would break the moment a
- * student skips an update; comparing the bundled semester to the stored one is correct for as
- * long as the bundled calendar tracks the real academic calendar.
+ * On a fresh install with zero courses and zero sessions ([hasTrackedData] == false), there is
+ * nothing to export or lose, so any mismatch in term identity or dates resolves to
+ * [RolloverDecision.EstablishSilently] and adopts the latest bundle's `termHint` verbatim.
  */
-fun detectRollover(current: Semester?, bundled: Semester): RolloverDecision = when {
+fun detectRollover(
+    current: Semester?,
+    bundled: Semester,
+    hasTrackedData: Boolean = true,
+): RolloverDecision = when {
     current == null -> RolloverDecision.EstablishSilently
+    !hasTrackedData && (
+        !current.isSameTermAs(bundled) ||
+            current.startDate != bundled.startDate ||
+            current.endDate != bundled.endDate
+        ) -> RolloverDecision.EstablishSilently
     current.isSameTermAs(bundled) -> RolloverDecision.None
     else -> RolloverDecision.RolloverRequired(current, bundled)
 }

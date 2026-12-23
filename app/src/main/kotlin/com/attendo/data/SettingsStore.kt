@@ -115,17 +115,22 @@ class SettingsStore(
         _postTermCsvPromptDismissedKey.value = readDismissedPromptKey()
     }
 
+    /** True once explicit term start and end dates have been written to preferences. */
+    val hasExplicitTermDates: Boolean
+        get() = prefs.contains(KEY_TERM_START) && prefs.contains(KEY_TERM_END)
+
     fun setOverallTarget(target: Percent) = edit { putInt(KEY_OVERALL_TARGET, target.basisPoints) }
 
     fun setCourseTarget(target: Percent) = edit { putInt(KEY_COURSE_TARGET, target.basisPoints) }
 
-    fun setTermDates(start: LocalDate, end: LocalDate) = edit {
-        // Stored in the order given; AcademicCalendar rejects an end before its start, so
-        // a reversed pair is corrected here rather than crashing on the next read.
-        val (from, to) = if (end.isBefore(start)) end to start else start to end
-        putString(KEY_TERM_START, from.toString())
-        putString(KEY_TERM_END, to.toString())
-    }
+    fun setTermDates(start: LocalDate, end: LocalDate, notifyWrite: Boolean = true) =
+        edit(notifyWrite = notifyWrite) {
+            // Stored in the order given; AcademicCalendar rejects an end before its start, so
+            // a reversed pair is corrected here rather than crashing on the next read.
+            val (from, to) = if (end.isBefore(start)) end to start else start to end
+            putString(KEY_TERM_START, from.toString())
+            putString(KEY_TERM_END, to.toString())
+        }
 
     fun setHolidays(dates: Set<LocalDate>) = edit { putString(KEY_HOLIDAYS, joinDates(dates)) }
 

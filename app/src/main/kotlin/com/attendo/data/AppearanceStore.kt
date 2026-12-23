@@ -35,13 +35,13 @@ enum class ThemePreference {
 
 /** What the app should look like, as one value the whole UI follows. */
 data class Appearance(
-    val theme: ThemePreference = ThemePreference.SYSTEM,
+    val theme: ThemePreference = ThemePreference.DARK,
     /**
      * Whether to ask Android for wallpaper-derived colours on devices that offer them
-     * (Android 12+). Unsupported devices fall back to Attendo's own palette whatever this
-     * says — the switch is a preference, not a promise.
+     * (Android 12+). Off by default so fresh installs preserve Attendo's Obsidian Ink identity
+     * unless explicitly opted in.
      */
-    val dynamicColors: Boolean = true,
+    val dynamicColors: Boolean = false,
     /**
      * Whether passive educational prose in Settings and sub-pages starts expanded by default.
      * Off by default so repeat users see crisp Title + 1-line state + `ⓘ` disclosure triggers.
@@ -83,12 +83,12 @@ class AppearanceStore(context: Context) {
         _appearance.value = read()
     }
 
-    /** An unrecognised theme name reads as System default: the setting must never crash. */
+    /** An unrecognised theme name reads as Dark: the setting must never crash. */
     private fun read(): Appearance = Appearance(
         theme = prefs.getString(KEY_THEME, null)
             ?.let { name -> ThemePreference.entries.firstOrNull { it.name == name } }
-            ?: ThemePreference.SYSTEM,
-        dynamicColors = prefs.getBoolean(KEY_DYNAMIC_COLORS, true),
+            ?: ThemePreference.DARK,
+        dynamicColors = prefs.getBoolean(KEY_DYNAMIC_COLORS, false),
         showDetailedExplanations = prefs.getBoolean(KEY_SHOW_DETAILED_EXPLANATIONS, false),
     )
 

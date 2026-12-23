@@ -11,6 +11,9 @@ import com.attendo.core.model.AttendanceBasis
 import com.attendo.core.model.AttendanceStart
 import com.attendo.core.model.Percent
 import com.attendo.core.model.RecurringSaturdays
+import com.attendo.core.model.Semester
+import com.attendo.core.rollover.RolloverDecision
+import com.attendo.core.rollover.detectRollover
 import com.attendo.core.update.UpdateCheckOutcome
 import com.attendo.core.update.UpdateManifest
 import com.attendo.data.AppSettings
@@ -18,6 +21,7 @@ import com.attendo.data.Appearance
 import com.attendo.data.AppearanceStore
 import com.attendo.data.AppVersion
 import com.attendo.data.AttendanceRepository
+import com.attendo.data.SemesterRepository
 import com.attendo.data.SettingsStore
 import com.attendo.data.TimetableRefreshResult
 import com.attendo.data.TimetableRepository
@@ -56,6 +60,8 @@ data class SettingsUiState(
     val timetableChecking: Boolean = false,
     val timetableCheckStatus: String? = null,
     val recurringSaturdaySections: Set<String>? = null,
+    /** Non-null when a newer semester OTA bundle is pending and can be opened from Settings. */
+    val pendingRollover: RolloverDecision.RolloverRequired? = null,
 ) {
     val calendar: AcademicCalendar get() = settings.calendar
 
@@ -153,8 +159,11 @@ class SettingsViewModel(
     private val version: AppVersion,
     private val updates: UpdateManager? = null,
     private val appearanceStore: AppearanceStore,
+    private val semesters: SemesterRepository? = null,
     private val clock: () -> LocalDate = LocalDate::now,
 ) : ViewModel() {
+
+    private val defaultBundledSemester: Semester = Semester.of(AcademicCalendar.DEFAULT_2026_27)
 
     private val updatePanel = MutableStateFlow(UpdatePanel(supported = updates?.supported == true))
     private val timetableCheck = MutableStateFlow(TimetableCheckState())
@@ -174,7 +183,11 @@ class SettingsViewModel(
         viewModelScope.launch { timetables.ensureLoaded() }
     }
 
-    private val panels = combine(updatePanel, timetableCheck) { u, t -> u to t }
+    private val panels = combine(
+        updatePanel,
+        timetableCheck,
+        semesters?.current ?: MutableStateFlow<Semester?>(null).asStateFlow(),
+    ) { u, t, sem -> Triple(u, t, sem) }
 
     val state: StateFlow<SettingsUiState> = combine(
         settings.settings,
@@ -182,9 +195,16 @@ class SettingsViewModel(
         attendance.courses,
         attendance.sessions,
         panels,
-    ) { appSettings, loadedTimetable, courses, sessions, (panel, ttCheck) ->
+    ) { appSettings, loadedTimetable, courses, sessions, (panel, ttCheck, currentSemester) ->
         val today = clock()
         val effective = appSettings.effectiveCalendar(loadedTimetable.recurringSaturdaySections)
+        val pendingRollover = if (loadedTimetable.isLoaded) {
+            val targetSemester = loadedTimetable.termHint?.toSemester() ?: defaultBundledSemester
+            val hasTrackedData = courses.isNotEmpty() || sessions.isNotEmpty()
+            detectRollover(currentSemester, targetSemester, hasTrackedData) as? RolloverDecision.RolloverRequired
+        } else {
+            null
+        }
         SettingsUiState(
             loaded = true,
             settings = appSettings,
@@ -203,6 +223,7 @@ class SettingsViewModel(
             timetableChecking = ttCheck.checking,
             timetableCheckStatus = ttCheck.status,
             recurringSaturdaySections = loadedTimetable.recurringSaturdaySections,
+            pendingRollover = pendingRollover,
         )
     }
         .flowOn(Dispatchers.Default)
@@ -374,12 +395,13 @@ class SettingsViewModel(
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 SettingsViewModel(
-                    container.attendance,
-                    container.settings,
-                    container.timetable,
-                    container.version,
-                    container.updates,
-                    container.appearance,
+                    attendance = container.attendance,
+                    settings = container.settings,
+                    timetables = container.timetable,
+                    version = container.version,
+                    updates = container.updates,
+                    appearanceStore = container.appearance,
+                    semesters = container.semesters,
                 )
             }
         }

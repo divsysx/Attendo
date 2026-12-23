@@ -193,6 +193,40 @@ class RolloverDecisionTest {
         assertNull(null.asDecisionCurrent(bundled))
     }
 
+    @Test
+    fun `fresh install with zero tracked data silently adopts a different term instead of requiring rollover`() {
+        val evenBundled = Semester(
+            year = 2027,
+            type = SemesterType.EVEN,
+            startDate = LocalDate.of(2027, 1, 5),
+            endDate = LocalDate.of(2027, 5, 15),
+        )
+
+        val decision = detectRollover(
+            current = bundled,
+            bundled = evenBundled,
+            hasTrackedData = false,
+        )
+
+        assertEquals(RolloverDecision.EstablishSilently, decision)
+    }
+
+    @Test
+    fun `fresh install with zero tracked data silently adopts updated term dates for the same term`() {
+        val updatedSameTerm = bundled.copy(
+            startDate = LocalDate.of(2026, 8, 3),
+            endDate = LocalDate.of(2026, 11, 27),
+        )
+
+        val decision = detectRollover(
+            current = bundled,
+            bundled = updatedSameTerm,
+            hasTrackedData = false,
+        )
+
+        assertEquals(RolloverDecision.EstablishSilently, decision)
+    }
+
     // ---- helpers --------------------------------------------------------------
 
     private fun Semester.assertIsRolloverTo(

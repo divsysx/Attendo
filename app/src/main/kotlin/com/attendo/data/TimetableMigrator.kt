@@ -113,7 +113,19 @@ class TimetableMigrator(
         // courses from a previous (year, type) term. RolloverGate owns the transition.
         val currentSemester = semesters?.currentSemester()
         val bundleTerm = timetable.termHint?.toSemester()
+        val existingCourses = attendance.courses.first()
+        val existingSessions = attendance.sessions.first()
+        val hasTrackedData = existingCourses.isNotEmpty() || existingSessions.isNotEmpty()
         if (currentSemester != null && bundleTerm != null && !currentSemester.isSameTermAs(bundleTerm)) {
+            return@withLock null
+        }
+
+        // Fresh install with zero tracked data: stamp the active edition silently with no banner.
+        if (!hasTrackedData) {
+            prefs.edit()
+                .putInt(KEY_SEQUENCE, timetable.sequence)
+                .putString(KEY_REVISION, timetable.revision)
+                .apply()
             return@withLock null
         }
 

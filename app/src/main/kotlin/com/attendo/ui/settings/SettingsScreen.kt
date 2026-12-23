@@ -92,6 +92,7 @@ fun SettingsScreen(
     onOpenTargets: () -> Unit,
     onOpenHolidays: () -> Unit,
     onOpenWorkingSaturdays: () -> Unit,
+    onOpenRollover: () -> Unit = {},
     viewModel: SettingsViewModel = viewModel(factory = SettingsViewModel.Factory),
     accountViewModel: AccountViewModel = viewModel(factory = AccountViewModel.Factory),
 ) {
@@ -135,6 +136,7 @@ fun SettingsScreen(
                 onOpenTargets = onOpenTargets,
                 onOpenHolidays = onOpenHolidays,
                 onOpenWorkingSaturdays = onOpenWorkingSaturdays,
+                onOpenRollover = onOpenRollover,
                 onFeedback = { feedbackOpen = true },
                 onDialog = { dialog = it },
             )
@@ -192,6 +194,7 @@ private fun SettingsContent(
     onOpenTargets: () -> Unit,
     onOpenHolidays: () -> Unit,
     onOpenWorkingSaturdays: () -> Unit,
+    onOpenRollover: () -> Unit,
     onFeedback: () -> Unit,
     onDialog: (SettingsDialog) -> Unit,
 ) {
@@ -235,6 +238,13 @@ private fun SettingsContent(
         item { SectionLabel("Targets & semester", Modifier.padding(top = 4.dp)) }
         item {
             GroupedTonalCard {
+                state.pendingRollover?.let { pending ->
+                    PendingRolloverRow(
+                        targetLabel = pending.bundled.label,
+                        onClick = onOpenRollover,
+                    )
+                    InternalRowDivider()
+                }
                 SettingRow(
                     label = "Attendance Targets",
                     value = state.targetsSummary,
@@ -527,6 +537,43 @@ internal fun themeLabel(theme: ThemePreference): String = when (theme) {
     ThemePreference.SYSTEM -> "System default"
     ThemePreference.LIGHT -> "Light"
     ThemePreference.DARK -> "Dark"
+}
+
+@Composable
+private fun PendingRolloverRow(
+    targetLabel: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = "New semester available",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = targetLabel,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Text(
+            text = "Start rollover",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+        )
+    }
 }
 
 @Composable

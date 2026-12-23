@@ -171,4 +171,30 @@ class DayReviewPostTermTest {
             dialogBlock.contains("rememberSaveable(instanceKey) { mutableStateOf(\"\") }"),
         )
     }
+
+    @Test
+    fun `future day renders Still to come only in DaySummaryCard and not per SessionCard`() {
+        val source = generateSequence(java.io.File(System.getProperty("user.dir") ?: ".")) { it.parentFile }
+            .map { java.io.File(it, "app/src/main/kotlin/com/attendo/ui/attendance/DayReviewScreen.kt") }
+            .first(java.io.File::exists)
+            .readText()
+        val summaryBlock = source.substringAfter("internal fun DaySummaryCard")
+            .substringBefore("internal fun SessionCard")
+        val sessionCardBlock = source.substringAfter("internal fun SessionCard")
+            .substringBefore("private fun SessionTimeRail")
+
+        assertTrue(
+            "DaySummaryCard must render the future-day notice once",
+            summaryBlock.contains("Still to come. Mark it once the day is over."),
+        )
+        assertFalse(
+            "SessionCard must not repeat 'Still to come' on every future session",
+            sessionCardBlock.contains("Still to come"),
+        )
+        assertEquals(
+            "Expected exactly one 'Still to come' notice in DayReviewScreen.kt",
+            1,
+            Regex("Still to come").findAll(source).count(),
+        )
+    }
 }

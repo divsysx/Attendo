@@ -11,12 +11,14 @@ import com.attendo.core.model.Semester
 import com.attendo.core.rollover.RolloverDecision
 import com.attendo.core.rollover.SemesterRecordRenderer
 import com.attendo.core.rollover.detectRollover
+import com.attendo.data.AttendanceRepository
 import com.attendo.data.BackupRepository
 import com.attendo.data.DocumentStore
 import com.attendo.data.RolloverRepository
 import com.attendo.data.RolloverResult
 import com.attendo.data.SemesterRecordPdf
 import com.attendo.data.SemesterRepository
+import com.attendo.data.Timetable
 import com.attendo.data.TimetableMigrator
 import com.attendo.data.TimetableRepository
 import com.attendo.ui.container
@@ -94,6 +96,7 @@ class RolloverViewModel(
     private val documents: DocumentStore,
     private val timetables: TimetableRepository? = null,
     private val timetableMigration: TimetableMigrator? = null,
+    private val attendance: AttendanceRepository? = null,
     private val clock: () -> LocalDate = LocalDate::now,
 ) : ViewModel() {
 
@@ -106,14 +109,23 @@ class RolloverViewModel(
     private val _state = MutableStateFlow<RolloverUiState>(RolloverUiState.Idle)
     val state: StateFlow<RolloverUiState> = _state.asStateFlow()
 
+    /**
+     * Non-null whenever a new-semester rollover is still pending, even after [remindLater] hides
+     * the blocking gate. Settings observes this (or computes the same decision) so the student can
+     * re-open [RolloverGate] anytime until they actually roll over.
+     */
+    private val _pendingRollover = MutableStateFlow<RolloverDecision.RolloverRequired?>(null)
+    val pendingRollover: StateFlow<RolloverDecision.RolloverRequired?> = _pendingRollover.asStateFlow()
+
     /** Session-scoped: cleared by process death, never written to disk. See the class doc. */
     private var remindLater = false
 
     /** True once a PDF, CSV, or full backup has been written this session — softens the confirmation. */
     private var exportedThisSession = false
 
-    /** The most recent current semester, so [dismissNotice] can re-decide without re-reading. */
+    /** The most recent detection inputs, so [dismissNotice] can re-decide without re-reading. */
     private var lastCurrent: Semester? = null
+    private var lastHasTrackedData: Boolean = true
 
     init {
         viewModelScope.launch {
@@ -121,40 +133,73 @@ class RolloverViewModel(
         }
         viewModelScope.launch {
             val timetableFlow = timetables?.timetable
-                ?: MutableStateFlow(com.attendo.data.Timetable.EMPTY).asStateFlow()
-            combine(semesters.current, timetableFlow) { current, loadedTimetable ->
-                val resolvedTarget = loadedTimetable.termHint?.toSemester() ?: defaultBundled
-                val resolvedSeq = if (loadedTimetable.isLoaded) {
-                    loadedTimetable.sequence
+                ?: MutableStateFlow(Timetable.EMPTY).asStateFlow()
+            val hasTrackedDataFlow = if (attendance != null) {
+                combine(attendance.courses, attendance.sessions) { courses, sessions ->
+                    courses.isNotEmpty() || sessions.isNotEmpty()
+                }
+            } else {
+                MutableStateFlow(true).asStateFlow()
+            }
+            combine(
+                semesters.current,
+                timetableFlow,
+                hasTrackedDataFlow,
+            ) { current, loadedTimetable, hasTrackedData ->
+                DetectionInput(
+                    current = current,
+                    timetable = loadedTimetable,
+                    hasTrackedData = hasTrackedData,
+                )
+            }.collect { input ->
+                // Wait for the local/cached timetable bundle to finish loading before establishing
+                // a semester, so a fresh install with an OTA bundle on disk (seq 2/3) adopts its
+                // termHint directly instead of racing against AcademicCalendar.DEFAULT_2026_27.
+                if (timetables != null && !input.timetable.isLoaded) return@collect
+                val resolvedTarget = input.timetable.termHint?.toSemester() ?: defaultBundled
+                val resolvedSeq = if (input.timetable.isLoaded) {
+                    input.timetable.sequence
                 } else {
                     TimetableRepository.BUNDLED_SEQUENCE
                 }
-                Triple(current, resolvedTarget, resolvedSeq)
-            }.collect { (current, target, seq) ->
-                lastCurrent = current
-                targetSemester = target
-                targetSequence = seq
-                applyDecision(current, target)
+                lastCurrent = input.current
+                lastHasTrackedData = input.hasTrackedData
+                targetSemester = resolvedTarget
+                targetSequence = resolvedSeq
+                applyDecision(input.current, resolvedTarget, resolvedSeq, input.hasTrackedData)
             }
         }
     }
 
     /** Maps a detection result onto [state], honouring the session-scoped remind-later flag. */
-    private fun applyDecision(current: Semester?, target: Semester = targetSemester) {
-        when (val decision = detectRollover(current, target)) {
+    private suspend fun applyDecision(
+        current: Semester?,
+        target: Semester = targetSemester,
+        sequence: Int = targetSequence,
+        hasTrackedData: Boolean = lastHasTrackedData,
+    ) {
+        if (_state.value is RolloverUiState.Rolling || _state.value is RolloverUiState.Exporting) {
+            return
+        }
+        when (val decision = detectRollover(current, target, hasTrackedData)) {
             is RolloverDecision.EstablishSilently -> {
-                // Nothing to lose. Adopt the bundled semester without a prompt; the insert
-                // re-emits the current flow and drives state to None/Idle. Idle is also set here
-                // so the brief window before re-emission is never left showing anything.
-                viewModelScope.launch {
-                    runCatching { rollover.establishSilently(target) }
-                    _state.value = RolloverUiState.Idle
+                // Nothing to lose (no semester yet, or fresh install with zero tracked data).
+                // Adopt the active bundle's termHint verbatim without showing RolloverGate.
+                _pendingRollover.value = null
+                _state.value = RolloverUiState.Idle
+                val adopted = runCatching { rollover.establishSilently(target) }.isSuccess
+                if (adopted) {
+                    timetableMigration?.markApplied(sequence)
                 }
             }
 
-            is RolloverDecision.None -> _state.value = RolloverUiState.Idle
+            is RolloverDecision.None -> {
+                _pendingRollover.value = null
+                _state.value = RolloverUiState.Idle
+            }
 
             is RolloverDecision.RolloverRequired -> {
+                _pendingRollover.value = decision
                 _state.value = if (remindLater) {
                     RolloverUiState.Idle
                 } else {
@@ -266,6 +311,7 @@ class RolloverViewModel(
             when (val result = rollover.rolloverTo(target)) {
                 is RolloverResult.Done -> {
                     timetableMigration?.markApplied(seq)
+                    _pendingRollover.value = null
                     _state.value = RolloverUiState.Idle
                 }
 
@@ -277,10 +323,21 @@ class RolloverViewModel(
         }
     }
 
-    /** Hides the gate for this session only. Reappears on next launch if the semester still differs. */
+    /** Hides the gate for this session only. Reappears on next launch or via Settings if still pending. */
     fun remindLater() {
         remindLater = true
         _state.value = RolloverUiState.Idle
+    }
+
+    /** Re-opens [RolloverGate] from Settings when a new-semester rollover was deferred earlier. */
+    fun openPendingRollover() {
+        val pending = _pendingRollover.value ?: return
+        remindLater = false
+        _state.value = RolloverUiState.Required(
+            current = pending.current,
+            bundled = pending.bundled,
+            exportedThisSession = exportedThisSession,
+        )
     }
 
     /**
@@ -290,7 +347,11 @@ class RolloverViewModel(
      * semester on the device still differs from the bundled one, and re-running detection lands
      * back on [RolloverUiState.Required], carrying whatever was exported this session.
      */
-    fun dismissNotice() = applyDecision(lastCurrent)
+    fun dismissNotice() {
+        viewModelScope.launch {
+            applyDecision(lastCurrent, targetSemester, targetSequence, lastHasTrackedData)
+        }
+    }
 
     // ---- file names ----------------------------------------------------------
 
@@ -309,6 +370,12 @@ class RolloverViewModel(
     private fun Throwable.readable(): String =
         message?.trim()?.ifBlank { null } ?: (this::class.simpleName ?: "")
 
+    private data class DetectionInput(
+        val current: Semester?,
+        val timetable: Timetable,
+        val hasTrackedData: Boolean,
+    )
+
     companion object {
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
@@ -320,6 +387,7 @@ class RolloverViewModel(
                     documents = app.documents,
                     timetables = app.timetable,
                     timetableMigration = app.timetableMigration,
+                    attendance = app.attendance,
                 )
             }
         }

@@ -3,6 +3,9 @@ package com.attendo.ui.settings
 import com.attendo.core.backup.BackupCodec
 import com.attendo.core.model.AcademicCalendar
 import com.attendo.core.model.Percent
+import com.attendo.core.model.Semester
+import com.attendo.core.model.SemesterType
+import com.attendo.core.rollover.RolloverDecision
 import com.attendo.data.AppSettings
 import com.attendo.data.AppVersion
 import org.junit.Assert.assertEquals
@@ -214,6 +217,23 @@ class SettingsUiStateTest {
         )
 
         assertEquals("1 configured", state.workingSaturdaysSummary)
+    }
+
+    @Test
+    fun `pending rollover exposes a Settings action to reopen RolloverGate`() {
+        val current = Semester.of(TERM)
+        val bundled = Semester(
+            year = 2027,
+            type = SemesterType.EVEN,
+            startDate = LocalDate.of(2027, 1, 12),
+            endDate = LocalDate.of(2027, 5, 8),
+        )
+        val state = SettingsUiState(
+            pendingRollover = RolloverDecision.RolloverRequired(current, bundled),
+        )
+
+        assertEquals(bundled, state.pendingRollover?.bundled)
+        assertEquals("Even semester 2026–27", state.pendingRollover?.bundled?.label)
     }
 
     private companion object {

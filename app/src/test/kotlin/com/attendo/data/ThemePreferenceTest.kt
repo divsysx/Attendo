@@ -34,13 +34,12 @@ class ThemePreferenceTest {
     }
 
     @Test
-    fun `a fresh install is System default with dynamic colours on and detailed explanations off`() {
+    fun `a fresh install is Dark with dynamic colours off and detailed explanations off`() {
         val appearance = Appearance()
 
-        assertEquals(ThemePreference.SYSTEM, appearance.theme)
-        // On by default: a phone that offers wallpaper colours should show them without
-        // being asked, and one that does not falls back to Attendo's palette anyway.
-        assertTrue(appearance.dynamicColors)
+        assertEquals(ThemePreference.DARK, appearance.theme)
+        // Off by default: fresh installs launch straight into Obsidian Ink Dark Attendo.
+        assertFalse(appearance.dynamicColors)
         assertFalse(appearance.showDetailedExplanations)
     }
 
