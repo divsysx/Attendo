@@ -1,0 +1,4 @@
+node_modules/
+dist/
+public/timetables/latest.json
+*.local
