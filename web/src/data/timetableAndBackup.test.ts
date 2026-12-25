@@ -1,0 +1,312 @@
+import 'fake-indexeddb/auto';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Semester, TimetableBundleCodec } from '../core';
+import { createAttendoDb, type AttendoDb } from './db';
+import { createTimetableStore } from './timetableStore';
+import { createBackupService } from './backupService';
+
+const LATEST_BUNDLE_RAW = readFileSync(
+  resolve(process.cwd(), '../timetables/latest.json'),
+  'utf8',
+);
+
+describe('TimetableStore (ETag, H5/H6/H7, downgrade, fresh-install)', () => {
+  let db: AttendoDb;
+
+  beforeEach(async () => {
+    db = createAttendoDb(`attendo-tt-test-${crypto.randomUUID()}`);
+    await db.open();
+  });
+
+  afterEach(async () => {
+    await db.delete();
+  });
+
+  it('loads fallback bundle, verifies ECDSA P-256, caches with ETag, and respects 6h rate limit + force', async () => {
+    let now = 1_700_000_000_000;
+    const fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === '/timetables/latest.json') {
+        return new Response(LATEST_BUNDLE_RAW, { status: 200 });
+      }
+      const ifNoneMatch = (init?.headers as Record<string, string> | undefined)?.['If-None-Match'];
+      if (ifNoneMatch === '"etag-v1"') {
+        return new Response(null, { status: 304 });
+      }
+      return new Response(LATEST_BUNDLE_RAW, {
+        status: 200,
+        headers: { ETag: '"etag-v1"' },
+      });
+    });
+
+    const store = createTimetableStore({
+      db,
+      remoteUrl: 'https://cdn.example.com/timetables/latest.json',
+      fetcher: fetchMock as unknown as typeof fetch,
+      nowMs: () => now,
+    });
+
+    // First load uses bundled fallback
+    const initial = await store.load();
+    expect(initial).not.toBeNull();
+    expect(initial!.sequence).toBeGreaterThanOrEqual(1);
+
+    // Refresh fetches remote & returns UpToDate because sequence <= current.sequence
+    const r1 = await store.refreshIfDue(false);
+    expect(r1.kind).toBe('up_to_date');
+
+    // Within 6h, non-forced refresh is rate-limited (no network call)
+    const callsBefore = fetchMock.mock.calls.length;
+    now += 3 * 3600_000;
+    const r2 = await store.refreshIfDue(false);
+    expect(r2.kind).toBe('rate_limited');
+    expect(fetchMock.mock.calls.length).toBe(callsBefore);
+
+    // Forced refresh sends If-None-Match and handles 304
+    const r3 = await store.refreshIfDue(true);
+    expect(r3.kind).toBe('not_modified');
+  });
+
+  it('H5: clears stale ETag if cache is corrupt and falls back cleanly', async () => {
+    await db.timetableCache.put({
+      id: 'latest',
+      rawJson: '{corrupt-not-signed',
+      etag: '"stale-etag"',
+      sequence: 99,
+      fetchedAtMs: 1000,
+    });
+
+    const seenHeaders: Array<Record<string, string> | undefined> = [];
+    const fetchMock = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+      seenHeaders.push(init?.headers as Record<string, string> | undefined);
+      return new Response(LATEST_BUNDLE_RAW, {
+        status: 200,
+        headers: { ETag: '"fresh-etag"' },
+      });
+    });
+
+    const store = createTimetableStore({
+      db,
+      remoteUrl: 'https://cdn.example.com/timetables/latest.json',
+      fetcher: fetchMock as unknown as typeof fetch,
+      nowMs: () => 1_700_000_000_000,
+    });
+
+    const loaded = await store.load();
+    expect(loaded).not.toBeNull();
+    // Corrupt cache was cleared, so refresh does NOT send the stale ETag
+    await store.refreshIfDue(true);
+    const remoteCallHeaders = seenHeaders[seenHeaders.length - 1];
+    expect(remoteCallHeaders?.['If-None-Match']).toBeUndefined();
+  });
+
+  it('H6, C8, H7: filters effectiveForSemester, distinguishes fresh install vs rollover, and runs pullBeforeMigration', async () => {
+    const verified = await TimetableBundleCodec.decodeAndVerify(LATEST_BUNDLE_RAW);
+    expect(verified.valid).toBe(true);
+    if (!verified.valid) return;
+    const hint = verified.bundle.termHint!;
+    expect(hint).not.toBeNull();
+
+    const store = createTimetableStore({
+      db,
+      remoteUrl: 'https://cdn.example.com/timetables/latest.json',
+      fetcher: (async () => new Response(LATEST_BUNDLE_RAW, { status: 200 })) as unknown as typeof fetch,
+    });
+    await store.load();
+
+    // H6: matching term returns bundle; mismatched term returns null
+    const matchingSem = new Semester({
+      id: 1,
+      year: hint.year,
+      type: hint.type,
+      startDate: hint.startDate,
+      endDate: hint.endDate,
+      archived: false,
+    });
+    const wrongSem = new Semester({
+      id: 2,
+      year: hint.year - 1,
+      type: hint.type,
+      startDate: '2025-01-01',
+      endDate: '2025-05-01',
+      archived: true,
+    });
+    expect(store.effectiveForSemester(matchingSem)).not.toBeNull();
+    expect(store.effectiveForSemester(wrongSem)).toBeNull();
+
+    // C8: fresh install (no tracked data) -> silent adoption (null rollover prompt)
+    const freshPrompt = await store.evaluateRollover(wrongSem);
+    expect(freshPrompt).toBeNull();
+
+    // With tracked course data + newer bundle -> rollover prompt surfaces
+    await db.courses.add({
+      cloudId: null,
+      semesterId: 2,
+      name: 'Math',
+      code: 'MA101',
+      targetBasisPoints: 7500,
+      colorArgb: 0,
+      archived: false,
+      clientUpdatedAt: 1000,
+    });
+    const rolloverPrompt = await store.evaluateRollover(wrongSem);
+    expect(rolloverPrompt).not.toBeNull();
+
+    // H7: pullBeforeMigration runs before applying migrations & notice dismisses once
+    const pullBefore = vi.fn().mockResolvedValue(undefined);
+    const migResult = await store.applyMigrationsIfNeeded({
+      section: '2nd Yr CSE-A',
+      pullBeforeMigration: pullBefore,
+    });
+    expect(pullBefore).toHaveBeenCalledTimes(1);
+    expect(migResult.appliedToSequence).toBe(verified.bundle.sequence);
+    await store.dismissMigrationNotice('seq-notice-1');
+    expect(await store.isMigrationNoticeDismissed('seq-notice-1')).toBe(true);
+  });
+});
+
+describe('BackupService (v1/v2 import/export, SafetySnapshot undo, tombstones, CSV)', () => {
+  let db: AttendoDb;
+
+  beforeEach(async () => {
+    db = createAttendoDb(`attendo-backup-test-${crypto.randomUUID()}`);
+    await db.open();
+  });
+
+  afterEach(async () => {
+    await db.delete();
+  });
+
+  it('exports v2 JSON, tombstones replaced cloud rows on import, bumps merge timestamp, wakes sync, and supports single-step SafetySnapshot undo', async () => {
+    const syncWake = vi.fn();
+    // Seed existing synced semester & course
+    const oldSemId = (await db.semesters.add({
+      cloudId: 'old-sem-cloud-id',
+      year: 2026,
+      type: 'ODD',
+      startDate: '2026-07-28',
+      endDate: '2026-12-01',
+      archived: false,
+      clientUpdatedAt: 1000,
+    })) as number;
+    await db.courses.add({
+      cloudId: 'old-course-cloud-id',
+      semesterId: oldSemId,
+      name: 'Old Course',
+      code: 'OLD101',
+      targetBasisPoints: 7500,
+      colorArgb: 0,
+      archived: false,
+      clientUpdatedAt: 1000,
+    });
+    await db.settings.put({
+      id: 'singleton',
+      overallTargetBp: 7500,
+      defaultTargetBp: 7500,
+      termStart: '2026-07-28',
+      termEnd: '2026-12-01',
+      holidays: [],
+      workingSaturdays: [],
+      section: '2nd Yr CSE-A',
+      batch: 'A1',
+      displayName: null,
+      attendanceBasis: 'UNIVERSITY',
+      joinedOn: null,
+      clientUpdatedAt: 1000,
+      activeSemesterId: oldSemId,
+    });
+
+    const svc = createBackupService({
+      db,
+      nowMs: () => 5000,
+      onSyncWake: syncWake,
+    });
+
+    const exportedJson = await svc.exportBackupJson();
+    expect(exportedJson).toContain('"OLD101"');
+
+    // Modify local data, then import the exported backup -> old cloud rows tombstoned, SafetySnapshot saved
+    await db.courses.add({
+      cloudId: 'extra-cloud-id',
+      semesterId: oldSemId,
+      name: 'Extra',
+      code: 'EXT999',
+      targetBasisPoints: 7500,
+      colorArgb: 0,
+      archived: false,
+      clientUpdatedAt: 2000,
+    });
+
+    const imported = await svc.importBackupJson(exportedJson, {
+      ownerUserId: 'user-1',
+      maxKnownRemoteMs: 8000,
+    });
+    expect(imported.ok).toBe(true);
+    expect(syncWake).toHaveBeenCalledTimes(1);
+
+    // Replaced cloud rows were tombstoned
+    expect(await db.syncTombstones.get('extra-cloud-id')).toBeDefined();
+    // Newly imported rows bumped strictly past maxKnownRemoteMs (8000 -> >= 8001)
+    const coursesAfter = await db.courses.toArray();
+    expect(coursesAfter).toHaveLength(1);
+    expect(coursesAfter[0]?.code).toBe('OLD101');
+    expect(coursesAfter[0]?.clientUpdatedAt).toBeGreaterThan(8000);
+
+    // Single-step SafetySnapshot undo restores pre-import state (both OLD101 and EXT999)
+    const undone = await svc.undoLastRestore('user-1');
+    expect(undone).toBe(true);
+    const restoredCourses = await db.courses.toArray();
+    expect(restoredCourses.map((c) => c.code).sort()).toEqual(['EXT999', 'OLD101']);
+  });
+
+  it('exports UTF-8 BOM CSV with formula neutralization and semester scoping', async () => {
+    const sem1 = (await db.semesters.add({
+      cloudId: null,
+      year: 2026,
+      type: 'ODD',
+      startDate: '2026-07-28',
+      endDate: '2026-12-01',
+      archived: false,
+      clientUpdatedAt: 1000,
+    })) as number;
+    const c1 = (await db.courses.add({
+      cloudId: null,
+      semesterId: sem1,
+      name: '=HYPERLINK("evil")',
+      code: 'CS101',
+      targetBasisPoints: 7500,
+      colorArgb: 0,
+      archived: false,
+      clientUpdatedAt: 1000,
+    })) as number;
+    await db.sessions.add({
+      cloudId: null,
+      courseId: c1,
+      patternId: null,
+      date: '2026-08-03',
+      startHour: 9,
+      unitsPlanned: 1,
+      unitsMaskBits: 1,
+      status: 'HELD',
+      cancellationReason: null,
+      kind: 'LECTURE',
+      room: 'LH-1',
+      note: null,
+      approvedAt: '2026-08-03T05:00:00Z',
+      lastEditedAt: '2026-08-03T05:00:00Z',
+      movedToSessionId: null,
+      movedFromSessionId: null,
+      clientUpdatedAt: 1000,
+    });
+
+    const svc = createBackupService({ db, nowMs: () => 5000 });
+    const fullCsv = await svc.exportCsv();
+    expect(fullCsv.startsWith('\uFEFF')).toBe(true);
+    expect(fullCsv).toContain("'=HYPERLINK");
+
+    const scopedCsv = await svc.exportCsv({ semesterId: sem1 });
+    expect(scopedCsv.startsWith('\uFEFF')).toBe(true);
+    expect(scopedCsv).toContain('CS101');
+  });
+});

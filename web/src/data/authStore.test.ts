@@ -1,0 +1,194 @@
+import 'fake-indexeddb/auto';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createAttendoDb, type AttendoDb } from './db';
+import { buildSupabaseClientOptions } from './supabase';
+import { createAuthStore, type AuthSupabaseLike } from './authStore';
+
+describe('Supabase client options & GitHub PKCE AuthStore', () => {
+  let db: AttendoDb;
+
+  beforeEach(async () => {
+    db = createAttendoDb(`attendo-auth-test-${crypto.randomUUID()}`);
+    await db.open();
+  });
+
+  it('configures mandatory PKCE options with detectSessionInUrl=false and persistSession=true', () => {
+    const opts = buildSupabaseClientOptions();
+    expect(opts.auth?.flowType).toBe('pkce');
+    expect(opts.auth?.detectSessionInUrl).toBe(false);
+    expect(opts.auth?.persistSession).toBe(true);
+    expect(opts.auth?.autoRefreshToken).toBe(true);
+  });
+
+  it('signs in with GitHub redirecting to ${origin}/auth/callback', async () => {
+    const signInWithOAuth = vi.fn().mockResolvedValue({ data: { url: 'https://github.com/login' }, error: null });
+    const mockClient: AuthSupabaseLike = {
+      auth: {
+        getSession: vi.fn().mockResolvedValue({ data: { session: null }, error: null }),
+        getUser: vi.fn().mockResolvedValue({ data: { user: null }, error: null }),
+        signInWithOAuth,
+        exchangeCodeForSession: vi.fn(),
+        signOut: vi.fn().mockResolvedValue({ error: null }),
+        onAuthStateChange: vi.fn().mockReturnValue({ data: { subscription: { unsubscribe: vi.fn() } } }),
+      },
+    };
+
+    const store = createAuthStore({
+      supabase: mockClient,
+      db,
+      origin: 'https://attendo.pages.dev',
+    });
+
+    await store.signInWithGitHub();
+    expect(signInWithOAuth).toHaveBeenCalledWith({
+      provider: 'github',
+      options: { redirectTo: 'https://attendo.pages.dev/auth/callback' },
+    });
+  });
+
+  it('handles PKCE callback, strips ?code/&?state via replaceState, and exposes only opaque userId', async () => {
+    const replaceState = vi.fn();
+    const mockClient: AuthSupabaseLike = {
+      auth: {
+        getSession: vi.fn().mockResolvedValue({ data: { session: null }, error: null }),
+        getUser: vi.fn().mockResolvedValue({ data: { user: null }, error: null }),
+        signInWithOAuth: vi.fn(),
+        exchangeCodeForSession: vi.fn().mockResolvedValue({
+          data: {
+            session: {
+              user: {
+                id: 'user-opaque-uuid-123',
+                is_anonymous: false,
+                email: 'leak@example.com',
+                user_metadata: { user_name: 'octocat', avatar_url: 'https://x' },
+              },
+            },
+          },
+          error: null,
+        }),
+        signOut: vi.fn().mockResolvedValue({ error: null }),
+        onAuthStateChange: vi.fn().mockReturnValue({ data: { subscription: { unsubscribe: vi.fn() } } }),
+      },
+    };
+
+    const store = createAuthStore({
+      supabase: mockClient,
+      db,
+      origin: 'https://attendo.pages.dev',
+      replaceUrl: replaceState,
+    });
+
+    const result = await store.handleAuthCallback(
+      'https://attendo.pages.dev/auth/callback?code=pkce-code-1&state=abc123&next=/today',
+    );
+    expect(result).toEqual({ ok: true, userId: 'user-opaque-uuid-123' });
+    expect(replaceState).toHaveBeenCalledWith('/auth/callback?next=%2Ftoday');
+
+    const snapshot = store.getState();
+    expect(snapshot).toEqual({ status: 'authenticated', userId: 'user-opaque-uuid-123' });
+    expect(Object.keys(snapshot).sort()).toEqual(['status', 'userId']);
+  });
+
+  it('rejects anonymous sessions (0022 is_linked_account) and handles user_not_found', async () => {
+    const signOut = vi.fn().mockResolvedValue({ error: null });
+    const mockClient: AuthSupabaseLike = {
+      auth: {
+        getSession: vi.fn().mockResolvedValue({
+          data: { session: { user: { id: 'anon-1', is_anonymous: true } } },
+          error: null,
+        }),
+        getUser: vi.fn().mockResolvedValue({
+          data: { user: null },
+          error: { code: 'user_not_found', message: 'User from sub claim in JWT does not exist' },
+        }),
+        signInWithOAuth: vi.fn(),
+        exchangeCodeForSession: vi.fn(),
+        signOut,
+        onAuthStateChange: vi.fn().mockReturnValue({ data: { subscription: { unsubscribe: vi.fn() } } }),
+      },
+    };
+
+    const store = createAuthStore({ supabase: mockClient, db, origin: 'https://attendo.pages.dev' });
+    await store.bootstrap();
+    expect(store.getState()).toEqual({ status: 'signed_out', userId: null });
+    expect(signOut).toHaveBeenCalled();
+
+    // Also test explicit user_not_found after token refresh
+    const goneClient: AuthSupabaseLike = {
+      auth: {
+        getSession: vi.fn().mockResolvedValue({
+          data: { session: { user: { id: 'gone-user', is_anonymous: false } } },
+          error: null,
+        }),
+        getUser: vi.fn().mockResolvedValue({
+          data: { user: null },
+          error: { code: 'user_not_found', message: 'User not found' },
+        }),
+        signInWithOAuth: vi.fn(),
+        exchangeCodeForSession: vi.fn(),
+        signOut: vi.fn().mockResolvedValue({ error: null }),
+        onAuthStateChange: vi.fn().mockReturnValue({ data: { subscription: { unsubscribe: vi.fn() } } }),
+      },
+    };
+    const store2 = createAuthStore({ supabase: goneClient, db, origin: 'https://attendo.pages.dev' });
+    await store2.bootstrap();
+    expect(store2.getState()).toEqual({ status: 'account_gone', userId: null });
+  });
+
+  it('signOut pauses sync, wipes all private IndexedDB tables (C4), and clears Supabase session', async () => {
+    const pauseSync = vi.fn().mockResolvedValue(undefined);
+    const signOut = vi.fn().mockResolvedValue({ error: null });
+    const mockClient: AuthSupabaseLike = {
+      auth: {
+        getSession: vi.fn().mockResolvedValue({
+          data: { session: { user: { id: 'u1', is_anonymous: false } } },
+          error: null,
+        }),
+        getUser: vi.fn().mockResolvedValue({
+          data: { user: { id: 'u1', is_anonymous: false } },
+          error: null,
+        }),
+        signInWithOAuth: vi.fn(),
+        exchangeCodeForSession: vi.fn(),
+        signOut,
+        onAuthStateChange: vi.fn().mockReturnValue({ data: { subscription: { unsubscribe: vi.fn() } } }),
+      },
+    };
+
+    // Populate private IndexedDB tables + public timetable cache
+    await db.semesters.add({
+      cloudId: 's1',
+      year: 2026,
+      type: 'ODD',
+      startDate: '2026-07-28',
+      endDate: '2026-12-01',
+      archived: false,
+      clientUpdatedAt: 1000,
+    });
+    await db.settings.put({ id: 'singleton', overallTargetBp: 7500, defaultTargetBp: 7500, termStart: '2026-07-28', termEnd: '2026-12-01', holidays: [], workingSaturdays: [], section: '2nd Yr CSE-A', batch: 'A1', displayName: null, attendanceBasis: 'UNIVERSITY', joinedOn: null, clientUpdatedAt: 1000, activeSemesterId: 1 });
+    await db.safetySnapshot.put({ id: 'latest', payloadJson: '{}', createdAtMs: 1000 });
+    await db.communityOutbox.put({ id: 'o1', kind: 'report', observationType: 'present', payloadJson: '{}', createdAtMs: 1000, eventDate: null, targetStartHour: null, failedAttempts: 0, nextDueAtMs: 1000, status: 'pending', lastError: null });
+    await db.timetableCache.put({ id: 'latest', rawJson: '{}', etag: '"e1"', sequence: 1, fetchedAtMs: 1000 });
+
+    const store = createAuthStore({
+      supabase: mockClient,
+      db,
+      origin: 'https://attendo.pages.dev',
+      onBeforeSignOut: pauseSync,
+    });
+    await store.bootstrap();
+    await store.signOut();
+
+    expect(pauseSync).toHaveBeenCalledTimes(1);
+    expect(signOut).toHaveBeenCalledTimes(1);
+    expect(store.getState()).toEqual({ status: 'signed_out', userId: null });
+
+    // Private tables wiped (C4)
+    expect(await db.semesters.count()).toBe(0);
+    expect(await db.settings.count()).toBe(0);
+    expect(await db.safetySnapshot.count()).toBe(0);
+    expect(await db.communityOutbox.count()).toBe(0);
+    // Non-private public timetable cache preserved
+    expect(await db.timetableCache.count()).toBe(1);
+  });
+});

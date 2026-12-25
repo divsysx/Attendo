@@ -1,0 +1,311 @@
+import {
+  Course,
+  SectionSeeder,
+  Semester,
+  SessionPattern,
+  TimetableBundleCodec,
+  TimetableMigration,
+  detectRollover,
+  type RolloverDecision,
+  type TimetableBundle,
+} from '../core';
+import type { AttendoDb } from './db';
+
+const RATE_LIMIT_MS = 6 * 3600 * 1000;
+
+export type TimetableRefreshResult =
+  | { readonly kind: 'updated'; readonly bundle: TimetableBundle }
+  | { readonly kind: 'up_to_date'; readonly sequence: number }
+  | { readonly kind: 'not_modified' }
+  | { readonly kind: 'rate_limited' }
+  | { readonly kind: 'failed'; readonly reason: string };
+
+export interface ApplyMigrationsInput {
+  readonly section: string | null;
+  readonly batch?: string | null;
+  readonly pullBeforeMigration?: () => Promise<void>;
+}
+
+export interface ApplyMigrationsResult {
+  readonly appliedToSequence: number;
+  readonly appliedPlansCount: number;
+  readonly summary: string | null;
+}
+
+export interface TimetableStoreOptions {
+  readonly db: AttendoDb;
+  readonly remoteUrl: string;
+  readonly fallbackUrl?: string;
+  readonly fetcher?: typeof fetch;
+  readonly nowMs?: () => number;
+}
+
+export interface TimetableStore {
+  load(): Promise<TimetableBundle | null>;
+  getCurrent(): TimetableBundle | null;
+  refreshIfDue(force?: boolean): Promise<TimetableRefreshResult>;
+  effectiveForSemester(semester: Semester | null): TimetableBundle | null;
+  evaluateRollover(currentSemester: Semester | null): Promise<RolloverDecision | null>;
+  applyMigrationsIfNeeded(input: ApplyMigrationsInput): Promise<ApplyMigrationsResult>;
+  isMigrationNoticeDismissed(noticeKey: string): Promise<boolean>;
+  dismissMigrationNotice(noticeKey: string): Promise<void>;
+}
+
+export function createTimetableStore(options: TimetableStoreOptions): TimetableStore {
+  const { db, remoteUrl } = options;
+  const fallbackUrl = options.fallbackUrl ?? '/timetables/latest.json';
+  const fetcher = options.fetcher ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
+  const nowMs = options.nowMs ?? (() => Date.now());
+
+  let currentBundle: TimetableBundle | null = null;
+
+  async function loadFromCacheOrClear(): Promise<TimetableBundle | null> {
+    const cached = await db.timetableCache.get('latest');
+    if (!cached) return null;
+    const decoded = await TimetableBundleCodec.decodeAndVerify(cached.rawJson);
+    if (!decoded.valid) {
+      // H5: cache is missing or corrupt -> clear cache + ETag so next refresh gets a full 200
+      await db.timetableCache.delete('latest');
+      return null;
+    }
+    return decoded.bundle;
+  }
+
+  async function loadFallback(): Promise<TimetableBundle | null> {
+    try {
+      const resp = await fetcher(fallbackUrl);
+      if (!resp.ok) return null;
+      const raw = await resp.text();
+      const decoded = await TimetableBundleCodec.decodeAndVerify(raw);
+      if (!decoded.valid) return null;
+      return decoded.bundle;
+    } catch {
+      return null;
+    }
+  }
+
+  return {
+    async load(): Promise<TimetableBundle | null> {
+      const cached = await loadFromCacheOrClear();
+      if (cached) {
+        currentBundle = cached;
+        return cached;
+      }
+      const fallback = await loadFallback();
+      currentBundle = fallback;
+      return fallback;
+    },
+
+    getCurrent(): TimetableBundle | null {
+      return currentBundle;
+    },
+
+    async refreshIfDue(force = false): Promise<TimetableRefreshResult> {
+      const now = nowMs();
+      let cached = await db.timetableCache.get('latest');
+
+      // H5: verify cache integrity before trusting its ETag
+      if (cached) {
+        const check = await TimetableBundleCodec.decodeAndVerify(cached.rawJson);
+        if (!check.valid) {
+          await db.timetableCache.delete('latest');
+          cached = undefined;
+        }
+      }
+
+      if (!force && cached && now - cached.fetchedAtMs < RATE_LIMIT_MS) {
+        return { kind: 'rate_limited' };
+      }
+
+      const headers: Record<string, string> = {};
+      if (cached?.etag) {
+        headers['If-None-Match'] = cached.etag;
+      }
+
+      let resp: Response;
+      try {
+        resp = await fetcher(remoteUrl, { headers });
+      } catch (err) {
+        return { kind: 'failed', reason: err instanceof Error ? err.message : 'network_error' };
+      }
+
+      if (resp.status === 304) {
+        if (cached) {
+          await db.timetableCache.put({ ...cached, fetchedAtMs: now });
+        }
+        return { kind: 'not_modified' };
+      }
+
+      if (!resp.ok) {
+        return { kind: 'failed', reason: `http_${resp.status}` };
+      }
+
+      const raw = await resp.text();
+      const decoded = await TimetableBundleCodec.decodeAndVerify(raw);
+      if (!decoded.valid) {
+        return { kind: 'failed', reason: decoded.reason };
+      }
+
+      const etag = resp.headers.get('ETag');
+      const currentSeq = currentBundle?.sequence ?? cached?.sequence ?? 0;
+
+      // Reject downgrade / equal sequence: still update fetchedAtMs + ETag for rate limiting
+      if (decoded.bundle.sequence <= currentSeq) {
+        await db.timetableCache.put({
+          id: 'latest',
+          rawJson: cached?.rawJson ?? raw,
+          etag: etag ?? cached?.etag ?? null,
+          sequence: currentSeq,
+          fetchedAtMs: now,
+        });
+        return { kind: 'up_to_date', sequence: currentSeq };
+      }
+
+      await db.timetableCache.put({
+        id: 'latest',
+        rawJson: raw,
+        etag,
+        sequence: decoded.bundle.sequence,
+        fetchedAtMs: now,
+      });
+      currentBundle = decoded.bundle;
+      return { kind: 'updated', bundle: decoded.bundle };
+    },
+
+    // H6: term-aware bundle gating
+    effectiveForSemester(semester: Semester | null): TimetableBundle | null {
+      if (!currentBundle) return null;
+      if (!semester || !currentBundle.termHint) return currentBundle;
+      const bundledSem = currentBundle.termHint.toSemester();
+      return semester.isSameTermAs(bundledSem) ? currentBundle : null;
+    },
+
+    // C8: fresh-install silent adoption vs chronological rollover prompt
+    async evaluateRollover(currentSemester: Semester | null): Promise<RolloverDecision | null> {
+      if (!currentBundle?.termHint) return null;
+      const bundledSem = currentBundle.termHint.toSemester();
+      const courseCount = await db.courses.count();
+      const sessionCount = await db.sessions.count();
+      const hasTrackedData = courseCount > 0 || sessionCount > 0;
+      const decision = detectRollover(currentSemester, bundledSem, hasTrackedData);
+      return decision.kind === 'RolloverRequired' ? decision : null;
+    },
+
+    // H7: pullBeforeMigration + skip-version multi-cutover migration
+    async applyMigrationsIfNeeded(input: ApplyMigrationsInput): Promise<ApplyMigrationsResult> {
+      if (!currentBundle) {
+        return { appliedToSequence: 0, appliedPlansCount: 0, summary: null };
+      }
+      const settings = await db.settings.get('singleton');
+      const lastAppliedSeq = settings?.appliedTimetableSequence ?? 0;
+
+      if (input.pullBeforeMigration) {
+        await input.pullBeforeMigration();
+      }
+
+      const pendingCutovers = currentBundle.migrations
+        .filter((m) => m.sequence > lastAppliedSeq)
+        .sort((a, b) => a.sequence - b.sequence);
+
+      let appliedPlansCount = 0;
+      const summaries: string[] = [];
+
+      if (pendingCutovers.length > 0 && input.section) {
+        const courseRows = await db.courses.toArray();
+        const patternRows = await db.patterns.toArray();
+        const courses = courseRows.map(
+          (c) =>
+            new Course({
+              id: c.id ?? 0,
+              semesterId: c.semesterId,
+              name: c.name,
+              code: c.code,
+              colorArgb: c.colorArgb,
+              archived: c.archived,
+            }),
+        );
+        const patterns = patternRows.map(
+          (p) =>
+            new SessionPattern({
+              id: p.id ?? 0,
+              courseId: p.courseId,
+              dayOfWeek: p.dayOfWeek,
+              startHour: p.startHour,
+              units: p.units,
+              kind: p.kind,
+              room: p.room,
+              effectiveFrom: p.effectiveFrom,
+              effectiveTo: p.effectiveTo,
+            }),
+        );
+        const seedPlan = SectionSeeder.plan(
+          currentBundle.bookings,
+          input.section,
+          currentBundle.termHint?.startDate ?? '2026-07-28',
+          input.batch ?? null,
+          currentBundle.subjects,
+          undefined,
+          undefined,
+          currentBundle.stemExceptions,
+        );
+        const composedRenames = TimetableMigration.composeRenames(pendingCutovers);
+        const latestEffective = pendingCutovers[pendingCutovers.length - 1]!.effectiveFrom;
+        const plan = TimetableMigration.plan(
+          courses,
+          patterns,
+          seedPlan.proposals,
+          latestEffective,
+          composedRenames,
+        );
+        if (!plan.isEmpty) {
+          appliedPlansCount = pendingCutovers.length;
+          summaries.push(plan.summary);
+        }
+      }
+
+      if (settings) {
+        await db.settings.put({
+          ...settings,
+          appliedTimetableSequence: currentBundle.sequence,
+        });
+      }
+
+      return {
+        appliedToSequence: currentBundle.sequence,
+        appliedPlansCount,
+        summary: summaries.length > 0 ? summaries.join('; ') : null,
+      };
+    },
+
+    async isMigrationNoticeDismissed(noticeKey: string): Promise<boolean> {
+      const settings = await db.settings.get('singleton');
+      return settings?.dismissedMigrationNoticeKey === noticeKey;
+    },
+
+    async dismissMigrationNotice(noticeKey: string): Promise<void> {
+      const existing = await db.settings.get('singleton');
+      if (existing) {
+        await db.settings.put({ ...existing, dismissedMigrationNoticeKey: noticeKey });
+      } else {
+        await db.settings.put({
+          id: 'singleton',
+          overallTargetBp: 7500,
+          defaultTargetBp: 7500,
+          termStart: '2026-07-28',
+          termEnd: '2026-12-01',
+          holidays: [],
+          workingSaturdays: [],
+          section: null,
+          batch: null,
+          displayName: null,
+          attendanceBasis: 'UNIVERSITY',
+          joinedOn: null,
+          clientUpdatedAt: null,
+          activeSemesterId: null,
+          appliedTimetableSequence: currentBundle?.sequence ?? null,
+          dismissedMigrationNoticeKey: noticeKey,
+        });
+      }
+    },
+  };
+}
