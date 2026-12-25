@@ -1,1 +1,270 @@
 @import "tailwindcss";
+
+/*
+ * Attendo — Monochrome Ink Design Tokens
+ * Default: Obsidian Ink (dark). Optional light theme: Warm Paper ([data-theme="light"]).
+ * Zero pink/plum chrome. Status colors are strictly semantic via BandColors.
+ */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Monochrome Ink surfaces & text */
+  --bg-canvas: #0B0D10;
+  --bg-surface: #13161B;
+  --bg-surface-subtle: #1A1E25;
+  --bg-surface-interactive: #1E232B;
+
+  --ink-primary: #F2F4F7;
+  --ink-muted: #8E95A0;
+
+  --border-hairline: #22262E;
+  --border-strong: #68707D;
+  --border-edge-highlight: rgba(255, 255, 255, 0.06);
+
+  --accent-primary: #F2F4F7;
+  --accent-on-primary: #0B0D10;
+  --accent-tint: #1F242D;
+  --accent-on-tint: #F2F4F7;
+  --focus-ring: #F2F4F7;
+
+  --error-fg: #F87171;
+  --error-container: #3B1215;
+  --error-on-container: #FECACA;
+
+  /* Semantic BandColors (status only) */
+  --band-full-bg: #102E1D;
+  --band-full-fg: #6EE7A0;
+  --band-full-text: #5CE092;
+
+  --band-partial-bg: #362205;
+  --band-partial-fg: #FCD37D;
+  --band-partial-text: #FBBF49;
+
+  --band-absent-bg: #3B1215;
+  --band-absent-fg: #FCA5A5;
+  --band-absent-text: #F87171;
+
+  --band-awaiting-bg: #132544;
+  --band-awaiting-fg: #93C5FD;
+  --band-awaiting-text: #7DB4FC;
+
+  --band-cancelled-bg: #22262E;
+  --band-cancelled-fg: #B0B7C3;
+  --band-cancelled-hatch: rgba(176, 183, 195, 0.16);
+
+  --band-not-counted-bg: #1B1F26;
+  --band-not-counted-fg: #9AA1AC;
+
+  --band-no-class-bg: transparent;
+  --band-no-class-fg: #8E95A0;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+
+  /* Warm Paper surfaces & text */
+  --bg-canvas: #F7F6F2;
+  --bg-surface: #FFFFFF;
+  --bg-surface-subtle: #EFECE5;
+  --bg-surface-interactive: #F2F0E9;
+
+  --ink-primary: #121417;
+  --ink-muted: #5C626B;
+
+  --border-hairline: #E3E1DA;
+  --border-strong: #767B84;
+  --border-edge-highlight: rgba(18, 20, 23, 0.04);
+
+  --accent-primary: #121417;
+  --accent-on-primary: #FFFFFF;
+  --accent-tint: #E8E6DF;
+  --accent-on-tint: #121417;
+  --focus-ring: #121417;
+
+  --error-fg: #B42318;
+  --error-container: #FEE4E2;
+  --error-on-container: #7A1C15;
+
+  /* Semantic BandColors (status only) */
+  --band-full-bg: #DCFCE7;
+  --band-full-fg: #14532D;
+  --band-full-text: #156335;
+
+  --band-partial-bg: #FEF0D5;
+  --band-partial-fg: #7C3E00;
+  --band-partial-text: #8A4600;
+
+  --band-absent-bg: #FEE2E2;
+  --band-absent-fg: #991B1B;
+  --band-absent-text: #B42318;
+
+  --band-awaiting-bg: #DBEAFE;
+  --band-awaiting-fg: #1E40AF;
+  --band-awaiting-text: #1D4ED8;
+
+  --band-cancelled-bg: #ECEAE3;
+  --band-cancelled-fg: #47505B;
+  --band-cancelled-hatch: rgba(71, 80, 91, 0.14);
+
+  --band-not-counted-bg: #E5E3DC;
+  --band-not-counted-fg: #555961;
+
+  --band-no-class-bg: transparent;
+  --band-no-class-fg: #5C626B;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: hidden;
+}
+
+/* Numeric ledger alignment */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Keyboard focus visibility + sticky-bar scroll padding */
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+button,
+a,
+input,
+select,
+textarea,
+[tabindex] {
+  scroll-margin-top: 72px;
+  scroll-margin-bottom: 84px;
+}
+
+/* Skip link for keyboard users */
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 100;
+  padding: 10px 16px;
+  background: var(--accent-primary);
+  color: var(--accent-on-primary);
+  font-weight: 600;
+  text-decoration: none;
+  border-radius: 0 0 8px 0;
+}
+
+.skip-link:focus {
+  left: 8px;
+  top: 8px;
+}
+
+/* Band semantic helpers */
+.band-full {
+  background-color: var(--band-full-bg);
+  color: var(--band-full-fg);
+}
+
+.band-partial {
+  background-color: var(--band-partial-bg);
+  color: var(--band-partial-fg);
+}
+
+.band-absent {
+  background-color: var(--band-absent-bg);
+  color: var(--band-absent-fg);
+}
+
+.band-awaiting {
+  background-color: var(--band-awaiting-bg);
+  color: var(--band-awaiting-fg);
+}
+
+.band-cancelled {
+  background-color: var(--band-cancelled-bg);
+  color: var(--band-cancelled-fg);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 4px,
+    var(--band-cancelled-hatch) 4px,
+    var(--band-cancelled-hatch) 6px
+  );
+}
+
+.band-not-counted {
+  background-color: var(--band-not-counted-bg);
+  color: var(--band-not-counted-fg);
+  border: 1px dashed var(--border-strong);
+}
+
+.band-no-class {
+  background-color: var(--band-no-class-bg);
+  color: var(--band-no-class-fg);
+}
+
+/* Gauge fill animation */
+.gauge-fill {
+  transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Safe-area bottom padding for mobile nav */
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+/* Printable A4 Semester Record (PDF via window.print()) */
+.print-only {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 14mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #121417 !important;
+    font-size: 11pt;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .print-break-avoid {
+    break-inside: avoid;
+  }
+}
