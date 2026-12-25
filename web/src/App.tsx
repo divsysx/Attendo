@@ -24,9 +24,9 @@ function ProtectedShell({ children }: { children: React.ReactNode }) {
 
   if (auth.status === 'loading') {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--bg-canvas)] text-sm text-[var(--ink-muted)]">
+      <main className="flex min-h-dvh-safe items-center justify-center bg-[var(--bg-canvas)] text-sm text-[var(--ink-muted)]">
         Loading…
-      </div>
+      </main>
     );
   }
 

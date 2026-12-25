@@ -61,9 +61,13 @@ export function GroupedSurface({
 export function InfoDisclosure({
   label,
   text,
+  header,
+  trailing,
 }: {
   label: string;
   text: string;
+  header?: React.ReactNode;
+  trailing?: React.ReactNode;
 }) {
   const { showDetailedExplanations } = useApp();
   const [open, setOpen] = useState(false);
@@ -71,23 +75,33 @@ export function InfoDisclosure({
   const expanded = showDetailedExplanations || open;
 
   return (
-    <div className="inline-flex flex-col">
-      <div className="inline-flex items-center gap-1.5">
-        <button
-          type="button"
-          aria-label={`More info about ${label}`}
-          aria-expanded={expanded}
-          aria-controls={contentId}
-          onClick={() => setOpen((v) => !v)}
-          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--ink-muted)] hover:bg-[var(--bg-surface-interactive)] hover:text-[var(--ink-primary)]"
-        >
-          <Info className="h-4 w-4" aria-hidden="true" />
-        </button>
+    <div className={header || trailing ? 'w-full' : 'inline-flex flex-col'}>
+      <div
+        className={
+          header || trailing
+            ? 'flex items-center justify-between gap-3'
+            : 'inline-flex items-center gap-1.5'
+        }
+      >
+        <div className="flex min-w-0 items-center gap-1.5">
+          {header}
+          <button
+            type="button"
+            aria-label={`More info about ${label}`}
+            aria-expanded={expanded}
+            aria-controls={contentId}
+            onClick={() => setOpen((v) => !v)}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--ink-muted)] hover:bg-[var(--bg-surface-interactive)] hover:text-[var(--ink-primary)]"
+          >
+            <Info className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+        {trailing}
       </div>
       {expanded && (
         <p
           id={contentId}
-          className="mt-1.5 rounded-lg bg-[var(--bg-surface-subtle)] px-3 py-2 text-xs leading-relaxed text-[var(--ink-muted)]"
+          className="mt-2 rounded-lg bg-[var(--bg-surface-subtle)] px-3 py-2 text-xs leading-relaxed text-[var(--ink-muted)]"
         >
           {text}
         </p>
@@ -485,7 +499,7 @@ export function SessionCard({
                 type="button"
                 disabled={isCancelled}
                 aria-pressed={present}
-                aria-label={`Hour ${idx + 1} (${hourLabel})`}
+                aria-label={`${hourLabel}, Hour ${idx + 1}`}
                 onClick={() => {
                   const nextBits = session.unitsMask
                     .toggled(idx)
@@ -742,7 +756,7 @@ export function MonthCalendar({
               key={iso}
               type="button"
               onClick={() => onSelectDate?.(iso)}
-              aria-label={`${iso}: ${mark.toLowerCase().replace('_', ' ')}`}
+              aria-label={`${dayNum} ${monthLabel}: ${mark.toLowerCase().replace('_', ' ')}`}
               className={`tabular-nums flex h-10 flex-col items-center justify-center rounded-lg text-xs font-medium ${cls}`}
             >
               <span>{dayNum}</span>
@@ -901,6 +915,32 @@ export function PrintableSemesterRecord() {
 
 export function downloadTextFile(filename: string, content: string, mimeType: string): void {
   const blob = new Blob([content], { type: mimeType });
+
+  // On iOS Safari, prefer Web Share API (`navigator.share({ files })`) when supported
+  // so users can save `.json` backups and `.csv` exports straight to Files / iCloud Drive.
+  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+    const ua = navigator.userAgent || '';
+    const isIos =
+      /iPhone|iPad|iPod/i.test(ua) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    if (isIos && typeof File !== 'undefined') {
+      const file = new File([blob], filename, { type: mimeType });
+      const nav = navigator as Navigator & {
+        canShare?: (data: ShareData) => boolean;
+      };
+      if (!nav.canShare || nav.canShare({ files: [file] })) {
+        void navigator.share({ files: [file], title: filename }).catch(() => {
+          triggerAnchorDownload(blob, filename);
+        });
+        return;
+      }
+    }
+  }
+
+  triggerAnchorDownload(blob, filename);
+}
+
+function triggerAnchorDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

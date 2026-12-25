@@ -372,24 +372,27 @@ export function CourseDetailPage() {
           </GroupedSurface>
 
           {/* Weekly slots with retire-don't-mutate disclosure */}
-          <GroupedSurface
-            title="Weekly slots"
-            action={
-              <div className="flex items-center gap-2">
-                <InfoDisclosure
-                  label="Weekly slots"
-                  text="Retiring a slot sets an end date instead of editing it in place, so past attendance history stays intact."
-                />
-                <button
-                  type="button"
-                  onClick={() => setAddSlotOpen(true)}
-                  className="text-xs font-medium text-[var(--ink-primary)] underline underline-offset-2"
-                >
-                  + Add slot
-                </button>
-              </div>
-            }
-          >
+          <GroupedSurface>
+            <div className="border-b border-[var(--border-hairline)] px-4 py-3">
+              <InfoDisclosure
+                label="Weekly slots"
+                text="Retiring a slot sets an end date instead of editing it in place, so past attendance history stays intact."
+                header={
+                  <h2 className="text-sm font-medium tracking-tight text-[var(--ink-primary)]">
+                    Weekly slots
+                  </h2>
+                }
+                trailing={
+                  <button
+                    type="button"
+                    onClick={() => setAddSlotOpen(true)}
+                    className="shrink-0 whitespace-nowrap text-xs font-medium text-[var(--ink-primary)] underline underline-offset-2"
+                  >
+                    + Add slot
+                  </button>
+                }
+              />
+            </div>
             {coursePatterns.length === 0 ? (
               <p className="p-4 text-xs text-[var(--ink-muted)]">No weekly slots configured.</p>
             ) : (
@@ -486,7 +489,7 @@ export function CourseDetailPage() {
           aria-label="What-If simulator"
           className="fixed inset-0 z-50 flex justify-end bg-black/60"
         >
-          <div className="flex h-full w-full max-w-md flex-col border-l border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 shadow-2xl">
+          <div className="h-dvh-safe pt-safe pb-safe flex w-full max-w-md flex-col overflow-y-auto border-l border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 shadow-2xl">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-semibold text-[var(--ink-primary)]">
                 What-If simulator

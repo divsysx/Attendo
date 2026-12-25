@@ -18,7 +18,7 @@ export function LoginPage() {
   }, [auth.status, navigate]);
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[var(--bg-canvas)] p-4">
+    <main className="pt-safe pb-safe flex min-h-dvh-safe items-center justify-center bg-[var(--bg-canvas)] p-4">
       <div className="w-full max-w-md rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-7">
         <p className="text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
           Attendo Web
@@ -62,7 +62,7 @@ export function LoginPage() {
           avatar, and profile details are never stored or displayed.
         </p>
       </div>
-    </div>
+    </main>
   );
 }
 
@@ -94,7 +94,7 @@ export function AuthCallbackPage() {
   }, [services.authStore]);
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[var(--bg-canvas)] p-4">
+    <main className="pt-safe pb-safe flex min-h-dvh-safe items-center justify-center bg-[var(--bg-canvas)] p-4">
       <div className="w-full max-w-sm rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 text-center">
         {error ? (
           <>
@@ -118,7 +118,7 @@ export function AuthCallbackPage() {
           </>
         )}
       </div>
-    </div>
+    </main>
   );
 }
 

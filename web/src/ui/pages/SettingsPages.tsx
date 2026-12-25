@@ -93,7 +93,7 @@ export function SettingsPage() {
           <button
             type="button"
             onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--ink-primary)]"
+            className="inline-flex min-h-[40px] shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--ink-primary)]"
           >
             {theme === 'dark' ? (
               <>
@@ -108,29 +108,29 @@ export function SettingsPage() {
         </div>
 
         <div className="px-4 py-3.5">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-1.5">
+          <InfoDisclosure
+            label="Show detailed explanations"
+            text="When enabled, inline helper explanations across Attendo stay expanded instead of requiring a tap on the info icon."
+            header={
               <label
                 htmlFor="detailed-explanations-toggle"
                 className="text-sm font-medium text-[var(--ink-primary)]"
               >
                 Show detailed explanations
               </label>
-              <InfoDisclosure
-                label="Show detailed explanations"
-                text="When enabled, inline helper explanations across Attendo stay expanded instead of requiring a tap on the info icon."
+            }
+            trailing={
+              <input
+                id="detailed-explanations-toggle"
+                type="checkbox"
+                role="switch"
+                aria-checked={showDetailedExplanations}
+                checked={showDetailedExplanations}
+                onChange={(e) => setShowDetailedExplanations(e.target.checked)}
+                className="h-5 w-5 shrink-0 accent-[var(--accent-primary)]"
               />
-            </div>
-            <input
-              id="detailed-explanations-toggle"
-              type="checkbox"
-              role="switch"
-              aria-checked={showDetailedExplanations}
-              checked={showDetailedExplanations}
-              onChange={(e) => setShowDetailedExplanations(e.target.checked)}
-              className="h-5 w-5 accent-[var(--accent-primary)]"
-            />
-          </div>
+            }
+          />
         </div>
       </GroupedSurface>
     </div>
@@ -164,13 +164,15 @@ export function TargetsPage() {
         </div>
 
         <div className="border-t border-[var(--border-hairline)] pt-5 space-y-3">
-          <div className="flex items-center gap-1.5">
-            <p className="text-sm font-medium text-[var(--ink-primary)]">Attendance start basis</p>
-            <InfoDisclosure
-              label="Attendance start basis"
-              text="University term counts every class from term start. Joined late excludes classes before your join date."
-            />
-          </div>
+          <InfoDisclosure
+            label="Attendance start basis"
+            text="University term counts every class from term start. Joined late excludes classes before your join date."
+            header={
+              <p className="text-sm font-medium text-[var(--ink-primary)]">
+                Attendance start basis
+              </p>
+            }
+          />
 
           <div className="grid grid-cols-2 gap-2">
             {(

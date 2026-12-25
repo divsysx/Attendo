@@ -255,7 +255,7 @@ export function TimetablePage() {
                   }`}
                 >
                   <div>{DAY_SHORT[idx]}</div>
-                  <div className="tabular-nums text-[11px] opacity-80">{d.slice(5)}</div>
+                  <div className="tabular-nums text-[11px]">{d.slice(5)}</div>
                 </button>
               );
             })}
@@ -310,7 +310,7 @@ export function TimetablePage() {
                         <div className="truncate font-semibold">
                           {course ? course.code : `#${s.courseId}`}
                         </div>
-                        <div className="tabular-nums truncate text-[10px] opacity-85">
+                        <div className="tabular-nums truncate text-[10px]">
                           {s.room ?? TimeGrid.rangeLabel(s.startHour, s.unitsPlanned)}
                         </div>
                       </button>

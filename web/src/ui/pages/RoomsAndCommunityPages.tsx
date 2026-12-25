@@ -268,7 +268,7 @@ export function RoomsPage() {
         <div className="flex items-center gap-2">
           <Link
             to="/community"
-            className="inline-flex min-h-[40px] items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--ink-primary)]"
+            className="inline-flex min-h-[40px] items-center whitespace-nowrap rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--ink-primary)]"
           >
             My reports &amp; polls
           </Link>
@@ -302,14 +302,14 @@ export function RoomsPage() {
 
       {/* Day & Hour URL-synced filters */}
       <GroupedSurface className="space-y-3 p-4">
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Day filter">
+        <div className="grid grid-cols-6 gap-1.5" role="group" aria-label="Day filter">
           {DAY_CODES.map((d) => (
             <button
               key={d.code}
               type="button"
               aria-pressed={selectedDay === d.dow}
               onClick={() => updateFilter(d.dow, selectedHour)}
-              className={`min-h-[38px] rounded-lg border px-3 text-xs font-medium ${
+              className={`min-h-[40px] rounded-lg border px-2 text-xs font-medium ${
                 selectedDay === d.dow
                   ? 'border-transparent bg-[var(--accent-primary)] text-[var(--accent-on-primary)]'
                   : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--ink-primary)]'
@@ -320,14 +320,14 @@ export function RoomsPage() {
           ))}
         </div>
 
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Hour filter">
+        <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-9" role="group" aria-label="Hour filter">
           {HOURS.map((h) => (
             <button
               key={h}
               type="button"
               aria-pressed={selectedHour === h}
               onClick={() => updateFilter(selectedDay, h)}
-              className={`tabular-nums min-h-[36px] rounded-lg border px-2.5 text-xs font-medium ${
+              className={`tabular-nums min-h-[40px] whitespace-nowrap rounded-lg border px-2 text-xs font-medium ${
                 selectedHour === h
                   ? 'border-transparent bg-[var(--accent-primary)] text-[var(--accent-on-primary)]'
                   : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--ink-muted)]'

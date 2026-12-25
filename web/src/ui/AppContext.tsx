@@ -220,9 +220,18 @@ export function createDefaultAppServices(): AppServices {
     });
   }
 
+  // Test/preview Supabase auth shim: if `VITE_SUPABASE_URL` is configured, real Supabase handles PKCE;
+  // otherwise allow E2E tests running against `vite preview` to inject a session via window hook
+  // without ever weakening production auth when Supabase env vars are configured.
+  const e2eSupabase =
+    !supabase && typeof window !== 'undefined'
+      ? (window as unknown as { __ATTENDO_E2E_SUPABASE__?: unknown }).__ATTENDO_E2E_SUPABASE__
+      : null;
+
   const authStore: AuthStore = createAuthStore({
     supabase:
-      supabase ??
+      (supabase ??
+      e2eSupabase ??
       ({
         auth: {
           async getSession() {
@@ -249,7 +258,7 @@ export function createDefaultAppServices(): AppServices {
             return { data: { subscription: { unsubscribe() {} } } };
           },
         },
-      } as never),
+      } as never)) as never,
     db,
     onBeforeSignOut: () => {
       syncEngine?.pause();
@@ -326,7 +335,9 @@ export function AppProvider({
   const [reputation, setReputation] = useState<ReputationSummary | null>(null);
   const [outbox, setOutbox] = useState<CommunityOutboxRecord[]>([]);
 
-  const [syncStatus, setSyncStatus] = useState<SyncUiState>('idle');
+  const [syncStatus, setSyncStatus] = useState<SyncUiState>(() =>
+    typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'idle',
+  );
   const [pendingChanges, setPendingChanges] = useState(0);
   const [lastSyncedAtMs, setLastSyncedAtMs] = useState<number | null>(null);
 
@@ -533,6 +544,9 @@ export function AppProvider({
       setSyncStatus('offline');
     };
     if (typeof window !== 'undefined') {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setSyncStatus('offline');
+      }
       window.addEventListener('online', handleOnline);
       window.addEventListener('offline', handleOffline);
     }

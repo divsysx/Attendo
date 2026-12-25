@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
   BookOpen,
@@ -10,8 +10,10 @@ import {
   Keyboard,
   RefreshCw,
   Settings,
+  X,
 } from 'lucide-react';
 import { useApp } from '../AppContext';
+import { isIosSafariNonStandalone, usePwaUpdate } from '../pwa';
 import {
   KeyboardShortcutsModal,
   PrintableSemesterRecord,
@@ -236,6 +238,15 @@ function RemovedAccountNotice() {
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { undoToast, clearToast, shortcutsOpen, setShortcutsOpen, activeSemester } = useApp();
+  const { updateReady, reloadApp } = usePwaUpdate();
+  const [iosTipDismissed, setIosTipDismissed] = useState<boolean>(() => {
+    try {
+      return typeof window !== 'undefined' && window.localStorage.getItem('attendo.iosTipDismissed') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const showIosTip = !iosTipDismissed && isIosSafariNonStandalone();
 
   // Global '?' keyboard shortcut listener (ignores input/textarea/select)
   useEffect(() => {
@@ -257,12 +268,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [setShortcutsOpen, shortcutsOpen]);
 
   return (
-    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
+    <div className="min-h-dvh-safe bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
       <a href="#main-content" className="skip-link no-print">
         Skip to main content
       </a>
 
-      <div className="no-print flex min-h-screen">
+      <div className="no-print flex min-h-dvh-safe">
         {/* Persistent 224px Desktop left rail (>= 1024px) */}
         <aside
           aria-label="Primary navigation"
@@ -286,7 +297,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 to={to}
                 end={end}
                 className={({ isActive }) =>
-                  `flex min-h-[44px] items-center gap-3 rounded-lg px-3 text-sm font-medium transition-colors ${
+                  `flex min-h-[44px] items-center gap-3 rounded-lg px-3 text-sm font-medium ${
                     isActive
                       ? 'bg-[var(--accent-tint)] text-[var(--accent-on-tint)]'
                       : 'text-[var(--ink-muted)] hover:bg-[var(--bg-surface-interactive)] hover:text-[var(--ink-primary)]'
@@ -316,7 +327,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         {/* Main workspace column */}
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/95 px-4 backdrop-blur lg:px-6">
+          <header className="pt-safe sticky top-0 z-20 flex min-h-14 items-center justify-between border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/95 px-4 backdrop-blur lg:px-6">
             <div className="flex items-center gap-2 lg:hidden">
               <span className="text-base font-semibold tracking-tight text-[var(--ink-primary)]">
                 Attendo
@@ -325,6 +336,32 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="hidden lg:block" />
             <TopSyncIndicator />
           </header>
+
+          {showIosTip && (
+            <div
+              role="note"
+              className="flex items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-2 text-xs text-[var(--ink-muted)]"
+            >
+              <span>
+                Tap Share → Add to Home Screen to keep offline attendance permanently on iPhone.
+              </span>
+              <button
+                type="button"
+                aria-label="Dismiss Home Screen tip"
+                onClick={() => {
+                  setIosTipDismissed(true);
+                  try {
+                    window.localStorage.setItem('attendo.iosTipDismissed', 'true');
+                  } catch {
+                    // ignore
+                  }
+                }}
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
 
           <main
             id="main-content"
@@ -358,6 +395,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           ))}
         </div>
       </nav>
+
+      {/* Non-blocking SW update toast */}
+      {updateReady && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="no-print fixed left-4 bottom-20 z-50 flex items-center gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs text-[var(--ink-primary)] shadow-xl lg:bottom-6"
+        >
+          <span>Update ready</span>
+          <button
+            type="button"
+            onClick={reloadApp}
+            className="rounded-md bg-[var(--accent-primary)] px-2.5 py-1 text-xs font-semibold text-[var(--accent-on-primary)]"
+          >
+            Reload
+          </button>
+        </div>
+      )}
 
       {/* Live Undo Toast */}
       {undoToast && (

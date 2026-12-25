@@ -233,7 +233,38 @@ textarea,
   }
 }
 
-/* Safe-area bottom padding for mobile nav */
+/* Touch ergonomics: prevent double-tap zoom & gray tap flash on iOS */
+button,
+a,
+[role="button"],
+input[type="checkbox"],
+input[type="radio"] {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Prevent iOS Safari auto-zoom on focused form fields (< 768px) */
+@media (max-width: 767px) {
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+}
+
+/* Safe-area insets & dynamic viewport helpers (100dvh, never 100vh) */
+.min-h-dvh-safe {
+  min-height: 100dvh;
+}
+
+.h-dvh-safe {
+  height: 100dvh;
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
+
 .pb-safe {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
