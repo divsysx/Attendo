@@ -105,12 +105,51 @@ class TimetableRepository(
 
     private val loadMutex = Mutex()
     private val refreshMutex = Mutex()
+    private val bundledFallback: Timetable by lazy { loadBundledAssets() }
 
     private val _timetable = MutableStateFlow(Timetable.EMPTY)
     val timetable: StateFlow<Timetable> = _timetable.asStateFlow()
 
     /** Ensures the initial 3-tier local load has completed and returns the active [Timetable]. */
     suspend fun timetable(): Timetable = ensureLoaded()
+
+    /**
+     * Returns [loaded] when its `termHint` matches [semester] (or when either is null), and falls
+     * back to the bundled baseline when a newer-semester OTA bundle is cached on disk while the
+     * student deferred rollover ("Remind me later").
+     */
+    fun effectiveForSemester(loaded: Timetable, semester: Semester?): Timetable {
+        if (!loaded.isLoaded) return loaded
+        val bundleTerm = loaded.termHint?.toSemester()
+        if (semester != null && bundleTerm != null && !semester.isSameTermAs(bundleTerm)) {
+            val fallback = bundledFallback
+            val fallbackTerm = fallback.termHint?.toSemester()
+            if (fallbackTerm == null || semester.isSameTermAs(fallbackTerm)) {
+                return fallback
+            }
+        }
+        return loaded
+    }
+
+    /** Recurring Saturday sections applicable to [semester] once loaded, or null before load. */
+    fun recurringSaturdaysFor(semester: Semester?): Set<String>? {
+        val loaded = _timetable.value
+        if (!loaded.isLoaded) return null
+        return effectiveForSemester(loaded, semester).recurringSaturdaySections
+    }
+
+    /** Quiesces refresh/load locks and wipes in-memory + cached bundle state during Clear All. */
+    suspend fun resetForClearAll() {
+        refreshMutex.withLock {
+            loadMutex.withLock {
+                withContext(Dispatchers.IO) {
+                    runCatching { activeFile.delete() }
+                }
+                prefs.edit().remove(KEY_ETAG).remove(KEY_LAST_CHECKED_AT_MS).commit()
+                _timetable.value = Timetable.EMPTY
+            }
+        }
+    }
 
     suspend fun ensureLoaded(): Timetable {
         val current = _timetable.value
@@ -137,9 +176,20 @@ class TimetableRepository(
             return@withLock TimetableRefreshResult.Skipped
         }
 
-        val etag = prefs.getString(KEY_ETAG, null)?.ifBlank { null }
+        val etag = if (current.source == TimetableSource.OTA_CACHE && activeFile.isFile) {
+            prefs.getString(KEY_ETAG, null)?.ifBlank { null }
+        } else {
+            if (prefs.contains(KEY_ETAG)) {
+                prefs.edit().remove(KEY_ETAG).apply()
+            }
+            null
+        }
         when (val response = fetchRemote(bundleUrl, etag)) {
             ConditionalTextResponse.NotModified -> {
+                if (!activeFile.isFile) {
+                    prefs.edit().remove(KEY_ETAG).apply()
+                    return@withLock TimetableRefreshResult.Failed
+                }
                 prefs.edit().putLong(KEY_LAST_CHECKED_AT_MS, now).apply()
                 TimetableRefreshResult.UpToDate
             }
@@ -185,7 +235,7 @@ class TimetableRepository(
     }
 
     private suspend fun loadFromDiskOrAssets(): Timetable = withContext(Dispatchers.IO) {
-        val bundled = loadBundledAssets()
+        val bundled = bundledFallback
         if (activeFile.isFile) {
             val cached = runCatching { activeFile.readText(Charsets.UTF_8) }.getOrNull()
             if (cached != null) {
@@ -198,6 +248,12 @@ class TimetableRepository(
                     return@withContext decoded.bundle.toTimetable(TimetableSource.OTA_CACHE)
                 }
             }
+            // Corrupt or unverifiable active.json: delete it and clear any stale ETag so the next
+            // OTA check does not get locked out by HTTP 304 Not Modified.
+            runCatching { activeFile.delete() }
+            prefs.edit().remove(KEY_ETAG).apply()
+        } else if (prefs.contains(KEY_ETAG)) {
+            prefs.edit().remove(KEY_ETAG).apply()
         }
         bundled
     }

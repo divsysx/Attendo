@@ -240,16 +240,20 @@ object SectionSeeder {
     }
 
     /**
-     * Selection-aware clashes across an arbitrary set of chosen [proposals].
+     * Selection-aware clashes across an arbitrary set of chosen [proposals], optionally
+     * checked against [existingBookings] already tracked by active courses.
      *
      * Filters to [proposals] before collision detection and merges consecutive hours
      * whose colliding booking sets are identical.
      */
-    fun clashesFor(proposals: Collection<SeedProposal>): List<SeedClash> =
+    fun clashesFor(
+        proposals: Collection<SeedProposal>,
+        existingBookings: Collection<Pair<String, RoomBooking>> = emptyList(),
+    ): List<SeedClash> =
         clashesFromTagged(
             proposals.flatMap { proposal ->
-                proposal.sourceBookings.map { booking -> proposal.baseCode to booking }
-            },
+                proposal.sourceBookings.map { booking -> proposal.baseCode.trim().uppercase() to booking }
+            } + existingBookings.map { (base, booking) -> base.trim().uppercase() to booking },
         )
 
     /** The batch labels [section] is split by, for the picker shown before [plan]. */

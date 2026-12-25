@@ -10,6 +10,7 @@ import com.attendo.core.backup.BackupProblem
 import com.attendo.core.backup.BackupReadResult
 import com.attendo.core.backup.BackupSnapshot
 import com.attendo.core.backup.BackupSummary
+import com.attendo.core.model.Semester
 import com.attendo.core.sync.AttendanceSyncPolicy
 import com.attendo.data.db.AttendoDatabase
 import com.attendo.data.db.toEntity
@@ -25,7 +26,10 @@ data class AppVersion(val name: String, val code: Long)
 sealed interface RestoreResult {
 
     /** Everything in the file is now in the database, and was read back to prove it. */
-    data class Restored(val summary: BackupSummary) : RestoreResult
+    data class Restored(
+        val summary: BackupSummary,
+        val restoredAt: Instant = Instant.EPOCH,
+    ) : RestoreResult
 
     /** The file was refused before anything was written. Nothing changed. */
     data class Refused(val problems: List<BackupProblem>) : RestoreResult {
@@ -143,6 +147,18 @@ class BackupRepository(
     /** The attendance record as a spreadsheet. Human-readable, and not a restorable backup. */
     suspend fun exportAttendanceCsv(): String = AttendanceCsv.export(snapshot())
 
+    /**
+     * Active courses belonging to [semester] bounded by the student's configured
+     * [com.attendo.core.model.AttendanceWindow] in [semester] (or the full snapshot when
+     * [semester] is null). Used by RolloverGate and the post-term prompt.
+     */
+    suspend fun exportSemesterAttendanceCsv(semester: Semester?): String {
+        val snap = snapshot()
+        if (semester == null) return AttendanceCsv.export(snap)
+        val window = settings.current.attendanceStart.windowIn(semester)
+        return AttendanceCsv.exportForSemester(snap, semester, window)
+    }
+
     fun suggestedBackupFileName(): String = BackupCodec.suggestedFileName(today())
 
     fun suggestedCsvFileName(): String = AttendanceCsv.suggestedFileName(today())
@@ -224,6 +240,7 @@ class BackupRepository(
 
     private suspend fun write(incoming: BackupSnapshot): RestoreResult = withSyncPaused {
         val plan = incoming.readyToWrite()
+        var committedRestoreInstant = Instant.EPOCH
 
         val failure = runCatching {
             database.withTransaction {
@@ -238,6 +255,7 @@ class BackupRepository(
                     courseDao.maxClientUpdatedAt(),
                     patternDao.maxClientUpdatedAt(),
                     sessionDao.maxClientUpdatedAt(),
+                    syncDao.maxTombstoneDeletedAt()?.toEpochMilli(),
                     existingStates.mapNotNull { it.accountsClientUpdatedAt }.maxOrNull(),
                 ).maxOrNull()
                 val restoreStamp = AttendanceSyncPolicy.effectiveMergeTimestamp(
@@ -245,6 +263,7 @@ class BackupRepository(
                     maxKnownRemote,
                 )
                 val restoreInstant = Instant.ofEpochMilli(restoreStamp)
+                committedRestoreInstant = restoreInstant
 
                 // Tombstone previously synced cloud rows so pull-before-push does not
                 // resurrect pre-restore data on top of the backup the student chose.
@@ -346,7 +365,10 @@ class BackupRepository(
         }
 
         onRestored()
-        RestoreResult.Restored(Backup(meta = metaNow(), snapshot = plan).summary)
+        RestoreResult.Restored(
+            summary = Backup(meta = metaNow(), snapshot = plan).summary,
+            restoredAt = committedRestoreInstant,
+        )
     }
 
     private fun metaNow() = BackupMeta(

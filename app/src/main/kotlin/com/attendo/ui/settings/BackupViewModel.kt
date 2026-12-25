@@ -14,6 +14,7 @@ import com.attendo.core.model.Semester
 import com.attendo.core.rollover.SemesterRecordRenderer
 import com.attendo.data.AndroidBackupStore
 import com.attendo.data.AppReset
+import com.attendo.data.AttendanceQuarantineStore
 import com.attendo.data.AttendanceRepository
 import com.attendo.data.BackupRepository
 import com.attendo.data.DocumentStore
@@ -72,6 +73,8 @@ data class BackupUiState(
      * it on — because it changes what an uninstall means.
      */
     val androidBackupEnabled: Boolean = false,
+    /** Whether a set-aside copy of a removed account's attendance exists on this phone. */
+    val hasSetAsideAttendance: Boolean = false,
 ) {
     val busy: Boolean get() = task != null
 }
@@ -99,12 +102,18 @@ class BackupViewModel(
     private val rollover: RolloverRepository? = null,
     private val semesters: SemesterRepository? = null,
     private val appScope: CoroutineScope? = null,
+    private val quarantine: AttendanceQuarantineStore? = null,
     private val clock: () -> LocalDate = LocalDate::now,
 ) : ViewModel() {
 
     private var cachedSemester: Semester? = null
 
-    private val _state = MutableStateFlow(BackupUiState(androidBackupEnabled = androidBackup.enabled.value))
+    private val _state = MutableStateFlow(
+        BackupUiState(
+            androidBackupEnabled = androidBackup.enabled.value,
+            hasSetAsideAttendance = quarantine?.exists() == true,
+        ),
+    )
 
     val state: StateFlow<BackupUiState> = _state.asStateFlow()
 
@@ -149,7 +158,12 @@ class BackupViewModel(
             cachedSemester = runCatching { semesters?.currentSemester() }.getOrNull()
             val summary = runCatching { backup.currentSummary() }.getOrNull()
             _state.update {
-                it.copy(loaded = true, current = summary, canUndo = backup.canUndo)
+                it.copy(
+                    loaded = true,
+                    current = summary,
+                    canUndo = backup.canUndo,
+                    hasSetAsideAttendance = quarantine?.exists() == true,
+                )
             }
         }
     }
@@ -158,6 +172,13 @@ class BackupViewModel(
 
     /** [target] is the document the student created in the system file picker. */
     fun exportBackup(target: Uri) = export(target, BackupTask.EXPORTING) { backup.exportBackup() }
+
+    /** Exports the set-aside backup JSON preserved when a previous server account was removed. */
+    fun exportSetAsideAttendance(target: Uri) = export(target, BackupTask.EXPORTING) {
+        quarantine?.readOrNull() ?: error("No set-aside attendance copy is available.")
+    }
+
+    fun suggestedSetAsideFileName(): String = "attendo-removed-account-${clock()}.json"
 
     fun exportCsv(target: Uri) =
         export(target, BackupTask.WRITING_CSV) { backup.exportAttendanceCsv() }
@@ -341,7 +362,11 @@ class BackupViewModel(
                 // the same rule FutureReviewTest pins for the seeded path. The settings were
                 // replaced inside write() before this branch runs, so this calendar is the
                 // restored one.
-                attendance.syncSessions(settings.current.effectiveCalendar, clock())
+                attendance.syncSessions(
+                    calendar = settings.current.effectiveCalendar,
+                    through = clock(),
+                    atLeast = result.restoredAt.takeIf { it > java.time.Instant.EPOCH },
+                )
                 val summary = result.summary
                 BackupNotice(
                     message = if (restored) {
@@ -399,6 +424,7 @@ class BackupViewModel(
                     rollover = app.rollover,
                     semesters = app.semesters,
                     appScope = app.appScope,
+                    quarantine = app.attendanceQuarantine,
                 )
             }
         }

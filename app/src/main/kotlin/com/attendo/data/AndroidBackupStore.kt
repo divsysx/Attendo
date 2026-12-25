@@ -38,6 +38,8 @@ class AndroidBackupStore(context: Context) {
 
         const val KEY_ENABLED: String = "enabled"
 
+        private const val KEY_RESTORE_SCRUB_PENDING: String = "restore_scrub_pending"
+
         /**
          * What the backup agent asks, from whatever context it is handed.
          *
@@ -50,5 +52,23 @@ class AndroidBackupStore(context: Context) {
         fun isEnabled(context: Context): Boolean =
             context.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
                 .getBoolean(KEY_ENABLED, false)
+
+        fun markRestoreScrubPending(context: Context) {
+            context.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_RESTORE_SCRUB_PENDING, true)
+                .commit()
+        }
+
+        fun isRestoreScrubPending(context: Context): Boolean =
+            context.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
+                .contains(KEY_RESTORE_SCRUB_PENDING)
+
+        fun clearRestoreScrubPending(context: Context) {
+            context.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .remove(KEY_RESTORE_SCRUB_PENDING)
+                .commit()
+        }
     }
 }

@@ -207,8 +207,11 @@ object CommunityRules {
      * that cannot judge time against the server should not advertise a
      * server-enforced window it may get wrong.
      */
-    fun undoDeadline(createdAt: Instant, serverNow: Instant?): Instant? =
-        serverNow?.plus(Duration.between(serverNow, createdAt))?.plusSeconds(FRESH_UNDO_SECONDS.toLong())
+    fun undoDeadline(createdAt: Instant, serverNow: Instant?): Instant? {
+        if (serverNow == null) return null
+        val clampedCreated = if (createdAt.isAfter(serverNow)) serverNow else createdAt
+        return clampedCreated.plusSeconds(FRESH_UNDO_SECONDS.toLong())
+    }
 
     // ---------------------------------------------------------------- expiry
 

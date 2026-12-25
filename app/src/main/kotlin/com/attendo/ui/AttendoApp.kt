@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -46,6 +47,8 @@ import com.attendo.ui.rooms.RoomDetailScreen
 import com.attendo.ui.rooms.RoomsScreen
 import com.attendo.ui.rooms.RoomsViewModel
 import com.attendo.ui.settings.AccountSettingsScreen
+import com.attendo.ui.settings.AccountTransitionDialogs
+import com.attendo.ui.settings.AccountViewModel
 import com.attendo.ui.settings.AttendanceTargetsScreen
 import com.attendo.ui.settings.BackupScreen
 import com.attendo.ui.settings.HolidaysScreen
@@ -55,6 +58,7 @@ import com.attendo.ui.settings.ReportingIdentityScreen
 import com.attendo.ui.settings.SettingsScreen
 import com.attendo.ui.settings.WorkingSaturdaysScreen
 import com.attendo.ui.rollover.RolloverGate
+import com.attendo.ui.rollover.RolloverUiState
 import com.attendo.ui.rollover.RolloverViewModel
 import com.attendo.ui.theme.LocalReducedMotion
 import java.time.LocalDate
@@ -95,6 +99,16 @@ fun AttendoApp() {
     // the app rather than to a destination. See RemovedAccountNotice.
     val removedAccountNoticeViewModel: RemovedAccountNoticeViewModel =
         viewModel(factory = RemovedAccountNoticeViewModel.Factory)
+    val accountViewModel: AccountViewModel =
+        viewModel(factory = AccountViewModel.Factory)
+
+    val rolloverState by rolloverViewModel.state.collectAsStateWithLifecycle()
+    val removedAccountVisible by removedAccountNoticeViewModel.visible.collectAsStateWithLifecycle()
+    val accountState by accountViewModel.state.collectAsStateWithLifecycle()
+    val suppressDashboardDialogs =
+        rolloverState !is RolloverUiState.Idle ||
+            removedAccountVisible ||
+            accountState.transitionPrompt != null
 
     val reducedMotion = LocalReducedMotion.current
     val navFadeMs = if (reducedMotion) 0 else 180
@@ -138,6 +152,7 @@ fun AttendoApp() {
                     onOpenCourses = { navController.navigate(Routes.COURSES) },
                     onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                     onSeed = { navController.navigate(Routes.SEED) },
+                    suppressTransientDialogs = suppressDashboardDialogs,
                 )
             }
 
@@ -227,7 +242,10 @@ fun AttendoApp() {
             }
 
             composable(Routes.ACCOUNT) {
-                AccountSettingsScreen(onBack = navController::popBackStack)
+                AccountSettingsScreen(
+                    onBack = navController::popBackStack,
+                    viewModel = accountViewModel,
+                )
             }
 
             composable(Routes.REPORTING_IDENTITY) {
@@ -269,6 +287,7 @@ fun AttendoApp() {
         // screen: the account was removed by somebody else, so the student was signed out and
         // told nothing. Composes nothing unless that is true and unacknowledged.
         RemovedAccountNotice(viewModel = removedAccountNoticeViewModel)
+        AccountTransitionDialogs(viewModel = accountViewModel)
     }
 }
 

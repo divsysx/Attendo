@@ -180,6 +180,7 @@ class UpdateManager(
         val current = _state.value
         val manifest = when (current) {
             is UpdateState.ReadyToInstall -> current.manifest
+            is UpdateState.Installing -> current.manifest
             else -> return
         }
         val apk = files.existingApk(manifest.versionName) ?: run {
@@ -191,11 +192,40 @@ class UpdateManager(
             setDataAndType(uri, "application/vnd.android.package-archive")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        runCatching {
+        val started = runCatching {
             context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.isSuccess
+        if (started) {
             analytics.updateInstallLaunched()
             _state.value = UpdateState.Installing(manifest)
+        } else {
+            _state.value = UpdateState.ReadyToInstall(manifest)
         }
+    }
+
+    /**
+     * Reconciles a pending [UpdateState.Installing] card when the student returns from Android's
+     * package installer or the "Install unknown apps" permission screen.
+     */
+    fun onAppForegrounded() {
+        val installing = _state.value as? UpdateState.Installing ?: return
+        val installedNow = runCatching { verifier.installed() }.getOrNull()
+        if (installedNow != null && !installedNow.isUpdateTo(installing.manifest)) {
+            files.clear()
+            _state.value = UpdateState.Idle
+        } else if (files.existingApk(installing.manifest.versionName) != null) {
+            _state.value = UpdateState.ReadyToInstall(installing.manifest)
+        } else {
+            _state.value = UpdateState.Available(installing.manifest)
+        }
+    }
+
+    /** Cancels any active download, deletes staged APKs, and resets to [UpdateState.Idle]. */
+    fun cancelAndReset() {
+        downloadJob?.cancel()
+        downloadJob = null
+        files.clear()
+        _state.value = UpdateState.Idle
     }
 
     /**

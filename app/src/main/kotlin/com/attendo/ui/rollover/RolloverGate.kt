@@ -1,5 +1,6 @@
 package com.attendo.ui.rollover
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -60,6 +61,10 @@ fun RolloverGate(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     if (state is RolloverUiState.Idle) return
+
+    BackHandler(enabled = state is RolloverUiState.Required) {
+        viewModel.remindLater()
+    }
 
     // Launchers are created unconditionally so they survive recompositions without losing the
     // registration — the same pattern the Backup screen follows.

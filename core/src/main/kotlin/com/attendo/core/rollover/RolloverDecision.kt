@@ -65,6 +65,7 @@ fun detectRollover(
     hasTrackedData: Boolean = true,
 ): RolloverDecision = when {
     current == null -> RolloverDecision.EstablishSilently
+    current.isAfterTerm(bundled) -> RolloverDecision.None
     !hasTrackedData && (
         !current.isSameTermAs(bundled) ||
             current.startDate != bundled.startDate ||

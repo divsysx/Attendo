@@ -148,6 +148,51 @@ class BackupMigrationsTest {
         assertEquals(BackupCodec.FORMAT_VERSION, BackupMigrations.CURRENT)
     }
 
+    @Test
+    fun `v1 migration links explicit null semesterRef to synthesized m1 semester`() {
+        val v1Course = JsonObject(
+            mapOf(
+                "ref" to JsonPrimitive("c1"),
+                "name" to JsonPrimitive("Algorithms"),
+                "code" to JsonPrimitive("ALG"),
+                "semesterRef" to kotlinx.serialization.json.JsonNull,
+            ),
+        )
+        val v1Payload = JsonObject(
+            mapOf(
+                "calendar" to JsonObject(
+                    mapOf(
+                        "termStart" to JsonPrimitive("2026-07-28"),
+                        "termEnd" to JsonPrimitive("2026-12-15"),
+                    ),
+                ),
+                "courses" to kotlinx.serialization.json.JsonArray(listOf(v1Course)),
+            ),
+        )
+
+        val migrated = BackupMigrations.migrate(v1Payload, from = 1)
+        val migratedCourse = (migrated.getValue("courses") as kotlinx.serialization.json.JsonArray).single() as JsonObject
+        assertEquals("m1", (migratedCourse.getValue("semesterRef") as JsonPrimitive).content)
+    }
+
+    @Test
+    fun `v1 migration preserves malformed non-array courses field so codec reports MalformedField`() {
+        val malformed = JsonObject(
+            mapOf(
+                "calendar" to JsonObject(
+                    mapOf(
+                        "termStart" to JsonPrimitive("2026-07-28"),
+                        "termEnd" to JsonPrimitive("2026-12-15"),
+                    ),
+                ),
+                "courses" to JsonPrimitive("not-an-array"),
+            ),
+        )
+
+        val migrated = BackupMigrations.migrate(malformed, from = 1)
+        assertEquals(JsonPrimitive("not-an-array"), migrated["courses"])
+    }
+
     // ---- helpers ------------------------------------------------------------
 
     /** A step that leaves a mark, so the order the steps ran in is visible in the result. */

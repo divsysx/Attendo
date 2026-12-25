@@ -49,8 +49,8 @@ class RemoteReportApi(private val client: CommunityClient) {
     /** A submission's outcome, mapped from the server's envelope. */
     sealed interface SubmitResult {
         /** Accepted (or already accepted — same id, no double effect). */
-        data class Ok(val observationId: String?): SubmitResult
-        data class Rejected(val code: String): SubmitResult
+        data class Ok(val observationId: String?, val serverNow: Instant? = null) : SubmitResult
+        data class Rejected(val code: String) : SubmitResult
         /** Network/transport failure — retryable, never terminal. */
         data object Unreachable : SubmitResult
     }
@@ -99,7 +99,10 @@ class RemoteReportApi(private val client: CommunityClient) {
         ),
     ) { body ->
         when {
-            body.bool("ok") -> SubmitResult.Ok(body.str("id"))
+            body.bool("ok") -> SubmitResult.Ok(
+                observationId = body.str("id"),
+                serverNow = body.str("server_now")?.let(::instantOrNull),
+            )
             else -> SubmitResult.Rejected(body.str("code") ?: "rejected")
         }
     }
@@ -129,7 +132,10 @@ class RemoteReportApi(private val client: CommunityClient) {
         ),
     ) { body ->
         when {
-            body.bool("ok") -> SubmitResult.Ok(body.str("id"))
+            body.bool("ok") -> SubmitResult.Ok(
+                observationId = body.str("id"),
+                serverNow = body.str("server_now")?.let(::instantOrNull),
+            )
             else -> SubmitResult.Rejected(body.str("code") ?: "rejected")
         }
     }
@@ -380,6 +386,14 @@ class RemoteReportApi(private val client: CommunityClient) {
         val transferClaimDeadline: Instant? = null,
         /** The claimant's twin of [transferClaimDeadline]: when the old phone's veto ends. */
         val claimDeadline: Instant? = null,
+        /** Server timestamp returned alongside the status check. */
+        val serverNow: Instant? = null,
+        /** True when this owner has an unclaimed `armed` export code still within its 72h TTL. */
+        val transferArmed: Boolean = false,
+        /** Expiry of the unclaimed `armed` export code, when [transferArmed] is true. */
+        val transferArmedExpiresAt: Instant? = null,
+        /** Reason the most recent claim by this claimant was aborted, if any. */
+        val lastClaimAbortReason: String? = null,
     )
 
     suspend fun identityStatus(): IdentityStatus? = runCatching {
@@ -396,6 +410,10 @@ class RemoteReportApi(private val client: CommunityClient) {
                 ?.toSet() ?: emptySet(),
             transferClaimDeadline = obj.str("transfer_claim_deadline")?.let(::instantOrNull),
             claimDeadline = obj.str("claim_deadline")?.let(::instantOrNull),
+            serverNow = obj.str("server_now")?.let(::instantOrNull),
+            transferArmed = obj.bool("transfer_armed"),
+            transferArmedExpiresAt = obj.str("transfer_armed_expires_at")?.let(::instantOrNull),
+            lastClaimAbortReason = obj.str("last_claim_abort_reason"),
         )
     }.getOrNull()
 

@@ -51,6 +51,9 @@ class AttendanceQuarantineStore(private val directory: File) {
      */
     fun exists(): Boolean = file.isFile && file.length() > 0L
 
+    /** Reads the set-aside backup JSON if present, or null when none exists. */
+    fun readOrNull(): String? = if (exists()) file.readText() else null
+
     /** Throws if the copy cannot be written — the caller must not clear anything without one. */
     fun write(text: String) {
         directory.mkdirs()

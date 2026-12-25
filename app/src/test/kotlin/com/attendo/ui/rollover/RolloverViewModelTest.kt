@@ -589,4 +589,52 @@ class RolloverViewModelTest {
             collector.cancel()
         }
     }
+
+    @Test
+    fun `C8 legacy install with tracked 2026 ODD sessions and no semester row prompts RolloverGate when bundle is 2027 EVEN`() = runBlocking {
+        val courseId = database.courseDao().insert(
+            Course(
+                name = "Algorithms",
+                code = "ALG",
+                targetPercent = Percent.DEFAULT_TARGET,
+                semesterId = null,
+            ).toEntity(),
+        )
+        attendance.addAdhoc(courseId, LocalDate.of(2026, 9, 14), startHour = 10, unitsPlanned = 1)
+        assertNull(semesters.currentSemester())
+
+        val seq2 = signedBundle(
+            sequence = 2,
+            revision = "2027-even-r1",
+            termYear = 2027,
+            termType = "EVEN",
+            termStart = "2027-01-12",
+            termEnd = "2027-05-08",
+            effectiveFrom = "2027-01-12",
+        )
+        writeActiveBundle(seq2)
+
+        val repo = TimetableRepository(
+            context = context,
+            publicKeySpki = publicKeySpki,
+            fetchRemote = { _, _ -> ConditionalTextResponse.NotModified },
+        )
+        val migrator = TimetableMigrator(context, attendance, repo, settings, semesters)
+        val vm = RolloverViewModel(
+            semesters = semesters,
+            rollover = rollover,
+            backup = backup,
+            documents = documents,
+            timetables = repo,
+            timetableMigration = migrator,
+            attendance = attendance,
+        )
+
+        drainUntil { vm.state.value is RolloverUiState.Required }
+        val required = vm.state.value as RolloverUiState.Required
+        assertEquals(2026, required.current.year)
+        assertEquals(SemesterType.ODD, required.current.type)
+        assertEquals(2027, required.bundled.year)
+        assertEquals(SemesterType.EVEN, required.bundled.type)
+    }
 }

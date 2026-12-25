@@ -212,6 +212,35 @@ class BackupRoundTripTest {
     }
 
     @Test
+    fun `an asymmetric one-sided reschedule link after re-rescheduling still exports a valid importable backup`() {
+        // Regression for C6: if an orphaned replacement B still had movedFromSessionId = A.id
+        // after A was re-rescheduled to C (so A.movedToSessionId == C.id != B.id), exporting
+        // must strip the broken one-sided link rather than producing an un-importable JSON file.
+        val orphanReplacement = ClassSession(
+            id = 9999L,
+            courseId = BackupFixtures.adec.id,
+            patternId = null,
+            date = LocalDate.of(2026, 9, 3),
+            startHour = 15,
+            unitsPlanned = 2,
+            unitsMask = UnitMask.allPresent(2),
+            status = SessionStatus.HELD,
+            kind = SessionKind.LECTURE,
+            movedFromSessionId = BackupFixtures.movedAway.id, // movedAway actually points to movedTo, not 9999L!
+        )
+        val asymmetric = original.copy(sessions = original.sessions + orphanReplacement)
+
+        val snapshot = readOk(encoded(asymmetric)).snapshot
+        val recoveredOrphan = snapshot.sessions.single { it.date == LocalDate.of(2026, 9, 3) && it.startHour == 15 }
+        val validCancelled = snapshot.session(BackupFixtures.movedAway)
+        val validReplacement = snapshot.session(BackupFixtures.movedTo)
+
+        assertNull(recoveredOrphan.movedFromSessionId)
+        assertEquals(validReplacement.id, validCancelled.movedToSessionId)
+        assertEquals(validCancelled.id, validReplacement.movedFromSessionId)
+    }
+
+    @Test
     fun `an extra class comes back ad-hoc`() {
         val session = restored(BackupFixtures.extraClass)
 

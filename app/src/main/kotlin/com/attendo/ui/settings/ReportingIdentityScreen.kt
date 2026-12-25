@@ -91,7 +91,8 @@ internal val IDENTITY_FILE_CONFIRM_EXPORT: String =
 internal val IDENTITY_FILE_CONFIRM_IMPORT: String =
     "This moves your reporting identity, reports, polls and reputation to this phone.\n\n" +
         "The old phone has 24 hours to cancel. Community activity on that phone also " +
-        "cancels the move. After the waiting period, import the same file again to finish.\n\n" +
+        "cancels the move. After the waiting period, import the same file again within " +
+        "24 hours to finish.\n\n" +
         "Attendo never merges two identities. If this phone has Community history, the " +
         "import stops. You can choose to replace its identity in a separate confirmation. " +
         "Replacement permanently deletes its history."
@@ -443,6 +444,19 @@ private fun IdentityContent(
                     )
                 }
             }
+        } else if (state.linkedAccount) {
+            item {
+                GroupedTonalCard {
+                    Text(
+                        text = "You're signed in with GitHub. Your reporting identity, reports, " +
+                            "polls and reputation follow your GitHub login automatically across " +
+                            "phones. You don't need an .atid file.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
+            }
         } else {
             if (state.superseded) {
                 item { SectionLabel("This identity has moved") }
@@ -508,6 +522,7 @@ private fun IdentityContent(
                                     lead = "Nothing moves without your answer until",
                                     deadline = deadline,
                                     tail = "After that, the other phone can finish without approval.",
+                                    serverNow = state.serverNow,
                                 )
                             }
                             AttendoPrimaryButton(onClick = onKeep, modifier = Modifier.fillMaxWidth()) {
@@ -515,6 +530,29 @@ private fun IdentityContent(
                             }
                             AttendoSecondaryButton(onClick = onLetItMove, modifier = Modifier.fillMaxWidth()) {
                                 Text("Let it move now")
+                            }
+                        }
+                    }
+                }
+            } else if (state.transferArmed) {
+                item { SectionLabel("Active export code") }
+                item {
+                    GroupedTonalCard {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            val expiryNote = state.transferArmedExpiresAt?.let {
+                                " It expires ${it.localLabel()}."
+                            }.orEmpty()
+                            Text(
+                                text = "An unused identity export code is active.$expiryNote " +
+                                    "Cancel it if you lost the file or want to export a new one.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            AttendoSecondaryButton(onClick = onKeep, modifier = Modifier.fillMaxWidth()) {
+                                Text("Cancel unused export code")
                             }
                         }
                     }
@@ -560,7 +598,9 @@ private fun IdentityContent(
                                     "deleted. If it is cancelled or expires, all existing " +
                                     "history stays intact."
                             } else {
-                                "Transfer requested. The old phone can still cancel."
+                                "Transfer requested. The old phone can still cancel. " +
+                                    "Community actions here are paused. Reports are saved and " +
+                                    "sent when the transfer is resolved."
                             },
                             style = MaterialTheme.typography.bodySmall,
                         )
@@ -569,12 +609,30 @@ private fun IdentityContent(
                 state.claimDeadline?.let { deadline ->
                     item {
                         GroupedTonalCard {
-                            Column(modifier = Modifier.padding(16.dp)) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
                                 DeadlineLine(
                                     lead = "The old phone can cancel until",
                                     deadline = deadline,
-                                    tail = "Then import the same file again to finish.",
+                                    tail = "Then import the same file again within 24 hours to finish.",
+                                    serverNow = state.serverNow,
                                 )
+                                AttendoSecondaryButton(onClick = onKeep, modifier = Modifier.fillMaxWidth()) {
+                                    Text("Cancel transfer")
+                                }
+                            }
+                        }
+                    }
+                }
+                if (state.claimDeadline == null) {
+                    item {
+                        GroupedTonalCard {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                AttendoSecondaryButton(onClick = onKeep, modifier = Modifier.fillMaxWidth()) {
+                                    Text("Cancel transfer")
+                                }
                             }
                         }
                     }
@@ -662,12 +720,25 @@ private fun IdentityContent(
  * guess, so a phone opened late still reads the truth.
  */
 @Composable
-private fun DeadlineLine(lead: String, deadline: Instant, tail: String) {
-    var nowMs by remember(deadline) { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(deadline) {
+private fun DeadlineLine(
+    lead: String,
+    deadline: Instant,
+    tail: String,
+    serverNow: Instant? = null,
+) {
+    val anchorNano = remember(deadline, serverNow) { System.nanoTime() }
+    var nowMs by remember(deadline, serverNow) {
+        mutableLongStateOf(serverNow?.toEpochMilli() ?: System.currentTimeMillis())
+    }
+    LaunchedEffect(deadline, serverNow) {
         while (true) {
             delay(1_000)
-            nowMs = System.currentTimeMillis()
+            nowMs = if (serverNow != null) {
+                val elapsedNanos = (System.nanoTime() - anchorNano).coerceAtLeast(0L)
+                serverNow.plusNanos(elapsedNanos).toEpochMilli()
+            } else {
+                System.currentTimeMillis()
+            }
         }
     }
     val remaining = Duration.between(Instant.ofEpochMilli(nowMs), deadline)
@@ -770,7 +841,10 @@ private fun PassphraseDialog(
         confirmButton = {
             TextButton(onClick = {
                 when {
-                    exporting && passphrase.length < MIN_PASSPHRASE ->
+                    exporting && (
+                        passphrase.length < MIN_PASSPHRASE ||
+                            passphrase.trim().let { it.codePointCount(0, it.length) < MIN_PASSPHRASE }
+                        ) ->
                         error = "At least $MIN_PASSPHRASE characters"
                     exporting && passphrase != repeat ->
                         error = "Passphrases don't match"
@@ -817,7 +891,7 @@ private fun PassphraseField(
         )
         TextButton(
             onClick = {
-                val text = clipboard.getText()?.text?.trim()
+                val text = clipboard.getText()?.text?.trimEnd('\r', '\n')
                 if (text.isNullOrEmpty()) onPasteNothing() else onChange(text)
             },
             modifier = Modifier.align(Alignment.End),

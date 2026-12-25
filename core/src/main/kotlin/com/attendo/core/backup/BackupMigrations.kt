@@ -110,9 +110,9 @@ internal object BackupMigrations {
         val derived = semesterOf(payload["calendar"] as? JsonObject)
             ?: return payload.with("semesters" to JsonArray(emptyList()))
 
-        return payload
-            .with("semesters" to JsonArray(listOf(derived.toWire())))
-            .with("courses" to linkLiveCourses(payload["courses"] as? JsonArray))
+        val withSemesters = payload.with("semesters" to JsonArray(listOf(derived.toWire())))
+        val coursesArray = payload["courses"] as? JsonArray ?: return withSemesters
+        return withSemesters.with("courses" to linkLiveCourses(coursesArray))
     }
 
     private fun semesterOf(calendar: JsonObject?): Semester? {
@@ -123,13 +123,14 @@ internal object BackupMigrations {
         return runCatching { Semester.spanning(start, end) }.getOrNull()
     }
 
-    private fun linkLiveCourses(courses: JsonArray?): JsonArray = JsonArray(
-        courses.orEmpty().map { element ->
+    private fun linkLiveCourses(courses: JsonArray): JsonArray = JsonArray(
+        courses.map { element ->
             val course = element as? JsonObject ?: return@map element
             val archived = (course["archived"] as? JsonPrimitive)?.booleanOrNull ?: false
+            val existingRef = course["semesterRef"]?.takeIf { it !is kotlinx.serialization.json.JsonNull }
             when {
                 archived -> course
-                course["semesterRef"] != null -> course
+                existingRef != null -> course
                 else -> course.with("semesterRef" to JsonPrimitive(V1_SEMESTER_REF))
             }
         },

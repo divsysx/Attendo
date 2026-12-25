@@ -137,6 +137,7 @@ fun RoomDetailScreen(
                 )
             },
             onDismiss = { reportOpen = false },
+            now = communityViewModel::anchoredNow,
         )
     }
 
@@ -217,7 +218,7 @@ private fun RoomWeekList(
                         RoomTimelineStrip(
                             busyHours = todayBusyHours,
                             activeHour = if (state.statusNow != null) {
-                                java.time.LocalTime.now().hour.takeIf { it in 9..17 }
+                                java.time.LocalTime.now(java.time.ZoneId.of("Asia/Kolkata")).hour.takeIf { it in 9..17 }
                             } else {
                                 null
                             },

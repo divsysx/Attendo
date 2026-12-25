@@ -18,6 +18,8 @@ import com.attendo.core.model.SessionStatus
 import com.attendo.data.AttendanceRepository
 import com.attendo.data.SemesterRepository
 import com.attendo.data.SettingsStore
+import com.attendo.data.Timetable
+import com.attendo.data.TimetableRepository
 import com.attendo.ui.container
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -75,16 +77,22 @@ class DayReviewViewModel(
     private val settings: SettingsStore,
     initialDate: LocalDate,
     private val semesters: SemesterRepository? = null,
+    private val timetables: TimetableRepository? = null,
     private val clock: () -> LocalDate = LocalDate::now,
 ) : ViewModel() {
 
     private val date = MutableStateFlow(initialDate)
 
+    init {
+        viewModelScope.launch(Dispatchers.IO) { timetables?.ensureLoaded() }
+    }
+
     private val settingsAndSemester = combine(
         settings.settings,
         semesters?.current ?: flowOf(null),
-    ) { appSettings, semester ->
-        appSettings to semester
+        timetables?.timetable ?: flowOf(Timetable.EMPTY),
+    ) { appSettings, semester, loadedTimetable ->
+        Triple(appSettings, semester, loadedTimetable)
     }
 
     val state: StateFlow<DayReviewUiState> = combine(
@@ -93,11 +101,16 @@ class DayReviewViewModel(
         attendance.patterns,
         attendance.sessions,
         settingsAndSemester,
-    ) { day, courses, patterns, sessions, (appSettings, semester) ->
+    ) { day, courses, patterns, sessions, (appSettings, semester, loadedTimetable) ->
         val active = courses.filterNot { it.archived }
         val activeIds = active.mapTo(mutableSetOf()) { it.id }
         val ownSessions = sessions.filter { it.courseId in activeIds }
-        val effectiveCalendar = appSettings.effectiveCalendar
+        val recurringOverride = if (timetables != null) {
+            timetables.effectiveForSemester(loadedTimetable, semester).recurringSaturdaySections
+        } else {
+            null
+        }
+        val effectiveCalendar = appSettings.effectiveCalendar(recurringOverride)
         val effectiveTermEnd = AttendanceEngine.effectiveTermEnd(effectiveCalendar, semester)
         val plan = SessionGenerator.dayPlan(
             date = day,
@@ -141,10 +154,18 @@ class DayReviewViewModel(
 
     // ---- the whole day ------------------------------------------------------
 
+    private suspend fun activeEffectiveCalendar(): AcademicCalendar {
+        val repo = timetables ?: return settings.current.effectiveCalendar
+        val loaded = repo.ensureLoaded()
+        val semester = semesters?.currentSemester()
+        val recurringOverride = repo.effectiveForSemester(loaded, semester).recurringSaturdaySections
+        return settings.current.effectiveCalendar(recurringOverride)
+    }
+
     /** Commits every pending row, drafts included, as fully attended. */
     fun approveAll() {
         viewModelScope.launch {
-            attendance.approveDay(date.value, settings.current.effectiveCalendar)
+            attendance.approveDay(date.value, activeEffectiveCalendar())
         }
     }
 
@@ -154,7 +175,7 @@ class DayReviewViewModel(
      */
     fun markAllAbsent() {
         viewModelScope.launch {
-            attendance.markDayAbsent(date.value, settings.current.effectiveCalendar)
+            attendance.markDayAbsent(date.value, activeEffectiveCalendar())
         }
     }
 
@@ -257,6 +278,7 @@ class DayReviewViewModel(
                     settings = container.settings,
                     initialDate = date,
                     semesters = container.semesters,
+                    timetables = container.timetable,
                 )
             }
         }

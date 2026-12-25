@@ -1,5 +1,7 @@
 package com.attendo.core.backup
 
+import com.attendo.core.model.AttendanceWindow
+import com.attendo.core.model.Semester
 import com.attendo.core.model.SessionStatus
 import java.time.LocalDate
 import java.time.format.TextStyle
@@ -33,6 +35,10 @@ object AttendanceCsv {
 
     const val MIME_TYPE: String = "text/csv"
 
+    const val UTF8_BOM: String = "\uFEFF"
+
+    private val FORMULA_TRIGGERS: CharArray = charArrayOf('=', '+', '-', '@', '\t', '\r')
+
     // Column names are words the user has seen: the app says "hours planned" and "hours
     // attended" everywhere, and this file is the one export a student opens in a spreadsheet.
     const val HEADER: String = "date,day,course_code,course_name,kind,start_hour,slot," +
@@ -40,6 +46,31 @@ object AttendanceCsv {
 
     /** `attendo-attendance-2026-08-19.csv` */
     fun suggestedFileName(on: LocalDate): String = "attendo-attendance-$on.csv"
+
+    /**
+     * Exports active courses belonging to [semester] (including adopted `semesterId == null`
+     * courses) restricted to sessions falling inside [window]. Used by the semester rollover
+     * gate and the post-term prompt so semester exports match the figures on screen.
+     */
+    fun exportForSemester(
+        snapshot: BackupSnapshot,
+        semester: Semester,
+        window: AttendanceWindow,
+    ): String {
+        val activeCourses = snapshot.courses.filter { course ->
+            !course.archived && (course.semesterId == null || course.semesterId == semester.id)
+        }
+        val activeIds = activeCourses.mapTo(HashSet()) { it.id }
+        val scopedSessions = snapshot.sessions.filter { session ->
+            session.courseId in activeIds && session.date in window
+        }
+        return export(
+            snapshot.copy(
+                courses = activeCourses,
+                sessions = scopedSessions,
+            ),
+        )
+    }
 
     fun export(snapshot: BackupSnapshot): String {
         val courses = snapshot.courses.associateBy { it.id }
@@ -53,6 +84,7 @@ object AttendanceCsv {
         )
 
         return buildString {
+            append(UTF8_BOM)
             append(HEADER).append('\n')
             rows.forEach { session ->
                 val course = courses[session.courseId]
@@ -89,14 +121,16 @@ object AttendanceCsv {
     }
 
     /**
-     * Quotes a field only when it has to be — a comma, a quote, or a line break in a room name
-     * or a note. Matches [com.attendo.core.data.TimetableCsv]'s reader, which is the other place
-     * in this app that speaks CSV.
+     * Neutralizes spreadsheet formula triggers (`=`, `+`, `-`, `@`, `\t`, `\r`) with a leading
+     * apostrophe and quotes fields containing commas, quotes, or line breaks. Matches
+     * [com.attendo.core.data.TimetableCsv]'s reader.
      */
-    private fun escape(value: String): String =
-        if (value.any { it == ',' || it == '"' || it == '\n' || it == '\r' }) {
-            "\"" + value.replace("\"", "\"\"") + "\""
+    private fun escape(value: String): String {
+        val safe = if (value.isNotEmpty() && value[0] in FORMULA_TRIGGERS) "'$value" else value
+        return if (safe.any { it == ',' || it == '"' || it == '\n' || it == '\r' }) {
+            "\"" + safe.replace("\"", "\"\"") + "\""
         } else {
-            value
+            safe
         }
+    }
 }

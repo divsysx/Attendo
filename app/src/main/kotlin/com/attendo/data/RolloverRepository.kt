@@ -118,9 +118,9 @@ class RolloverRepository(
             val existing = existingEntity?.toModel()
             val adopted = when {
                 existing == null -> {
-                    val id = semesterDao.insert(
-                        bundled.copy(id = 0L, archived = false).toEntity().owed(now()),
-                    )
+                    val base = bundled.copy(id = 0L, archived = false).toEntity()
+                    val entity = if (hasTrackedData) base.owed(now()) else base
+                    val id = semesterDao.insert(entity)
                     bundled.copy(id = id, archived = false)
                 }
 
@@ -128,11 +128,16 @@ class RolloverRepository(
                     if (!hasTrackedData &&
                         (existing.startDate != bundled.startDate || existing.endDate != bundled.endDate)
                     ) {
-                        val updated = existingEntity.copy(
+                        val base = existingEntity.copy(
                             startDate = bundled.startDate,
                             endDate = bundled.endDate,
                             archived = false,
-                        ).owed(now())
+                        )
+                        val updated = if (existingEntity.cloudId != null || existingEntity.dirty) {
+                            base.owed(now())
+                        } else {
+                            base
+                        }
                         semesterDao.update(updated)
                         updated.toModel()
                     } else {
@@ -143,13 +148,16 @@ class RolloverRepository(
                 !hasTrackedData -> {
                     // Fresh install with zero courses and zero sessions: replace the empty
                     // placeholder semester row with the active bundle's termHint verbatim.
-                    attendance.recordRemoval(
-                        AttendanceSyncStore.DeletedRows(semesters = semesterDao.all()),
-                        now(),
-                    )
+                    val syncedSemesters = semesterDao.all().filter { it.cloudId != null }
+                    if (syncedSemesters.isNotEmpty()) {
+                        attendance.recordRemoval(
+                            AttendanceSyncStore.DeletedRows(semesters = syncedSemesters),
+                            now(),
+                        )
+                    }
                     semesterDao.deleteAll()
                     val id = semesterDao.insert(
-                        bundled.copy(id = 0L, archived = false).toEntity().owed(now()),
+                        bundled.copy(id = 0L, archived = false).toEntity(),
                     )
                     bundled.copy(id = id, archived = false)
                 }
@@ -157,7 +165,12 @@ class RolloverRepository(
                 else -> existing
             }
             if (hasTrackedData) {
-                courseDao.adoptOrphans(adopted.id, now().toEpochMilli())
+                val stamp = now().toEpochMilli()
+                val adoptedRow = semesterDao.byId(adopted.id)
+                if (adoptedRow != null && !adoptedRow.dirty && adoptedRow.clientUpdatedAt == null && adoptedRow.cloudId == null) {
+                    semesterDao.update(adoptedRow.copy(clientUpdatedAt = stamp, dirty = true))
+                }
+                courseDao.adoptOrphans(adopted.id, stamp)
             }
             adopted
         }

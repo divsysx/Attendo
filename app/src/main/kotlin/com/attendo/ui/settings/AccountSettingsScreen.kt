@@ -272,7 +272,18 @@ fun AccountSettingsScreen(
             },
         )
     }
+}
 
+/**
+ * Root-mounted account ownership switch and logged-out reconciliation prompts so a
+ * cold-start OAuth return never strands sync in silent Refused limbo when Account
+ * Settings is not open.
+ */
+@Composable
+fun AccountTransitionDialogs(
+    viewModel: AccountViewModel,
+) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
     state.transitionPrompt?.let { prompt ->
         when (prompt) {
             is AccountTransitionPrompt.SwitchAccount -> {

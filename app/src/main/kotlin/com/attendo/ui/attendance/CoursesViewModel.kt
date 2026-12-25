@@ -19,11 +19,14 @@ import com.attendo.core.model.SessionPattern
 import com.attendo.data.AttendanceRepository
 import com.attendo.data.SemesterRepository
 import com.attendo.data.SettingsStore
+import com.attendo.data.Timetable
+import com.attendo.data.TimetableRepository
 import com.attendo.ui.container
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -86,21 +89,36 @@ class CoursesViewModel(
     private val attendance: AttendanceRepository,
     private val semesters: SemesterRepository,
     private val settings: SettingsStore,
+    private val timetables: TimetableRepository? = null,
     private val clock: () -> LocalDate = LocalDate::now,
 ) : ViewModel() {
+
+    init {
+        viewModelScope.launch(Dispatchers.IO) { timetables?.ensureLoaded() }
+    }
+
+    private val settingsAndTimetable = combine(
+        settings.settings,
+        timetables?.timetable ?: flowOf(Timetable.EMPTY),
+    ) { appSettings, loadedTimetable -> appSettings to loadedTimetable }
 
     val state: StateFlow<CoursesUiState> = combine(
         attendance.courses,
         attendance.patterns,
         attendance.sessions,
         semesters.current,
-        settings.settings,
-    ) { courses, patterns, sessions, current, appSettings ->
+        settingsAndTimetable,
+    ) { courses, patterns, sessions, current, (appSettings, loadedTimetable) ->
         val (archived, live) = courses.partition { it.archived }
         val start = appSettings.attendanceStart
         // Read once per emission rather than per group: the rows carry an unmarked count, and
         // a class that has not happened yet is not one of the things left to mark.
         val today = clock()
+        val recurringOverride = if (timetables != null) {
+            timetables.effectiveForSemester(loadedTimetable, current).recurringSaturdaySections
+        } else {
+            null
+        }
 
         // Orphans sit with the live semester for the same reason they do on the dashboard: they
         // belong to no term, and a course shown in no group at all is a course a student cannot
@@ -118,8 +136,8 @@ class CoursesViewModel(
                 sessions = sessions,
                 start = start,
                 overallTarget = appSettings.overallTarget,
-                calendar = appSettings.effectiveCalendar,
-                recurringSaturdays = RecurringSaturdays.appliesTo(appSettings.section),
+                calendar = appSettings.effectiveCalendar(recurringOverride),
+                recurringSaturdays = RecurringSaturdays.appliesTo(appSettings.section, recurringOverride),
                 today = today,
                 isCurrent = true,
             ),
@@ -206,6 +224,7 @@ class CoursesViewModel(
                     container.attendance,
                     container.semesters,
                     container.settings,
+                    container.timetable,
                 )
             }
         }

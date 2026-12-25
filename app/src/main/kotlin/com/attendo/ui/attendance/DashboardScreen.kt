@@ -114,6 +114,7 @@ fun DashboardScreen(
     onOpenCourses: () -> Unit,
     onOpenSettings: () -> Unit,
     onSeed: () -> Unit,
+    suppressTransientDialogs: Boolean = false,
     viewModel: DashboardViewModel = viewModel(factory = DashboardViewModel.Factory),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -225,7 +226,11 @@ fun DashboardScreen(
         onCancelBacklog = viewModel::cancelBacklog,
     )
 
-    if (dialog == null && csvExportState is DashboardCsvExportState.Idle && state.showPostTermCsvDialog) {
+    if (!suppressTransientDialogs &&
+        dialog == null &&
+        csvExportState is DashboardCsvExportState.Idle &&
+        state.showPostTermCsvDialog
+    ) {
         PostTermCsvExportDialog(
             semesterLabel = state.semester?.label,
             termEnd = state.termEnd,

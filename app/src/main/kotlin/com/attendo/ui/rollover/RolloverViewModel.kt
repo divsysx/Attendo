@@ -7,7 +7,9 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.attendo.core.model.AcademicCalendar
+import com.attendo.core.model.ClassSession
 import com.attendo.core.model.Semester
+import com.attendo.core.model.SemesterType
 import com.attendo.core.rollover.RolloverDecision
 import com.attendo.core.rollover.SemesterRecordRenderer
 import com.attendo.core.rollover.detectRollover
@@ -134,22 +136,26 @@ class RolloverViewModel(
         viewModelScope.launch {
             val timetableFlow = timetables?.timetable
                 ?: MutableStateFlow(Timetable.EMPTY).asStateFlow()
-            val hasTrackedDataFlow = if (attendance != null) {
+            val trackedStateFlow = if (attendance != null) {
                 combine(attendance.courses, attendance.sessions) { courses, sessions ->
-                    courses.isNotEmpty() || sessions.isNotEmpty()
+                    TrackedState(
+                        hasTrackedData = courses.isNotEmpty() || sessions.isNotEmpty(),
+                        sessions = sessions,
+                    )
                 }
             } else {
-                MutableStateFlow(true).asStateFlow()
+                MutableStateFlow(TrackedState(hasTrackedData = true, sessions = emptyList())).asStateFlow()
             }
             combine(
                 semesters.current,
                 timetableFlow,
-                hasTrackedDataFlow,
-            ) { current, loadedTimetable, hasTrackedData ->
+                trackedStateFlow,
+            ) { current, loadedTimetable, tracked ->
                 DetectionInput(
                     current = current,
                     timetable = loadedTimetable,
-                    hasTrackedData = hasTrackedData,
+                    hasTrackedData = tracked.hasTrackedData,
+                    sessions = tracked.sessions,
                 )
             }.collect { input ->
                 // Wait for the local/cached timetable bundle to finish loading before establishing
@@ -162,11 +168,21 @@ class RolloverViewModel(
                 } else {
                     TimetableRepository.BUNDLED_SEQUENCE
                 }
-                lastCurrent = input.current
+                val effectiveCurrent = if (input.current == null && input.hasTrackedData && input.sessions.isNotEmpty()) {
+                    val inferred = inferLegacySemester(input.sessions)
+                    if (!inferred.isSameTermAs(resolvedTarget)) {
+                        runCatching { rollover.establishSilently(inferred) }.getOrDefault(inferred)
+                    } else {
+                        null
+                    }
+                } else {
+                    input.current
+                }
+                lastCurrent = effectiveCurrent
                 lastHasTrackedData = input.hasTrackedData
                 targetSemester = resolvedTarget
                 targetSequence = resolvedSeq
-                applyDecision(input.current, resolvedTarget, resolvedSeq, input.hasTrackedData)
+                applyDecision(effectiveCurrent, resolvedTarget, resolvedSeq, input.hasTrackedData)
             }
         }
     }
@@ -283,13 +299,15 @@ class RolloverViewModel(
     /**
      * Writes an attendance CSV spreadsheet of the previous semester to [uri].
      *
-     * Reuses [BackupRepository.exportAttendanceCsv] and leaves device data untouched.
+     * Scoped to the finishing semester's active courses and configured [AttendanceWindow] so the
+     * rows match the figures on screen and in the Semester Record PDF; leaves device data untouched.
      */
     fun exportCsv(uri: Uri) {
+        val current = (_state.value as? RolloverUiState.Required)?.current ?: lastCurrent
         _state.value = RolloverUiState.Exporting
         viewModelScope.launch {
             val result = runCatching {
-                val csv = backup.exportAttendanceCsv()
+                val csv = backup.exportSemesterAttendanceCsv(current)
                 documents.write(uri, csv)
                 documents.displayName(uri)
             }
@@ -316,6 +334,8 @@ class RolloverViewModel(
         viewModelScope.launch {
             when (val result = rollover.rolloverTo(target)) {
                 is RolloverResult.Done -> {
+                    val noticeSeq = timetableMigration?.migrationNotice?.value?.sequence ?: 0
+                    timetableMigration?.dismissNotice(maxOf(seq, noticeSeq))
                     timetableMigration?.markApplied(seq)
                     _pendingRollover.value = null
                     _state.value = RolloverUiState.Idle
@@ -376,10 +396,41 @@ class RolloverViewModel(
     private fun Throwable.readable(): String =
         message?.trim()?.ifBlank { null } ?: (this::class.simpleName ?: "")
 
+    private fun inferLegacySemester(sessions: List<ClassSession>): Semester {
+        val minDate = sessions.minOfOrNull { it.date } ?: return defaultBundled
+        val maxDate = sessions.maxOfOrNull { it.date } ?: minDate
+        val inferredType = SemesterType.startingOn(minDate)
+        if (minDate.year == defaultBundled.year && inferredType == defaultBundled.type) {
+            return Semester(
+                year = defaultBundled.year,
+                type = defaultBundled.type,
+                startDate = minOf(minDate, defaultBundled.startDate),
+                endDate = maxOf(maxDate, defaultBundled.endDate),
+            )
+        }
+        val defaultSpanEnd = if (inferredType == SemesterType.ODD) {
+            LocalDate.of(minDate.year, 12, 15)
+        } else {
+            LocalDate.of(minDate.year, 5, 15)
+        }
+        return Semester(
+            year = minDate.year,
+            type = inferredType,
+            startDate = minDate,
+            endDate = maxOf(maxDate, defaultSpanEnd),
+        )
+    }
+
+    private data class TrackedState(
+        val hasTrackedData: Boolean,
+        val sessions: List<ClassSession>,
+    )
+
     private data class DetectionInput(
         val current: Semester?,
         val timetable: Timetable,
         val hasTrackedData: Boolean,
+        val sessions: List<ClassSession> = emptyList(),
     )
 
     companion object {

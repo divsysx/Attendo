@@ -4,6 +4,8 @@ import android.app.backup.BackupAgent
 import android.app.backup.BackupDataInput
 import android.app.backup.BackupDataOutput
 import android.app.backup.FullBackupDataOutput
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import android.os.ParcelFileDescriptor
 
 /**
@@ -52,5 +54,91 @@ class AttendoBackupAgent : BackupAgent() {
         newState: ParcelFileDescriptor,
     ) {
         // Never called: fullBackupOnly routes every restore to the full-data path.
+    }
+
+    override fun onRestoreFinished() {
+        super.onRestoreFinished()
+        AndroidBackupStore.markRestoreScrubPending(this)
+        scrubRestoredDatabase(this)
+    }
+
+    companion object {
+        private val SYNCED_ATTENDANCE_TABLES = listOf(
+            "semesters",
+            "courses",
+            "patterns",
+            "sessions",
+        )
+
+        private val RESTORE_CLEAR_TABLES = listOf(
+            "community_outbox",
+            "community_observations_cache",
+            "community_dismissed",
+            "attendance_sync_owner",
+            "attendance_sync_state",
+            "attendance_sync_tombstones",
+        )
+
+        fun scrubRestoredDatabaseIfPending(context: Context) {
+            if (!AndroidBackupStore.isRestoreScrubPending(context)) return
+            scrubRestoredDatabase(context)
+        }
+
+        fun scrubRestoredDatabase(context: Context) {
+            val dbFile = context.getDatabasePath("attendo.db")
+            if (!dbFile.exists()) {
+                AndroidBackupStore.clearRestoreScrubPending(context)
+                return
+            }
+            val cleaned = runCatching {
+                SQLiteDatabase.openDatabase(
+                    dbFile.path,
+                    null,
+                    SQLiteDatabase.OPEN_READWRITE,
+                ).use { db ->
+                    db.beginTransaction()
+                    try {
+                        for (table in SYNCED_ATTENDANCE_TABLES) {
+                            if (tableExists(db, table) && columnExists(db, table, "cloudId")) {
+                                db.execSQL(
+                                    "UPDATE $table SET cloudId = NULL, clientUpdatedAt = NULL, deletedAt = NULL, dirty = 0",
+                                )
+                            }
+                        }
+                        for (table in RESTORE_CLEAR_TABLES) {
+                            if (tableExists(db, table)) {
+                                db.execSQL("DELETE FROM $table")
+                            }
+                        }
+                        db.setTransactionSuccessful()
+                    } finally {
+                        db.endTransaction()
+                    }
+                    runCatching {
+                        db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
+                    }
+                }
+                true
+            }.getOrDefault(false)
+            if (cleaned) {
+                AndroidBackupStore.clearRestoreScrubPending(context)
+            }
+        }
+
+        private fun tableExists(db: SQLiteDatabase, table: String): Boolean =
+            db.rawQuery(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+                arrayOf(table),
+            ).use { it.moveToFirst() }
+
+        private fun columnExists(db: SQLiteDatabase, table: String, column: String): Boolean =
+            db.rawQuery("PRAGMA table_info($table)", null).use { cursor ->
+                val nameIndex = cursor.getColumnIndex("name")
+                if (nameIndex < 0) return@use false
+                while (cursor.moveToNext()) {
+                    if (cursor.getString(nameIndex) == column) return@use true
+                }
+                false
+            }
     }
 }

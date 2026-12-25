@@ -217,13 +217,16 @@ class SemesterRecordRendererTest {
     }
 
     @Test
-    fun `a course with no activity of any kind is omitted from the record`() {
-        // courseB has no sessions at all. Including it as an empty 0/0 row would read as "0%"
-        // rather than "nothing held", and the record is for a finished term — an empty course
-        // is a course that was never taken up, not one attended at 0%.
-        val doc = render(courses = listOf(courseA, courseB), sessions = emptyList())
+    fun `an active enrolled course with zero sessions is included with undefined percent while an archived empty course is omitted`() {
+        val archivedEmpty = courseB.copy(archived = true)
+        val doc = render(courses = listOf(courseA, archivedEmpty), sessions = emptyList())
 
-        assertTrue(doc.courses.isEmpty())
+        assertEquals(1, doc.courses.size)
+        val row = doc.courses.single()
+        assertEquals("ADEC", row.code)
+        assertEquals(0, row.unitsHeld)
+        assertEquals(0, row.unitsAttended)
+        assertNull(row.percent)
     }
 
     @Test

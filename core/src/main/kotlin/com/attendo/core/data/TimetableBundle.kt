@@ -215,14 +215,14 @@ object TimetableBundleCodec {
                 )
             val renames = LinkedHashMap<String, String>()
             for ((from, to) in cutover.renames) {
-                val f = from.trim()
-                val t = to.trim()
+                val f = from.trim().uppercase()
+                val t = to.trim().uppercase()
                 if (f.isEmpty() || t.isEmpty()) {
                     return TimetableBundleResult.Invalid("migrations[$index].renames has blank key or value")
                 }
                 renames[f] = t
             }
-            val introduced = cutover.introduced.map { it.trim() }
+            val introduced = cutover.introduced.map { it.trim().uppercase() }
             if (introduced.any { it.isEmpty() }) {
                 return TimetableBundleResult.Invalid("migrations[$index].introduced has blank entry")
             }

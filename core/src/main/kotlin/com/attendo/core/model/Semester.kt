@@ -118,6 +118,16 @@ data class Semester(
      */
     fun isSameTermAs(other: Semester): Boolean = year == other.year && type == other.type
 
+    /**
+     * Chronological comparison on term identity: academic year start first, then half
+     * (`ODD` Jul–Dec precedes `EVEN` Jan–May within one academic year).
+     */
+    fun compareTermTo(other: Semester): Int =
+        compareValuesBy(this, other, Semester::academicYearStart, { it.type.ordinal })
+
+    /** True when this semester chronologically follows [other]. */
+    fun isAfterTerm(other: Semester): Boolean = compareTermTo(other) > 0
+
     /** The full calendar for this semester, with the app's holiday sets applied to its span. */
     fun calendarWith(
         holidays: Set<LocalDate> = emptySet(),

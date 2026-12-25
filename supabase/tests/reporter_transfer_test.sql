@@ -459,33 +459,33 @@ begin
 end;
 $$;
 
--- 8. Claimant activity cancels their own claim.
+-- 8. Clean claimant is frozen during pending_claim (M4: protects single-use .atid code).
 create or replace function pg_temp.claimant_activity_scenario() returns jsonb
 language plpgsql as $$
 declare
   a uuid := pg_temp.new_user();
   b uuid := pg_temp.new_user();
   code text;
-  grant_state text; grant_reason text;
-  reclaim jsonb;
+  frozen_err text;
+  grant_state text;
   a_obs bigint;
 begin
   perform pg_temp.report_by(a, 'cact-room-a');
   code := (pg_temp.begin_transfer(a))->>'code';
   perform pg_temp.claim(b, code);
 
-  -- The claimant uses their fresh identity while the claim is pending.
-  perform pg_temp.report_by(b, 'cact-room-b');
+  -- Even a clean claimant (replace_claimant = false) has writes frozen while
+  -- pending_claim so background/accidental writes never burn the single-use code.
+  frozen_err := pg_temp.rpc_exception(b, format(
+    'community.submit_report(%L::text, %L::text, null::text, null::text, null::date, null::smallint, %L::jsonb, null::text, %L::uuid)',
+    'room_other', 'cact-room-b', '{}', gen_random_uuid()));
 
   select state into grant_state from community.reporter_transfer_grants where owner_user_id = a;
-  select abort_reason into grant_reason from community.reporter_transfer_grants where owner_user_id = a;
-  reclaim := pg_temp.claim(b, code);
   select count(*) into a_obs from community.observations where reporter_id = a;
 
   return jsonb_build_object(
+    'frozen_err', frozen_err,
     'grant_state', grant_state,
-    'grant_reason', grant_reason,
-    'reclaim_code', reclaim->>'code',
     'a_unaffected', a_obs = 1);
 end;
 $$;
@@ -948,10 +948,10 @@ SELECT is(v->>'used_code', 'identity_not_fresh', 'not fresh: a claimant with his
 SELECT is(v->>'grant_state_after_used', 'armed', 'not fresh: the grant survives for a genuinely fresh device') FROM xfer_results WHERE k='not_fresh';
 SELECT is(v->>'fresh_state', 'pending_claim', 'not fresh: a fresh device can still claim') FROM xfer_results WHERE k='not_fresh';
 
--- 8. Claimant activity.
-SELECT is(v->>'grant_state', 'aborted', 'claimant activity: their own claim aborts') FROM xfer_results WHERE k='claimant_activity';
-SELECT is(v->>'grant_reason', 'claimant_activity', 'claimant activity: the abort reason names it') FROM xfer_results WHERE k='claimant_activity';
-SELECT is(v->>'a_unaffected', 'true', 'claimant activity: the owner is unaffected') FROM xfer_results WHERE k='claimant_activity';
+-- 8. Clean claimant freeze (M4).
+SELECT is(v->>'frozen_err', 'identity_frozen', 'clean claimant: writes during pending_claim raise identity_frozen') FROM xfer_results WHERE k='claimant_activity';
+SELECT is(v->>'grant_state', 'pending_claim', 'clean claimant: the refused write keeps pending_claim intact') FROM xfer_results WHERE k='claimant_activity';
+SELECT is(v->>'a_unaffected', 'true', 'clean claimant: the owner is unaffected') FROM xfer_results WHERE k='claimant_activity';
 
 -- 9. Codes: malformed and unknown.
 SELECT is(pg_temp.claim(pg_temp.new_user(), 'nope')->>'code', 'invalid_code', 'codes: a malformed code is rejected before any lookup');

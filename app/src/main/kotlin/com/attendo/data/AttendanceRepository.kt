@@ -111,25 +111,67 @@ class AttendanceRepository(
      * path assigns identities too, and an assignment landing between these two statements
      * would be overwritten with the null this read did not see.
      */
+    private suspend fun maxKnownClientUpdatedAt(): Long? = listOfNotNull(
+        database.semesterDao().maxClientUpdatedAt(),
+        courseDao.maxClientUpdatedAt(),
+        patternDao.maxClientUpdatedAt(),
+        sessionDao.maxClientUpdatedAt(),
+        database.attendanceSyncDao().maxTombstoneDeletedAt()?.toEpochMilli(),
+    ).maxOrNull()
+
+    private suspend fun nextWriteMillis(requested: Long = nowInstant().toEpochMilli()): Long {
+        val maxExisting = maxKnownClientUpdatedAt()
+        return if (maxExisting != null && requested <= maxExisting) maxExisting + 1L else requested
+    }
+
+    private suspend fun generationMillis(atLeast: Instant? = null): Long {
+        val base = maxOf(nowInstant().toEpochMilli(), atLeast?.toEpochMilli() ?: Long.MIN_VALUE)
+        val maxExisting = maxKnownClientUpdatedAt()
+        return if (maxExisting != null) maxOf(base, maxExisting) else base
+    }
+
+    private suspend fun promotePlaceholderSemesterIfNeeded(semesterId: Long?, stamp: Long) {
+        val targetId = semesterId ?: return
+        val sem = database.semesterDao().byId(targetId) ?: return
+        if (!sem.dirty && sem.clientUpdatedAt == null && sem.cloudId == null) {
+            database.semesterDao().update(sem.copy(clientUpdatedAt = stamp, dirty = true))
+        }
+    }
+
+    private suspend fun collectReplacementChain(startId: Long?): List<SessionEntity> {
+        val chain = mutableListOf<SessionEntity>()
+        val visited = mutableSetOf<Long>()
+        var nextId = startId
+        while (nextId != null && visited.add(nextId)) {
+            val node = sessionDao.byId(nextId) ?: break
+            chain += node
+            nextId = node.movedToSessionId
+        }
+        return chain
+    }
+
     private suspend fun updateCourses(rows: List<CourseEntity>, at: Long = nowInstant().toEpochMilli()) =
         database.withTransaction {
             if (rows.isEmpty()) return@withTransaction
+            val stamp = nextWriteMillis(at)
             val identities = courseDao.cloudIdentities().associate { it.id to it.cloudId }
-            courseDao.updateAll(rows.map { it.copy(cloudId = identities[it.id]).owed(at) })
+            courseDao.updateAll(rows.map { it.copy(cloudId = identities[it.id]).owed(stamp) })
         }
 
     private suspend fun updatePatterns(rows: List<PatternEntity>, at: Long = nowInstant().toEpochMilli()) =
         database.withTransaction {
             if (rows.isEmpty()) return@withTransaction
+            val stamp = nextWriteMillis(at)
             val identities = patternDao.cloudIdentities().associate { it.id to it.cloudId }
-            patternDao.updateAll(rows.map { it.copy(cloudId = identities[it.id]).owed(at) })
+            patternDao.updateAll(rows.map { it.copy(cloudId = identities[it.id]).owed(stamp) })
         }
 
     private suspend fun updateSessions(rows: List<SessionEntity>, at: Long = nowInstant().toEpochMilli()) =
         database.withTransaction {
             if (rows.isEmpty()) return@withTransaction
+            val stamp = nextWriteMillis(at)
             val identities = sessionDao.cloudIdentities().associate { it.id to it.cloudId }
-            sessionDao.updateAll(rows.map { it.copy(cloudId = identities[it.id]).owed(at) })
+            sessionDao.updateAll(rows.map { it.copy(cloudId = identities[it.id]).owed(stamp) })
         }
 
     // ---- reads --------------------------------------------------------------
@@ -181,6 +223,7 @@ class AttendanceRepository(
     suspend fun syncSessions(
         calendar: AcademicCalendar,
         through: LocalDate,
+        atLeast: Instant? = null,
     ): Int = database.withTransaction {
         val patterns = patternDao.all().map { it.toModel() }
         if (patterns.isEmpty()) return@withTransaction 0
@@ -194,14 +237,7 @@ class AttendanceRepository(
             .filterNot { it.repeatsARetiredClass(existing, patterns) }
         if (drafts.isEmpty()) return@withTransaction 0
 
-        // Stamped like every other write here, and for a reason that only shows up on the
-        // second device: an unmarked session is data — the timetable's own record that the
-        // class was held and nobody has said what happened yet. Left unstamped it is invisible
-        // to the outbox after this install's initial push, so the term's unmarked days would
-        // exist on the phone that generated them and nowhere else, and the web client reading
-        // the same account would see a timetable with holes in it. `insertGenerated` ignores
-        // conflicts, so re-running this over an existing row still writes nothing.
-        val stamp = nowInstant().toEpochMilli()
+        val stamp = generationMillis(atLeast)
         sessionDao.insertGenerated(drafts.map { it.toSession().toEntity().owedFromGenerator(stamp) })
             .count { it != -1L }
     }
@@ -265,7 +301,8 @@ class AttendanceRepository(
      * the right row.
      */
     suspend fun materialise(draft: SessionGenerator.Draft): Long = database.withTransaction {
-        val inserted = sessionDao.insertIfAbsent(draft.toSession().toEntity().owed(nowInstant().toEpochMilli()))
+        val stamp = nextWriteMillis()
+        val inserted = sessionDao.insertIfAbsent(draft.toSession().toEntity().owed(stamp))
         if (inserted != -1L) inserted
         else sessionDao.byPatternAndDate(draft.patternId, draft.date)?.id ?: -1L
     }
@@ -304,8 +341,8 @@ class AttendanceRepository(
      */
     suspend fun approveDay(date: LocalDate, calendar: AcademicCalendar): Int =
         database.withTransaction {
-            val instant = now()
-            val stamp = instant.toEpochMilli()
+            val stamp = nextWriteMillis(now().toEpochMilli())
+            val instant = Instant.ofEpochMilli(stamp)
             val plan = dayPlan(date, calendar)
 
             val fresh = plan.missing.map { draft ->
@@ -319,21 +356,10 @@ class AttendanceRepository(
             inserted + pending.size
         }
 
-    /**
-     * The missed-the-whole-day path: commits everything the day still owes as attended
-     * by nobody — held, so the hours count on both sides of the fraction, with an empty
-     * mask, so they count as missed.
-     *
-     * Only the day's own scheduled classes are touched, and only the ones still awaiting
-     * a decision: a class already marked, cancelled or resized that day keeps what the
-     * student already said about it.
-     *
-     * @return how many rows were written.
-     */
     suspend fun markDayAbsent(date: LocalDate, calendar: AcademicCalendar): Int =
         database.withTransaction {
-            val instant = now()
-            val stamp = instant.toEpochMilli()
+            val stamp = nextWriteMillis(now().toEpochMilli())
+            val instant = Instant.ofEpochMilli(stamp)
             val plan = dayPlan(date, calendar)
 
             val fresh = plan.missing.map { draft ->
@@ -445,8 +471,8 @@ class AttendanceRepository(
         calendar: AcademicCalendar,
         now: LocalDateTime,
     ): Int = database.withTransaction {
-        val instant = nowInstant()
-        val stamp = instant.toEpochMilli()
+        val stamp = nextWriteMillis()
+        val instant = Instant.ofEpochMilli(stamp)
         val (pending, drafts) = backlogBetween(from, through, calendar, now)
 
         val fresh = drafts.map { SessionOps.markAbsent(it.toSession(), instant).toEntity().owed(stamp) }
@@ -458,17 +484,6 @@ class AttendanceRepository(
         inserted + updated.size
     }
 
-    /**
-     * The bulk action for "none of them happened": every unreviewed *eligible* class
-     * between [from] and [through], drafts included, is cancelled with [reason].
-     *
-     * Cancelling removes hours from both sides of the fraction, which is the correct
-     * reading of a stretch the department declared off — and the only bulk escape from
-     * the denominator the app offers, precisely because here the hours were genuinely
-     * never held. As with [markBacklogAbsent], only eligible classes are touched.
-     *
-     * @return how many rows were written.
-     */
     suspend fun cancelBacklog(
         from: LocalDate,
         through: LocalDate,
@@ -476,8 +491,8 @@ class AttendanceRepository(
         calendar: AcademicCalendar,
         now: LocalDateTime,
     ): Int = database.withTransaction {
-        val instant = nowInstant()
-        val stamp = instant.toEpochMilli()
+        val stamp = nextWriteMillis()
+        val instant = Instant.ofEpochMilli(stamp)
         val (pending, drafts) = backlogBetween(from, through, calendar, now)
 
         val fresh = drafts.map {
@@ -506,12 +521,14 @@ class AttendanceRepository(
      * enforce on its own.
      */
     suspend fun reopen(session: ClassSession) = database.withTransaction {
-        val at = now()
-        session.movedToSessionId?.let { id ->
-            sessionDao.byId(id)?.let { syncStore.recordDeleted(AttendanceSyncStore.DeletedRows(sessions = listOf(it)), at) }
-            sessionDao.deleteById(id)
+        val stamp = nextWriteMillis(now().toEpochMilli())
+        val at = Instant.ofEpochMilli(stamp)
+        val chain = collectReplacementChain(session.movedToSessionId).filter { it.id != session.id }
+        if (chain.isNotEmpty()) {
+            syncStore.recordDeleted(AttendanceSyncStore.DeletedRows(sessions = chain), at)
+            chain.forEach { sessionDao.deleteById(it.id) }
         }
-        updateSessions(listOf(SessionOps.reopen(session, at).toEntity()), at.toEpochMilli())
+        updateSessions(listOf(SessionOps.reopen(session, at).toEntity()), stamp)
     }
 
     suspend fun resize(session: ClassSession, unitsPlanned: Int) =
@@ -531,10 +548,15 @@ class AttendanceRepository(
         newUnits: Int = session.unitsPlanned,
         note: String? = null,
     ) = database.withTransaction {
-        val instant = now()
-        val stamp = instant.toEpochMilli()
+        val stamp = nextWriteMillis(now().toEpochMilli())
+        val instant = Instant.ofEpochMilli(stamp)
+        val staleChain = collectReplacementChain(session.movedToSessionId).filter { it.id != session.id }
+        if (staleChain.isNotEmpty()) {
+            syncStore.recordDeleted(AttendanceSyncStore.DeletedRows(sessions = staleChain), instant)
+            staleChain.forEach { sessionDao.deleteById(it.id) }
+        }
         val moved = SessionOps.reschedule(
-            session = session,
+            session = session.copy(movedToSessionId = null),
             newDate = newDate,
             newStartHour = newStartHour,
             newUnits = newUnits,
@@ -556,11 +578,14 @@ class AttendanceRepository(
         kind: SessionKind = SessionKind.LECTURE,
         room: String? = null,
         note: String? = null,
-    ): Long = sessionDao.insert(
-        SessionOps.adhoc(courseId, date, startHour, unitsPlanned, kind, room, note)
-            .toEntity()
-            .owed(nowInstant().toEpochMilli()),
-    )
+    ): Long = database.withTransaction {
+        val stamp = nextWriteMillis()
+        sessionDao.insert(
+            SessionOps.adhoc(courseId, date, startHour, unitsPlanned, kind, room, note)
+                .toEntity()
+                .owed(stamp),
+        )
+    }
 
     /**
      * Removes a session outright.
@@ -568,27 +593,39 @@ class AttendanceRepository(
      * Only ad-hoc rows should reach this: deleting a generated row frees its
      * `(patternId, date)` slot and the next sync would recreate it, which is why the
      * review screen offers *cancel* for timetabled classes and *delete* only for extras.
-     * A rescheduled original's replacement goes with it.
+     * A rescheduled original's replacement chain goes with it, and deleting a replacement
+     * clears `movedToSessionId` on its cancelled origin.
      */
     suspend fun deleteSession(session: ClassSession) = database.withTransaction {
-        val at = now()
-        // Read before removing: a tombstone carries the row's own columns, so a delete that
-        // did not hand them over would leave the row alive in the cloud and the next pull
-        // would put it straight back on this phone.
-        val removed = listOfNotNull(
-            session.movedToSessionId?.let { sessionDao.byId(it) },
-            sessionDao.byId(session.id),
-        )
+        val stamp = nextWriteMillis(now().toEpochMilli())
+        val at = Instant.ofEpochMilli(stamp)
+        val chain = collectReplacementChain(session.movedToSessionId).filter { it.id != session.id }
+        val removed = buildList {
+            addAll(chain)
+            sessionDao.byId(session.id)?.let { add(it) }
+        }.distinctBy { it.id }
+        val removedIds = removed.mapTo(mutableSetOf()) { it.id }
+        val originsToUnlink = buildList {
+            addAll(sessionDao.pointingMovedTo(session.id))
+            session.movedFromSessionId?.let { originId ->
+                sessionDao.byId(originId)?.takeIf { it.movedToSessionId == session.id }?.let { add(it) }
+            }
+        }.distinctBy { it.id }.filter { it.id !in removedIds }
+        if (originsToUnlink.isNotEmpty()) {
+            updateSessions(originsToUnlink.map { it.copy(movedToSessionId = null) }, stamp)
+        }
         syncStore.recordDeleted(AttendanceSyncStore.DeletedRows(sessions = removed), at)
-        session.movedToSessionId?.let { sessionDao.deleteById(it) }
-        sessionDao.deleteById(session.id)
+        removed.forEach { sessionDao.deleteById(it.id) }
         onLocalWrite()
     }
 
     // ---- courses ------------------------------------------------------------
 
-    suspend fun addCourse(course: Course): Long =
-        courseDao.insert(course.toEntity().owed(nowInstant().toEpochMilli()))
+    suspend fun addCourse(course: Course): Long = database.withTransaction {
+        val stamp = nextWriteMillis()
+        promotePlaceholderSemesterIfNeeded(course.semesterId, stamp)
+        courseDao.insert(course.toEntity().owed(stamp))
+    }
 
     suspend fun updateCourse(course: Course) = updateCourses(listOf(course.toEntity()))
 
@@ -622,7 +659,8 @@ class AttendanceRepository(
      * deleted returning from the dead, with its attendance.
      */
     suspend fun deleteCourse(course: Course) = database.withTransaction {
-        val at = now()
+        val stamp = nextWriteMillis(now().toEpochMilli())
+        val at = Instant.ofEpochMilli(stamp)
         syncStore.recordDeleted(
             AttendanceSyncStore.DeletedRows(
                 courses = listOfNotNull(courseDao.byId(course.id)),
@@ -637,45 +675,24 @@ class AttendanceRepository(
 
     // ---- patterns -----------------------------------------------------------
 
-    /**
-     * Hands a body of rows to the cloud as deletions, before the caller removes them locally.
-     *
-     * The rollover path's equivalent of the read-before-delete [deleteCourse] does: a term
-     * being cleared is thousands of rows across all four tables, and every one of them that the
-     * cloud still holds is a row the next pull puts back — including the semester itself, which
-     * would arrive beside the new one and give the student two courses of every kind.
-     *
-     * Exposed rather than duplicated because [AttendanceSyncStore] is this class's, and because
-     * the ordering that makes it safe — tombstones committed with the delete, in one
-     * transaction — has to be the caller's too. See [com.attendo.data.RolloverRepository].
-     */
     suspend fun recordRemoval(rows: AttendanceSyncStore.DeletedRows, at: Instant) {
-        syncStore.recordDeleted(rows, at)
+        val stamp = nextWriteMillis(at.toEpochMilli())
+        syncStore.recordDeleted(rows, Instant.ofEpochMilli(stamp))
         onLocalWrite()
     }
 
-    suspend fun addPattern(pattern: SessionPattern): Long =
-        patternDao.insert(pattern.toEntity().owed(nowInstant().toEpochMilli()))
+    suspend fun addPattern(pattern: SessionPattern): Long = database.withTransaction {
+        val stamp = nextWriteMillis()
+        patternDao.insert(pattern.toEntity().owed(stamp))
+    }
 
-    /**
-     * Edits a slot without rewriting history.
-     *
-     * The old pattern is retired at [lastEffective] and a replacement starts the next
-     * day, so sessions already recorded keep pointing at the pattern that actually
-     * produced them. Unreviewed rows past the cut-off are dropped — they describe a
-     * timetable that no longer applies — while anything already marked or cancelled stays
-     * exactly as it was.
-     */
     suspend fun replacePattern(
         old: SessionPattern,
         replacement: SessionPattern,
         lastEffective: LocalDate,
     ): Long = database.withTransaction {
-        val at = now()
-        val stamp = at.toEpochMilli()
-        // The dropped rows are unreviewed and were generated from a slot that is being
-        // rewritten, so a device that has not seen this edit would otherwise regenerate
-        // them on its next pass. Read first — see [deleteCourse].
+        val stamp = nextWriteMillis(now().toEpochMilli())
+        val at = Instant.ofEpochMilli(stamp)
         syncStore.recordDeleted(
             AttendanceSyncStore.DeletedRows(sessions = sessionDao.unreviewedAfter(old.id, lastEffective)),
             at,
@@ -693,28 +710,21 @@ class AttendanceRepository(
 
     suspend fun updatePattern(pattern: SessionPattern) = updatePatterns(listOf(pattern.toEntity()))
 
-    /**
-     * Retires a pattern from [lastEffective] onwards without replacing it — a slot that
-     * has simply stopped happening.
-     */
     suspend fun retirePattern(pattern: SessionPattern, lastEffective: LocalDate) =
         database.withTransaction {
-            val at = now()
+            val stamp = nextWriteMillis(now().toEpochMilli())
+            val at = Instant.ofEpochMilli(stamp)
             syncStore.recordDeleted(
                 AttendanceSyncStore.DeletedRows(sessions = sessionDao.unreviewedAfter(pattern.id, lastEffective)),
                 at,
             )
-            updatePatterns(listOf(pattern.retiredAfter(lastEffective).toEntity()), at.toEpochMilli())
+            updatePatterns(listOf(pattern.retiredAfter(lastEffective).toEntity()), stamp)
             sessionDao.deleteUnreviewedAfter(pattern.id, lastEffective)
         }
 
-    /**
-     * Deletes a pattern that should never have existed, along with the unreviewed
-     * sessions it generated. Reviewed ones survive as history — see
-     * [com.attendo.data.db.SessionDao.deleteUnreviewedForPattern].
-     */
     suspend fun deletePattern(pattern: SessionPattern) = database.withTransaction {
-        val at = now()
+        val stamp = nextWriteMillis(now().toEpochMilli())
+        val at = Instant.ofEpochMilli(stamp)
         syncStore.recordDeleted(
             AttendanceSyncStore.DeletedRows(
                 patterns = listOfNotNull(patternDao.byId(pattern.id)),
@@ -724,35 +734,24 @@ class AttendanceRepository(
         )
         sessionDao.deleteUnreviewedForPattern(pattern.id)
         patternDao.deleteById(pattern.id)
+        onLocalWrite()
     }
 
     // ---- seeding ------------------------------------------------------------
 
-    /**
-     * Creates the courses and patterns the student ticked in the seeder.
-     *
-     * Each course is inserted first so its patterns can be stamped with the id the
-     * database assigned — the reason [SeedProposal.withCourseId] exists. The whole set
-     * lands in one transaction: a half-seeded timetable is worse than none.
-     *
-     * [semesterId] is the term the new courses belong to. The seeder works from a printed
-     * timetable and has no way to know it, and a course belonging to no semester is a course
-     * every per-semester figure has to guess about, so the caller that *does* know says here.
-     * Null leaves whatever the proposal carried, which is how the pre-semester seed screen
-     * keeps working unchanged.
-     *
-     * @return the number of courses created.
-     */
     suspend fun applySeed(
         proposals: List<SeedProposal>,
         semesterId: Long? = null,
     ): Int = database.withTransaction {
-        val stamp = nowInstant().toEpochMilli()
+        if (proposals.isEmpty()) return@withTransaction 0
+        val stamp = nextWriteMillis()
+        promotePlaceholderSemesterIfNeeded(semesterId, stamp)
         proposals.forEach { proposal ->
             val course = proposal.course.copy(
                 id = 0L,
                 semesterId = semesterId ?: proposal.course.semesterId,
             )
+            promotePlaceholderSemesterIfNeeded(course.semesterId, stamp)
             val courseId = courseDao.insert(course.toEntity().owed(stamp))
             patternDao.insertAll(
                 proposal.withCourseId(courseId).patterns.map { it.copy(id = 0L).toEntity().owed(stamp) },
@@ -785,6 +784,7 @@ class AttendanceRepository(
      */
     suspend fun applyTimetableMigration(plan: MigrationPlan): Int {
         var changed = 0
+        var addedAny = false
         plan.changes.filterNot { it.isEmpty }.forEach { change ->
             val course = courseDao.byId(change.courseId) ?: return@forEach
             if (change.renamed) {
@@ -798,11 +798,19 @@ class AttendanceRepository(
                 // pattern the student added last week is not one this revision can un-happen.
                 retirePattern(pattern, maxOf(plan.effectiveFrom.minusDays(1), pattern.effectiveFrom))
             }
-            change.added.forEach { pattern ->
-                patternDao.insert(pattern.copy(id = 0L, courseId = change.courseId).toEntity()
-                    .owed(nowInstant().toEpochMilli()))
+            if (change.added.isNotEmpty()) {
+                val stamp = nextWriteMillis()
+                change.added.forEach { pattern ->
+                    patternDao.insert(
+                        pattern.copy(id = 0L, courseId = change.courseId).toEntity().owed(stamp),
+                    )
+                }
+                addedAny = true
             }
             changed++
+        }
+        if (addedAny) {
+            onLocalWrite()
         }
         return changed
     }

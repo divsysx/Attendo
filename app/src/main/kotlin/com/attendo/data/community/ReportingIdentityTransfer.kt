@@ -332,7 +332,16 @@ class AtidFileStore(private val context: Context) {
     suspend fun readFrom(uri: Uri): String? = withContext(Dispatchers.IO) {
         runCatching {
             context.contentResolver.openInputStream(uri)?.use { stream ->
-                stream.readBytes().toString(Charsets.UTF_8).takeIf { it.isNotBlank() }
+                val maxBytes = 64 * 1024
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(4096)
+                while (true) {
+                    val read = stream.read(buf)
+                    if (read < 0) break
+                    if (out.size() + read > maxBytes) return@use null
+                    out.write(buf, 0, read)
+                }
+                out.toByteArray().toString(Charsets.UTF_8).takeIf { it.isNotBlank() }
             }
         }.getOrNull()
     }

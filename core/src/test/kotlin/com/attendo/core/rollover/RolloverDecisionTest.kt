@@ -61,7 +61,7 @@ class RolloverDecisionTest {
     }
 
     @Test
-    fun `a stored semester from a later year requires a rollover`() {
+    fun `a stored semester from a later year never rolls backward to an older bundle`() {
         val nextOdd = Semester(
             year = 2027,
             type = SemesterType.ODD,
@@ -69,15 +69,14 @@ class RolloverDecisionTest {
             endDate = LocalDate.of(2027, 12, 14),
         )
 
-        val decision = detectRollover(current = nextOdd, bundled = bundled)
-
-        assertTrue(decision is RolloverDecision.RolloverRequired)
-        nextOdd.assertIsRolloverTo(bundled, decision as RolloverDecision.RolloverRequired)
+        assertEquals(RolloverDecision.None, detectRollover(current = nextOdd, bundled = bundled, hasTrackedData = true))
+        assertEquals(RolloverDecision.None, detectRollover(current = nextOdd, bundled = bundled, hasTrackedData = false))
     }
 
     @Test
-    fun `an even semester stored against an odd bundled one requires a rollover`() {
-        // The two halves of one academic year are different semesters — odd is not even.
+    fun `an even semester stored against an earlier odd bundled one never rolls backward`() {
+        // Multi-device race: Device A rolled over to 2027 EVEN, Device B still holds 2026 ODD in assets.
+        // Device B must never prompt to wipe 2027 EVEN or silently downgrade an empty 2027 EVEN back to 2026 ODD.
         val even = Semester(
             year = 2027,
             type = SemesterType.EVEN,
@@ -85,16 +84,13 @@ class RolloverDecisionTest {
             endDate = LocalDate.of(2027, 5, 15),
         )
 
-        val decision = detectRollover(current = even, bundled = bundled)
-
-        assertTrue(decision is RolloverDecision.RolloverRequired)
-        even.assertIsRolloverTo(bundled, decision as RolloverDecision.RolloverRequired)
+        assertEquals(RolloverDecision.None, detectRollover(current = even, bundled = bundled, hasTrackedData = true))
+        assertEquals(RolloverDecision.None, detectRollover(current = even, bundled = bundled, hasTrackedData = false))
     }
 
     @Test
-    fun `an even bundled semester against an odd stored one also requires a rollover`() {
-        // The mirror of the case above: the build carries the even semester, the device still
-        // holds the odd one. Direction does not matter — any term difference is a rollover.
+    fun `an even bundled semester against an earlier odd stored one requires a rollover`() {
+        // Forward progression: the build carries 2027 EVEN while the device holds 2026 ODD with data.
         val evenBundled = Semester(
             year = 2027,
             type = SemesterType.EVEN,

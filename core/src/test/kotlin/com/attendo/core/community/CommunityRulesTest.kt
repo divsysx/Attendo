@@ -524,4 +524,31 @@ class CommunityRulesTest {
         }
         assertEquals("211", ReportPayload.fromJson(fromServer).newRoom)
     }
+
+    @Test
+    fun `undoDeadline is createdAt plus 30s when serverNow is anchored and never cancels serverNow`() {
+        val serverSentAt = Instant.parse("2026-09-04T10:00:00Z")
+        val tenSecondsLaterOnServer = serverSentAt.plusSeconds(10)
+        val fortySecondsLaterOnServer = serverSentAt.plusSeconds(40)
+
+        assertNull(CommunityRules.undoDeadline(serverSentAt, null))
+        val deadlineAt10s = CommunityRules.undoDeadline(serverSentAt, tenSecondsLaterOnServer)
+        assertEquals(serverSentAt.plusSeconds(30), deadlineAt10s)
+        assertTrue(deadlineAt10s!! > tenSecondsLaterOnServer)
+
+        val deadlineAt40s = CommunityRules.undoDeadline(serverSentAt, fortySecondsLaterOnServer)
+        assertEquals(serverSentAt.plusSeconds(30), deadlineAt40s)
+        assertFalse(deadlineAt40s!! > fortySecondsLaterOnServer)
+
+        // Regression guard for H3: if createdAt had been stamped with a +10d skewed device clock,
+        // serverNow + (createdAt - serverNow) + 30s evaluated to createdAt + 30s (10 days ahead of serverNow).
+        // With undoDeadline(createdAt, serverNow, maxSkewedLead) or server-clamped createdAt, a createdAt
+        // more than 30s ahead of serverNow must never keep Undo open for days!
+        val skewedFutureCreatedAt = tenSecondsLaterOnServer.plusSeconds(10L * 86_400L)
+        val clampedDeadline = CommunityRules.undoDeadline(skewedFutureCreatedAt, tenSecondsLaterOnServer)
+        assertFalse(
+            "Skewed future createdAt must be clamped to serverNow + 30s, never 10 days ahead",
+            clampedDeadline!!.isAfter(tenSecondsLaterOnServer.plusSeconds(30)),
+        )
+    }
 }

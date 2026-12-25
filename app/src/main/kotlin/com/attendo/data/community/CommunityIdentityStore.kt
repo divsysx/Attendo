@@ -59,6 +59,7 @@ class CommunityIdentityStore(private val context: Context) {
      */
     suspend fun signOutAndWipe(client: CommunityClient) = withContext(Dispatchers.IO) {
         runCatching { client.client.auth.signOut() }
+        runCatching { client.client.auth.clearSession() }
         context.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
             .edit().clear().commit()
     }

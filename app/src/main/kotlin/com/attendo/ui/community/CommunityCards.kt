@@ -663,6 +663,11 @@ fun MyReportRow(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         when (report.status) {
+            CommunityRepository.OutboxUiState.Status.PENDING ->
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = onForget) { Text("Cancel report") }
+                }
+
             CommunityRepository.OutboxUiState.Status.FAILED,
             CommunityRepository.OutboxUiState.Status.REJECTED,
             CommunityRepository.OutboxUiState.Status.FROZEN,
@@ -735,6 +740,11 @@ fun PendingReportCard(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         when (report.status) {
+            CommunityRepository.OutboxUiState.Status.PENDING ->
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = onForget) { Text("Cancel report") }
+                }
+
             CommunityRepository.OutboxUiState.Status.FAILED,
             CommunityRepository.OutboxUiState.Status.FROZEN,
             -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

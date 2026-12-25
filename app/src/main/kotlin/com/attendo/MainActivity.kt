@@ -101,6 +101,7 @@ class MainActivity : ComponentActivity() {
             "error=" in fragment -> account.onAuthRefused(errorCodeIn(fragment))
             // Neither a token nor an error: nothing to import, nothing to say.
         }
+        setIntent(Intent(this, MainActivity::class.java))
     }
 
     override fun onStop() {
@@ -126,6 +127,12 @@ class MainActivity : ComponentActivity() {
      */
     override fun onStart() {
         super.onStart()
-        (application as AttendoApplication).container.revalidateAccount()
+        val container = (application as AttendoApplication).container
+        container.updates.onAppForegrounded()
+        container.accountManager?.onAppForegrounded()
+        container.revalidateAccount()
+        if (container.communityClient != null) {
+            container.community.requestDrain()
+        }
     }
 }

@@ -10,6 +10,7 @@ import com.attendo.data.AndroidBackupStore
 import com.attendo.data.AppearanceStore
 import com.attendo.data.AppReset
 import com.attendo.data.AppVersion
+import com.attendo.data.AttendoBackupAgent
 import com.attendo.data.AttendanceQuarantineStore
 import com.attendo.data.AttendanceRepository
 import com.attendo.data.BackupRepository
@@ -56,7 +57,10 @@ class AppContainer(context: Context) {
 
     // Held as the delegate as well as the property so [checkpoint] can ask whether the
     // database was ever opened, instead of opening it in order to find out.
-    private val databaseDelegate = lazy { AttendoDatabase.build(appContext) }
+    private val databaseDelegate = lazy {
+        AttendoBackupAgent.scrubRestoredDatabaseIfPending(appContext)
+        AttendoDatabase.build(appContext)
+    }
 
     /** Outlives every screen, so a checkpoint or restore is not cancelled by the activity going away. */
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -116,6 +120,20 @@ class AppContainer(context: Context) {
             communityIdentity = communityClient?.let { client ->
                 { community.clearForResetWith(client) }
             },
+            beforeClear = {
+                updates.cancelAndReset()
+            },
+            afterDatabaseCleared = {
+                timetable.resetForClearAll()
+                timetableMigration.forget()
+                if (databaseDelegate.isInitialized() && database.isOpen) {
+                    runCatching {
+                        database.openHelper.writableDatabase
+                            .query("PRAGMA wal_checkpoint(TRUNCATE)")
+                            .use { it.moveToFirst() }
+                    }
+                }
+            },
         )
     }
 
@@ -125,6 +143,10 @@ class AppContainer(context: Context) {
     /** This build's own name and code — recorded in backups, and shown under About. */
     val version: AppVersion by lazy { versionOf(appContext) }
 
+    private val backupSafety: SafetySnapshotStore by lazy {
+        SafetySnapshotStore(File(appContext.filesDir, "backup"))
+    }
+
     val backup: BackupRepository by lazy {
         BackupRepository(
             database = database,
@@ -132,7 +154,7 @@ class AppContainer(context: Context) {
             appVersion = version,
             // Private storage: the pre-restore copy is an undo for the next minute, not a file
             // the student manages. Exports are what leave the app.
-            safety = SafetySnapshotStore(File(appContext.filesDir, "backup")),
+            safety = backupSafety,
             withSyncPaused = { block ->
                 attendanceSync?.withSyncPaused { block() } ?: block()
             },
@@ -269,6 +291,9 @@ class AppContainer(context: Context) {
                 withAttendanceSyncPaused = { block ->
                     attendanceSync?.withSyncPaused { block() } ?: block()
                 },
+                abortActiveIdentityTransfer = {
+                    community.abortIdentityTransferSuspended()
+                },
             )
         }
     }
@@ -337,6 +362,9 @@ class AppContainer(context: Context) {
             // AttendanceQuarantineStore and AttendanceSyncStore.releaseTerminatedClaim.
             preserveRemovedAccountAttendance = {
                 attendanceQuarantine.write(backup.exportBackup())
+            },
+            clearSafetySnapshot = {
+                backupSafety.clear()
             },
             scope = ioScope,
         )

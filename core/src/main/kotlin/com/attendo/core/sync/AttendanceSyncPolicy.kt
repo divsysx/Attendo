@@ -509,6 +509,47 @@ object AttendanceSyncPolicy {
         if (maxKnownRemote == null || now > maxKnownRemote) now else maxKnownRemote + 1L
 
     /**
+     * Resolves the timestamp to persist locally after a push returns `Prefer: return=representation`
+     * timestamps from the server.
+     *
+     *  - When [returnedAt] < [sentAt], the server clamped a future-skewed client clock down to
+     *    `now() + 5 minutes`; adopting [returnedAt] keeps future local edits able to win LWW.
+     *  - When [returnedAt] > [sentAt], `attendance.lww_touch()` rejected our stale write via
+     *    `RETURN OLD` and echoed the newer cloud winner's timestamp. Adopting that timestamp onto
+     *    our un-updated local row would trick `remoteWins` into skipping the winning cloud row on
+     *    subsequent pulls, so we keep [sentAt].
+     */
+    fun resolvedPushedTimestamp(sentAt: Long, returnedAt: Long?): Long =
+        if (returnedAt != null && returnedAt < sentAt) returnedAt else sentAt
+
+    /**
+     * Whether two weekly patterns for the same course occupy the same semantic timetable slot.
+     *
+     * An open-ended active pattern (`effectiveTo == null`) and a closed retired historical pattern
+     * (`effectiveTo != null`) have distinct lifecycles (e.g., after `replacePattern` or mid-semester
+     * timetable migration) and must NEVER collapse into one slot. Two patterns of the same open/closed
+     * lifecycle collide iff they share `(dayOfWeek, startHour, kind)` and their effective windows overlap.
+     */
+    fun patternsOccupySameSlot(
+        aDay: Int,
+        aHour: Int,
+        aKind: String,
+        aFrom: LocalDate,
+        aTo: LocalDate?,
+        bDay: Int,
+        bHour: Int,
+        bKind: String,
+        bFrom: LocalDate,
+        bTo: LocalDate?,
+    ): Boolean {
+        if (aDay != bDay || aHour != bHour || aKind != bKind) return false
+        if ((aTo == null) != (bTo == null)) return false
+        val aEnd = aTo ?: LocalDate.MAX
+        val bEnd = bTo ?: LocalDate.MAX
+        return !aFrom.isAfter(bEnd) && !bFrom.isAfter(aEnd)
+    }
+
+    /**
      * Collision-free length-prefixed fingerprint encoding for `AccountRow` fields,
      * replacing raw `|` concatenation so embedded `|` characters cannot collide.
      */

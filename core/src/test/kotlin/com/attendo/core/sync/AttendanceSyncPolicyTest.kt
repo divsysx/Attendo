@@ -916,4 +916,77 @@ class AttendanceSyncPolicyTest {
         )
         assertNotEquals(first, second)
     }
+
+    @Test
+    fun `resolvedPushedTimestamp adopts server clamp only when returned timestamp is strictly smaller`() {
+        // +5m future-skew clamp: server clamped client's +2h timestamp down to server_now + 5m.
+        assertEquals(
+            10_300_000L,
+            AttendanceSyncPolicy.resolvedPushedTimestamp(sentAt = 17_200_000L, returnedAt = 10_300_000L),
+        )
+        // lww_touch RETURN OLD: server rejected stale write and echoed newer remote timestamp.
+        // Client must NOT adopt the winning remote timestamp onto its un-updated local row!
+        assertEquals(
+            1_000L,
+            AttendanceSyncPolicy.resolvedPushedTimestamp(sentAt = 1_000L, returnedAt = 5_000L),
+        )
+        assertEquals(
+            1_000L,
+            AttendanceSyncPolicy.resolvedPushedTimestamp(sentAt = 1_000L, returnedAt = 1_000L),
+        )
+        assertEquals(
+            1_000L,
+            AttendanceSyncPolicy.resolvedPushedTimestamp(sentAt = 1_000L, returnedAt = null),
+        )
+    }
+
+    @Test
+    fun `patternsOccupySameSlot distinguishes active open-ended patterns from retired historical ones`() {
+        // Retired pattern (Jul..Sep) and active replacement (Oct..open) on same weekday/hour/kind
+        // must NEVER collide as the same semantic slot.
+        assertFalse(
+            AttendanceSyncPolicy.patternsOccupySameSlot(
+                aDay = 1, aHour = 10, aKind = "LECTURE",
+                aFrom = LocalDate.of(2026, 7, 28), aTo = LocalDate.of(2026, 9, 30),
+                bDay = 1, bHour = 10, bKind = "LECTURE",
+                bFrom = LocalDate.of(2026, 10, 1), bTo = null,
+            ),
+        )
+        // Even if effective dates overlapped, an open-ended active slot and a retired closed slot
+        // have distinct lifecycle states and must both survive.
+        assertFalse(
+            AttendanceSyncPolicy.patternsOccupySameSlot(
+                aDay = 1, aHour = 10, aKind = "LECTURE",
+                aFrom = LocalDate.of(2026, 7, 28), aTo = LocalDate.of(2026, 10, 15),
+                bDay = 1, bHour = 10, bKind = "LECTURE",
+                bFrom = LocalDate.of(2026, 10, 1), bTo = null,
+            ),
+        )
+        // Two open-ended active slots on the same weekday/hour/kind DO occupy the same slot.
+        assertTrue(
+            AttendanceSyncPolicy.patternsOccupySameSlot(
+                aDay = 1, aHour = 10, aKind = "LECTURE",
+                aFrom = LocalDate.of(2026, 7, 28), aTo = null,
+                bDay = 1, bHour = 10, bKind = "LECTURE",
+                bFrom = LocalDate.of(2026, 8, 1), bTo = null,
+            ),
+        )
+        // Two closed retired slots collide iff their effective windows overlap.
+        assertFalse(
+            AttendanceSyncPolicy.patternsOccupySameSlot(
+                aDay = 1, aHour = 10, aKind = "LECTURE",
+                aFrom = LocalDate.of(2026, 7, 28), aTo = LocalDate.of(2026, 8, 31),
+                bDay = 1, bHour = 10, bKind = "LECTURE",
+                bFrom = LocalDate.of(2026, 9, 1), bTo = LocalDate.of(2026, 9, 30),
+            ),
+        )
+        assertTrue(
+            AttendanceSyncPolicy.patternsOccupySameSlot(
+                aDay = 1, aHour = 10, aKind = "LECTURE",
+                aFrom = LocalDate.of(2026, 7, 28), aTo = LocalDate.of(2026, 9, 15),
+                bDay = 1, bHour = 10, bKind = "LECTURE",
+                bFrom = LocalDate.of(2026, 9, 1), bTo = LocalDate.of(2026, 9, 30),
+            ),
+        )
+    }
 }

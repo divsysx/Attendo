@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import androidx.room.withTransaction
 import com.attendo.core.community.CommunityObservationStatus
 import com.attendo.core.community.CommunityReportKind
 import com.attendo.core.community.OutboxPolicy
@@ -53,6 +54,22 @@ class CommunitySync(
     private val clientVersionCode: () -> Long = { 0L },
 ) {
     private val dao get() = database.communityDao()
+
+    /** Hook notified whenever a submission response carries authoritative `server_now`. */
+    internal var onServerTime: (Instant) -> Unit = {}
+
+    @Volatile
+    private var serverAnchor: Pair<Instant, Long>? = null
+
+    fun recordServerNow(serverNow: Instant) {
+        serverAnchor = serverNow to System.nanoTime()
+    }
+
+    private fun anchoredNow(): Instant {
+        val anchor = serverAnchor ?: return now()
+        val elapsedNanos = (System.nanoTime() - anchor.second).coerceAtLeast(0L)
+        return anchor.first.plusNanos(elapsedNanos)
+    }
 
     /** One persistent drain loop; triggers bump [wakeups] instead of cancelling an in-flight RPC. */
     private var drainJob: Job? = null
@@ -145,10 +162,10 @@ class CommunitySync(
         sleepJob?.cancel()
         sleepJob = scope.launch {
             while (true) {
-                val nowInstant = now()
+                val nowInstant = anchoredNow()
                 val pending = pendingRows().filter { it.failedAttempts > 0 }
                 val frozenDue = pendingRows().mapNotNull { row ->
-                    row.frozenAt?.let { OutboxPolicy.nextFrozenCheckAt(it) }
+                    row.frozenAt?.let { OutboxPolicy.nextFrozenCheckAt(it, row.lastFailureAt, nowInstant) }
                 }
                 val retryDue = pending
                     .filter { it.frozenAt == null }
@@ -190,7 +207,11 @@ class CommunitySync(
             }
         }
         // Sent/rejected history older than a day goes.
-        dao.pruneOutbox(now().minusSeconds(24 * 3600))
+        if (serverAnchor != null) {
+            dao.pruneOutbox(anchoredNow().minusSeconds(24 * 3600))
+        } else {
+            dao.pruneOutbox(now().minusSeconds(24 * 3600))
+        }
     }
 
     private suspend fun sendRows(api: RemoteReportApi, rows: List<com.attendo.data.db.CommunityOutboxEntity>) {
@@ -206,7 +227,7 @@ class CommunitySync(
             // in-memory list still holds.
             if (dao.outboxPendingCount(row.idempotencyKey) == 0) continue
 
-            val currentNow = now()
+            val currentNow = anchoredNow()
             // Drop stale offline observations before broadcasting them as live.
             if (OutboxPolicy.isStaleBeforeSend(
                     observationType = row.observationType,
@@ -222,7 +243,7 @@ class CommunitySync(
 
             // Frozen rows re-probe on their own 15-minute cadence without aging into FAILED.
             if (row.frozenAt != null) {
-                if (OutboxPolicy.nextFrozenCheckAt(row.frozenAt) > currentNow) continue
+                if (OutboxPolicy.nextFrozenCheckAt(row.frozenAt, row.lastFailureAt, currentNow) > currentNow) continue
             } else {
                 if (row.failedAttempts > 0) {
                     val dueAt = OutboxPolicy.nextDueAt(
@@ -255,17 +276,24 @@ class CommunitySync(
             )
             when (result) {
                 is RemoteReportApi.SubmitResult.Ok -> {
-                    dao.markOutboxSent(row.idempotencyKey, now())
-                    // The server's id for the row: what undo and withdrawal target
-                    // later. Stamp it the moment the server names it, so a fresh undo
-                    // does not race a second acceptance.
-                    result.observationId?.let { dao.markOutboxServerId(row.idempotencyKey, it) }
+                    result.serverNow?.let {
+                        recordServerNow(it)
+                        onServerTime(it)
+                    }
+                    val acceptedAt = result.serverNow ?: anchoredNow()
+                    database.withTransaction {
+                        dao.markOutboxSent(row.idempotencyKey, acceptedAt)
+                        // The server's id for the row: what undo and withdrawal target
+                        // later. Stamp it the moment the server names it, so a fresh undo
+                        // does not race a second acceptance.
+                        result.observationId?.let { dao.markOutboxServerId(row.idempotencyKey, it) }
+                    }
                 }
                 is RemoteReportApi.SubmitResult.Rejected ->
                     when {
                         result.code == "identity_frozen" -> {
                             // Keep failedAttempts unchanged so a frozen row never exhausts MAX_ATTEMPTS.
-                            dao.markOutboxFrozen(row.idempotencyKey, row.failedAttempts, now())
+                            dao.markOutboxFrozen(row.idempotencyKey, row.failedAttempts, anchoredNow())
                         }
 
                         // A duplicate means the report is already on the server under
@@ -281,11 +309,19 @@ class CommunitySync(
                         else -> dao.markOutboxRejected(row.idempotencyKey, result.code)
                     }
                 RemoteReportApi.SubmitResult.Unreachable ->
-                    dao.markOutboxFailure(row.idempotencyKey, row.failedAttempts + 1, now())
+                    if (row.frozenAt != null) {
+                        dao.markOutboxFrozen(row.idempotencyKey, row.failedAttempts, anchoredNow())
+                    } else {
+                        dao.markOutboxFailure(row.idempotencyKey, row.failedAttempts + 1, anchoredNow())
+                    }
             }
         }
         // Sent/rejected history older than a day goes.
-        dao.pruneOutbox(now().minusSeconds(24 * 3600))
+        if (serverAnchor != null) {
+            dao.pruneOutbox(anchoredNow().minusSeconds(24 * 3600))
+        } else {
+            dao.pruneOutbox(now().minusSeconds(24 * 3600))
+        }
     }
 
     /**
@@ -329,8 +365,10 @@ class CommunitySync(
             }
             .maxByOrNull { it.createdAt }
             ?: return false
-        dao.markOutboxSent(row.idempotencyKey, now())
-        dao.markOutboxServerId(row.idempotencyKey, collider.id)
+        database.withTransaction {
+            dao.markOutboxSent(row.idempotencyKey, now())
+            dao.markOutboxServerId(row.idempotencyKey, collider.id)
+        }
         return true
     }
 

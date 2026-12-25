@@ -197,7 +197,8 @@ class SettingsViewModel(
         panels,
     ) { appSettings, loadedTimetable, courses, sessions, (panel, ttCheck, currentSemester) ->
         val today = clock()
-        val effective = appSettings.effectiveCalendar(loadedTimetable.recurringSaturdaySections)
+        val effectiveTimetable = timetables.effectiveForSemester(loadedTimetable, currentSemester)
+        val effective = appSettings.effectiveCalendar(effectiveTimetable.recurringSaturdaySections)
         val pendingRollover = if (loadedTimetable.isLoaded) {
             val targetSemester = loadedTimetable.termHint?.toSemester() ?: defaultBundledSemester
             val hasTrackedData = courses.isNotEmpty() || sessions.isNotEmpty()
@@ -216,13 +217,13 @@ class SettingsViewModel(
                 .size,
             courseCount = courses.count { !it.archived },
             markedSessions = sessions.count { !it.isAwaitingReview },
-            problems = loadedTimetable.problems,
+            problems = effectiveTimetable.problems,
             version = version,
             update = panel,
             timetableRevision = loadedTimetable.revision,
             timetableChecking = ttCheck.checking,
             timetableCheckStatus = ttCheck.status,
-            recurringSaturdaySections = loadedTimetable.recurringSaturdaySections,
+            recurringSaturdaySections = effectiveTimetable.recurringSaturdaySections,
             pendingRollover = pendingRollover,
         )
     }
@@ -268,7 +269,7 @@ class SettingsViewModel(
         settings.toggleHoliday(date)
         viewModelScope.launch {
             attendance.restoreHoliday(date)
-            attendance.syncSessions(settings.current.effectiveCalendar, clock())
+            resyncNow()
         }
     }
 
@@ -277,7 +278,7 @@ class SettingsViewModel(
         settings.toggleWorkingSaturday(date)
         viewModelScope.launch {
             attendance.restoreHoliday(date)
-            attendance.syncSessions(settings.current.effectiveCalendar, clock())
+            resyncNow()
         }
     }
 
@@ -378,10 +379,15 @@ class SettingsViewModel(
     }
 
     private fun resync() {
-        viewModelScope.launch {
-            val effective = settings.current.effectiveCalendar(timetables.timetable.value.recurringSaturdaySections)
-            attendance.syncSessions(effective, clock())
-        }
+        viewModelScope.launch { resyncNow() }
+    }
+
+    private suspend fun resyncNow() {
+        val loaded = timetables.ensureLoaded()
+        val currentSem = semesters?.currentSemester()
+        val effectiveTt = timetables.effectiveForSemester(loaded, currentSem)
+        val effective = settings.current.effectiveCalendar(effectiveTt.recurringSaturdaySections)
+        attendance.syncSessions(effective, clock())
     }
 
     private data class TimetableCheckState(

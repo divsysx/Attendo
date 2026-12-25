@@ -11,6 +11,8 @@ import com.attendo.core.data.SeedProposal
 import com.attendo.core.data.SectionSeeder
 import com.attendo.core.data.TimetableMigration
 import com.attendo.core.engine.RoomAvailability
+import com.attendo.core.model.RoomBooking
+import com.attendo.core.model.Semester
 import com.attendo.data.AttendanceRepository
 import com.attendo.data.SemesterRepository
 import com.attendo.data.SettingsStore
@@ -24,6 +26,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -43,6 +46,10 @@ data class SeedUiState(
     val problems: Int = 0,
     /** How many courses were created, once the apply lands. The screen's cue to leave. */
     val created: Int? = null,
+    /** Open-ended patterns already tracked by active courses, for cross-seed clash detection. */
+    val existingBookings: List<Pair<String, RoomBooking>> = emptyList(),
+    /** True while [SeedViewModel.apply] is persisting courses. */
+    val applying: Boolean = false,
 ) {
     val proposals: List<SeedProposal> get() = plan?.proposals.orEmpty()
 
@@ -50,16 +57,17 @@ data class SeedUiState(
         get() = proposals.filter { it.course.code in selected && !isTracked(it) }
 
     val clashes: List<SeedClash>
-        get() = SectionSeeder.clashesFor(chosen)
+        get() = SectionSeeder.clashesFor(chosen, existingBookings)
 
-    val canApply: Boolean get() = chosen.isNotEmpty()
+    val canApply: Boolean get() = chosen.isNotEmpty() && !applying && created == null
 
     val unitsChosen: Int get() = chosen.sumOf { it.unitsPerWeek }
 
     val selectionSummary: String
         get() = "${courses(chosen.size)} · ${hours(unitsChosen)}/week"
 
-    fun isTracked(proposal: SeedProposal): Boolean = proposal.course.code in alreadyTracked
+    fun isTracked(proposal: SeedProposal): Boolean =
+        alreadyTracked.any { it.trim().equals(proposal.course.code.trim(), ignoreCase = true) }
 }
 
 /**
@@ -90,28 +98,71 @@ class SeedViewModel(
         viewModelScope.launch { timetables.ensureLoaded() }
     }
 
+    private val applyState = combine(created, applying) { count, busy -> count to busy }
+
+    private val attendanceContext = combine(
+        attendance.courses,
+        attendance.patterns,
+        semesters?.current ?: flowOf<Semester?>(null),
+    ) { courses, patterns, currentSemester ->
+        Triple(courses, patterns, currentSemester)
+    }
+
     val state: StateFlow<SeedUiState> = combine(
         timetables.timetable,
         choice,
         selection,
-        created,
-        attendance.courses,
-    ) { loadedTimetable, current, ticked, createdCount, courses ->
-        if (!loadedTimetable.isLoaded) return@combine SeedUiState(created = createdCount)
+        applyState,
+        attendanceContext,
+    ) { loadedTimetable, current, ticked, (createdCount, isApplying), (courses, patterns, currentSemester) ->
+        if (!loadedTimetable.isLoaded) {
+            return@combine SeedUiState(created = createdCount, applying = isApplying)
+        }
 
-        val sections = RoomAvailability.sections(loadedTimetable.bookings)
-        val tracked = courses.mapTo(mutableSetOf()) { it.code }
+        val effectiveTimetable = timetables.effectiveForSemester(loadedTimetable, currentSemester)
+        val sections = RoomAvailability.sections(effectiveTimetable.bookings)
+        val activeCourses = courses.filter { course ->
+            !course.archived &&
+                (currentSemester == null || course.semesterId == null || course.isIn(currentSemester))
+        }
+        val tracked = activeCourses.mapTo(mutableSetOf()) { it.code.trim() }
+        val activeCourseById = activeCourses.associateBy { it.id }
+        val existingBookings = patterns
+            .filter { it.isOpenEnded && it.courseId in activeCourseById }
+            .mapNotNull { pattern ->
+                val course = activeCourseById[pattern.courseId] ?: return@mapNotNull null
+                val rawBase = course.code.trim()
+                    .replace(Regex("\\s+Lab$", RegexOption.IGNORE_CASE), "")
+                    .replace(Regex("\\s+Tutorial$", RegexOption.IGNORE_CASE), "")
+                val base = SectionSeeder.baseCode(
+                    rawBase,
+                    effectiveTimetable.subjects,
+                    effectiveTimetable.stemExceptions,
+                )
+                base to RoomBooking(
+                    dayOfWeek = pattern.dayOfWeek,
+                    startHour = pattern.startHour,
+                    units = pattern.units,
+                    room = pattern.room,
+                    subject = course.code.trim(),
+                    section = current.section.orEmpty(),
+                    faculty = null,
+                    kind = pattern.kind,
+                    batch = null,
+                )
+            }
+
         val calendar = settings.current.calendar
         val plan = current.section?.let { section ->
             SectionSeeder.plan(
-                bookings = loadedTimetable.bookings,
+                bookings = effectiveTimetable.bookings,
                 section = section,
                 termStart = calendar.termStart,
                 batch = current.batch,
-                subjects = loadedTimetable.subjects,
+                subjects = effectiveTimetable.subjects,
                 defaultTarget = settings.current.courseTarget,
-                startFor = { code -> TimetableMigration.effectiveFromFor(code, calendar.termStart, loadedTimetable.migrations) },
-                stemExceptions = loadedTimetable.stemExceptions,
+                startFor = { code -> TimetableMigration.effectiveFromFor(code, calendar.termStart, effectiveTimetable.migrations) },
+                stemExceptions = effectiveTimetable.stemExceptions,
             )
         }
 
@@ -124,8 +175,10 @@ class SeedViewModel(
             plan = plan,
             selected = reconcileSelection(plan, tracked, ticked),
             alreadyTracked = tracked,
-            problems = loadedTimetable.problems.size,
+            problems = effectiveTimetable.problems.size,
             created = createdCount,
+            existingBookings = existingBookings,
+            applying = isApplying,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), SeedUiState())
 
@@ -170,6 +223,7 @@ class SeedViewModel(
      * a correct-but-empty timetable.
      */
     fun apply() {
+        if (created.value != null) return
         val chosen = state.value.chosen
         if (chosen.isEmpty()) return
         if (!applying.compareAndSet(false, true)) return
@@ -177,13 +231,14 @@ class SeedViewModel(
 
         viewModelScope.launch {
             try {
-                val activeSemesterId = semesters?.currentSemester()?.id
-                val count = attendance.applySeed(chosen, semesterId = activeSemesterId)
+                val activeSemester = semesters?.currentSemester()
+                val count = attendance.applySeed(chosen, semesterId = activeSemester?.id)
                 settings.setSection(current.section, current.batch)
-                val loaded = timetables.timetable.value
-                timetableMigration?.markApplied(loaded.sequence)
+                val loaded = timetables.ensureLoaded()
+                val effective = timetables.effectiveForSemester(loaded, activeSemester)
+                timetableMigration?.markApplied(effective.sequence)
                 attendance.syncSessions(
-                    settings.current.effectiveCalendar(loaded.recurringSaturdaySections),
+                    settings.current.effectiveCalendar(effective.recurringSaturdaySections),
                     clock(),
                 )
                 created.value = count
@@ -202,7 +257,7 @@ class SeedViewModel(
         plan?.proposals
             ?.asSequence()
             ?.map { it.course.code }
-            ?.filterNot { it in tracked }
+            ?.filter { code -> tracked.none { it.trim().equals(code.trim(), ignoreCase = true) } }
             ?.filter { code ->
                 if (overrides.defaultSelected) code !in overrides.excluded else code in overrides.included
             }

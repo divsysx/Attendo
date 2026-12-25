@@ -15,8 +15,11 @@ import com.attendo.core.community.ReportPayload
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -56,6 +59,36 @@ class CommunityRepository(
 
     private val _identityReady = MutableStateFlow(false)
 
+    private val _identityResets = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val identityResets: SharedFlow<Unit> = _identityResets.asSharedFlow()
+
+    @Volatile
+    private var serverAnchor: Pair<Instant, Long>? = null
+
+    init {
+        sync.onServerTime = ::recordServerNow
+    }
+
+    private fun recordServerNow(serverNow: Instant) {
+        serverAnchor = serverNow to System.nanoTime()
+        sync.recordServerNow(serverNow)
+    }
+
+    /**
+     * Best-known current instant: monotonically anchored to the latest server clock
+     * whenever the backend has answered, falling back to [now] before first contact.
+     */
+    fun anchoredNow(): Instant {
+        val anchor = serverAnchor ?: return now()
+        val elapsedNanos = (System.nanoTime() - anchor.second).coerceAtLeast(0L)
+        return anchor.first.plusNanos(elapsedNanos)
+    }
+
+    suspend fun ensureRealtimeSession(): Boolean {
+        val c = client ?: return false
+        return CommunityIdentityStore(context).ensureSession(c) != null
+    }
+
     private companion object {
         /** The pause before a one-shot RPC's single transient retry — see [rpcWithTransientRetry]. */
         const val TRANSIENT_RETRY_DELAY_MS = 1_500L
@@ -92,7 +125,7 @@ class CommunityRepository(
         val error = CommunityRules.reportValidationError(kind, room, classDate, startHour, payload, note)
         if (error != null) return error
 
-        val nowInstant = now()
+        val nowInstant = anchoredNow()
         val today = CommunityRules.campusToday(nowInstant)
         if (observationType == CommunityObservationType.FUTURE) {
             val claimError = CommunityRules.futureClaimValidationError(
@@ -175,9 +208,13 @@ class CommunityRepository(
         }
     }
 
-    /** Delete a failed/rejected outbox row (the "dismiss" affordance). */
+    /** Delete a failed/rejected/queued outbox row under the send gate. */
     fun forget(key: String) {
-        scope.launch { dao.deleteOutbox(key) }
+        scope.launch {
+            sync.withSendsBlocked {
+                dao.deleteOutbox(key)
+            }
+        }
     }
 
     /**
@@ -315,6 +352,7 @@ class CommunityRepository(
     suspend fun refresh(): Boolean {
         val api = authenticatedApi() ?: return false
         val snapshot = api.snapshot() ?: return false
+        recordServerNow(snapshot.serverNow)
         database.withTransaction {
             dao.clearCachedObservations()
             dao.upsertCachedObservations(
@@ -410,7 +448,7 @@ class CommunityRepository(
             .forEach { dao.deleteOutbox(it.idempotencyKey) }
 
         val knownLocal = candidates.map { it.serverObservationId }.toSet()
-        val at = now()
+        val at = anchoredNow()
         serverTruth
             .filter { report ->
                 val id = report.id ?: return@filter false
@@ -510,7 +548,7 @@ class CommunityRepository(
      */
     suspend fun openPolls(): RemoteReportApi.PollsSnapshot? {
         val api = authenticatedApi() ?: return null
-        return api.openPolls()
+        return api.openPolls()?.also { recordServerNow(it.serverNow) }
     }
 
     /**
@@ -677,11 +715,12 @@ class CommunityRepository(
                     code = began.code
                     expiresAt = began.expiresAt
                     mintedAt = began.serverNow
+                    mintedAt?.let(::recordServerNow)
                 }
                 is RemoteReportApi.TransferResult.Rejected -> return AtidExportResult.Refused(began.code)
                 else -> return AtidExportResult.Unreachable
             }
-            val content = AtidCodec.encode(code!!, passphrase, mintedAt ?: now())
+            val content = AtidCodec.encode(code!!, passphrase, mintedAt ?: anchoredNow())
             val written = AtidFileStore(context).writeTo(uri, content)
             return if (written) {
                 // The code dies with this frame; what the UI shows afterwards comes
@@ -742,23 +781,41 @@ class CommunityRepository(
                     AtidImportResult.Claimed(claimed.claimDeadline, claimed.replaceClaimant)
                 }
                     is RemoteReportApi.TransferResult.Completed -> {
+                        claimed.serverNow.takeIf { it != Instant.EPOCH }?.let(::recordServerNow)
                         // The replacement is done: the outbox rows belong to an
                         // identity that no longer exists, and the cached community
-                        // rows are the replaced identity's. Clear both, then pull
-                        // the moved history so it is what renders. The refresh's
-                        // reconcile rehydrates the moved identity's own reports
-                        // into the outbox, so they read as "Your report" instead
-                        // of strangers' reports with buttons the server refuses.
+                        // rows are the replaced identity's. Clear both while keeping
+                        // unsent reports queued during the freeze, then pull
+                        // the moved history so it is what renders.
+                        var shouldDrain = false
                         if (claimed.replaced) {
                             sync.withSendsBlocked {
                                 database.withTransaction {
+                                    val unsent = dao.allOutbox()
+                                        .filter {
+                                            it.sentAt == null &&
+                                                it.rejectionCode == null &&
+                                                it.withdrawalKind == null
+                                        }
+                                        .map { it.copy(frozenAt = null) }
                                     dao.clearOutbox()
                                     dao.clearCachedObservations()
                                     dao.clearDismissed()
+                                    unsent.forEach { dao.upsertOutbox(it) }
+                                    shouldDrain = unsent.isNotEmpty()
+                                }
+                            }
+                        } else {
+                            sync.withSendsBlocked {
+                                database.withTransaction {
+                                    val frozenRows = dao.allOutbox().filter { it.frozenAt != null && it.sentAt == null }
+                                    frozenRows.forEach { dao.upsertOutbox(it.copy(frozenAt = null)) }
+                                    shouldDrain = frozenRows.isNotEmpty()
                                 }
                             }
                         }
                         refresh()
+                        if (shouldDrain) sync.drain()
                         AtidImportResult.Completed(claimed.serverNow, claimed.replaced)
                     }
                     is RemoteReportApi.TransferResult.Rejected ->
@@ -792,6 +849,12 @@ class CommunityRepository(
         }
     }
 
+    /** Suspend helper so account linking can disarm any active `.atid` grant before OAuth. */
+    suspend fun abortIdentityTransferSuspended(): RemoteReportApi.TransferResult {
+        val c = client ?: return RemoteReportApi.TransferResult.Unreachable
+        return RemoteReportApi(c).abortIdentityTransfer()
+    }
+
     private suspend fun claimIdentityInternal(
         transferCode: String,
         replaceClaimant: Boolean = false,
@@ -813,16 +876,57 @@ class CommunityRepository(
     suspend fun identityStatus(): RemoteReportApi.IdentityStatus? {
         val api = authenticatedApi() ?: return null
         val status = api.identityStatus() ?: return null
-        withContext(Dispatchers.IO) {
+        status.serverNow?.let(::recordServerNow)
+        val prior = withContext(Dispatchers.IO) {
             val memory = PendingMoveMemory(context)
+            val prev = memory.read()
             when {
                 status.claimPending -> memory.write(
-                    PendingMoveMemory.Pending(claimant = true, reportIds = status.reportIds),
+                    PendingMoveMemory.Pending(
+                        claimant = true,
+                        reportIds = status.reportIds,
+                        replaceClaimant = status.claimReplacesIdentity,
+                    ),
                 )
                 status.transferPending -> memory.write(
                     PendingMoveMemory.Pending(claimant = false, reportIds = status.reportIds),
                 )
                 else -> memory.clear()
+            }
+            prev
+        }
+        if (prior != null && prior.claimant && !status.claimPending) {
+            if (prior.replaceClaimant && status.reportIds != prior.reportIds) {
+                var restoredUnsent = false
+                sync.withSendsBlocked {
+                    database.withTransaction {
+                        val unsent = dao.allOutbox()
+                            .filter {
+                                it.sentAt == null &&
+                                    it.rejectionCode == null &&
+                                    it.withdrawalKind == null
+                            }
+                            .map { it.copy(frozenAt = null) }
+                        dao.clearOutbox()
+                        dao.clearCachedObservations()
+                        dao.clearDismissed()
+                        unsent.forEach { dao.upsertOutbox(it) }
+                        restoredUnsent = unsent.isNotEmpty()
+                    }
+                }
+                refresh()
+                if (restoredUnsent) sync.drain()
+            } else {
+                var unfrozenAny = false
+                sync.withSendsBlocked {
+                    database.withTransaction {
+                        val frozenRows = dao.allOutbox().filter { it.frozenAt != null && it.sentAt == null }
+                        frozenRows.forEach { dao.upsertOutbox(it.copy(frozenAt = null)) }
+                        unfrozenAny = frozenRows.isNotEmpty()
+                    }
+                }
+                if (status.reportIds != prior.reportIds) refresh()
+                if (unfrozenAny) sync.drain()
             }
         }
         return status
@@ -862,7 +966,9 @@ class CommunityRepository(
                 dao.clearOutbox()
                 dao.clearDismissed()
             }
-            CommunityIdentityStore(context).ensureSession(c) != null
+            val ready = CommunityIdentityStore(context).ensureSession(c) != null
+            _identityResets.tryEmit(Unit)
+            ready
         }
     }
 
@@ -949,6 +1055,7 @@ class CommunityRepository(
             dao.clearOutbox()
             dao.clearDismissed()
         }
+        _identityResets.tryEmit(Unit)
     }
 
     // ------------------------------------------------------------------ reset

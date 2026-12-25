@@ -41,7 +41,10 @@ import kotlinx.serialization.json.jsonPrimitive
  *    the UI keeps rendering the last snapshot, marked stale, and the caller resubscribes
  *    on a slow drumbeat. Nothing crashes, nothing retries aggressively.
  */
-class RealtimeObservations(private val client: CommunityClient) {
+class RealtimeObservations(
+    private val client: CommunityClient,
+    private val ensureSession: suspend () -> Boolean = { true },
+) {
 
     private val supabase: SupabaseClient get() = client.client
 
@@ -52,6 +55,7 @@ class RealtimeObservations(private val client: CommunityClient) {
     fun changes(): Flow<Change> {
         val channel: RealtimeChannel = supabase.channel(CHANNEL)
         return channelFlow {
+            if (!ensureSession()) return@channelFlow
             // The flow must exist before anything else happens: a postgres_change
             // registers its server-side config when the flow is *created* (and the
             // library throws if the channel has already joined), so creating it here,

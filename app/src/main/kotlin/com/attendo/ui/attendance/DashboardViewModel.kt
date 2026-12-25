@@ -153,7 +153,7 @@ class DashboardViewModel(
         settings.postTermCsvPromptDismissedKey,
         timetables?.timetable ?: MutableStateFlow(Timetable.EMPTY).asStateFlow(),
     ) { appSettings, dismissedPromptKey, loadedTimetable ->
-        Triple(appSettings, dismissedPromptKey, loadedTimetable.recurringSaturdaySections)
+        Triple(appSettings, dismissedPromptKey, loadedTimetable)
     }
 
     val state: StateFlow<DashboardUiState> = combine(
@@ -162,9 +162,15 @@ class DashboardViewModel(
         attendance.sessions,
         settingsAndPrompt,
         semesters.current,
-    ) { courses, patterns, sessions, (appSettings, dismissedPromptKey, recurringOverride), semester ->
+    ) { courses, patterns, sessions, (appSettings, dismissedPromptKey, loadedTimetable), semester ->
         val now = clock()
         val today = now.toLocalDate()
+        val effectiveTimetable = if (timetables != null) {
+            timetables.effectiveForSemester(loadedTimetable, semester)
+        } else {
+            loadedTimetable
+        }
+        val recurringOverride = effectiveTimetable.recurringSaturdaySections
         // Orphans — courses with no semester — are counted with the live one. They are the
         // hand-added course and the pre-semesters install, and they belong to no term, so
         // leaving them out would make a student's own courses silently vanish from their
@@ -274,15 +280,34 @@ class DashboardViewModel(
         // Safe to run on every open — see AttendanceRepository.syncSessions. This is the
         // only place it is called from, so the sessions table catches up with the timetable
         // the moment the app is opened, however many days have been missed.
-        viewModelScope.launch {
-            attendance.syncSessions(settings.current.effectiveCalendar, clock().toLocalDate())
+        viewModelScope.launch(Dispatchers.IO) {
+            val repo = timetables
+            val recurringOverride = if (repo != null) {
+                val loaded = repo.ensureLoaded()
+                val activeSemester = semesters.currentSemester()
+                repo.effectiveForSemester(loaded, activeSemester).recurringSaturdaySections
+            } else {
+                null
+            }
+            attendance.syncSessions(
+                settings.current.effectiveCalendar(recurringOverride),
+                clock().toLocalDate(),
+            )
         }
+    }
+
+    private suspend fun activeEffectiveCalendar(): AcademicCalendar {
+        val repo = timetables ?: return settings.current.effectiveCalendar
+        val loaded = repo.ensureLoaded()
+        val activeSemester = state.value.semester ?: semesters.currentSemester()
+        val recurringOverride = repo.effectiveForSemester(loaded, activeSemester).recurringSaturdaySections
+        return settings.current.effectiveCalendar(recurringOverride)
     }
 
     /** The one-tap path: everything today, marked fully attended. */
     fun approveToday() {
         viewModelScope.launch {
-            attendance.approveDay(clock().toLocalDate(), settings.current.effectiveCalendar)
+            attendance.approveDay(clock().toLocalDate(), activeEffectiveCalendar())
         }
     }
 
@@ -300,7 +325,7 @@ class DashboardViewModel(
         val dates = state.value.backlog
         if (dates.isEmpty()) return
         viewModelScope.launch {
-            attendance.markBacklogAbsent(dates.first(), dates.last(), settings.current.effectiveCalendar, clock())
+            attendance.markBacklogAbsent(dates.first(), dates.last(), activeEffectiveCalendar(), clock())
         }
     }
 
@@ -309,7 +334,7 @@ class DashboardViewModel(
         val dates = state.value.backlog
         if (dates.isEmpty()) return
         viewModelScope.launch {
-            attendance.cancelBacklog(dates.first(), dates.last(), reason, settings.current.effectiveCalendar, clock())
+            attendance.cancelBacklog(dates.first(), dates.last(), reason, activeEffectiveCalendar(), clock())
         }
     }
 
@@ -349,7 +374,8 @@ class DashboardViewModel(
         _csvExportState.value = DashboardCsvExportState.Exporting
         viewModelScope.launch {
             val result = runCatching {
-                val csv = backupRepo.exportAttendanceCsv()
+                val semester = state.value.semester ?: semesters.currentSemester()
+                val csv = backupRepo.exportSemesterAttendanceCsv(semester)
                 documentStore.write(target, csv)
                 documentStore.displayName(target)
             }

@@ -31,6 +31,8 @@ class AppReset(
     private val database: () -> RoomDatabase,
     private val settings: SettingsStore,
     private val communityIdentity: (suspend () -> Unit)? = null,
+    private val beforeClear: (suspend () -> Unit)? = null,
+    private val afterDatabaseCleared: (suspend () -> Unit)? = null,
 ) {
 
     /**
@@ -43,6 +45,8 @@ class AppReset(
      * because nothing else kills the process.
      */
     suspend fun clearEverything() = withContext(Dispatchers.IO) {
+        runCatching { beforeClear?.invoke() }
+
         // The database first, and with no safety net: it is the one step that can fail
         // (a corrupted database file), and it is first precisely so that a failure here
         // aborts the reset with everything still intact, rather than leaving default
@@ -55,7 +59,7 @@ class AppReset(
         // and the wipe land together or the wipe alone (best effort: unreachable Supabase
         // must not abort the reset, and a signed-out token file is worthless anyway).
         // The identity prefs file itself is cleared below, with the others.
-        communityIdentity?.invoke()
+        runCatching { communityIdentity?.invoke() }
 
         // Preferences, by the same process-wide instances the stores hold — Android caches
         // SharedPreferences per file per process, so this is a clear the live stores see.
@@ -74,6 +78,8 @@ class AppReset(
             File(context.filesDir, name).deleteRecursively()
         }
         context.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+
+        runCatching { afterDatabaseCleared?.invoke() }
     }
 
     /**

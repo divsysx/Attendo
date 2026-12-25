@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.attendo.core.data.TimetableCutover
 import com.attendo.core.data.TimetableMigration
 import com.attendo.core.model.Course
 import com.attendo.core.model.Percent
@@ -13,9 +14,12 @@ import com.attendo.core.model.SessionPattern
 import com.attendo.core.model.SessionStatus
 import com.attendo.core.model.TimeGrid
 import com.attendo.data.AttendanceRepository
+import com.attendo.data.SemesterRepository
 import com.attendo.data.SettingsStore
+import com.attendo.data.TimetableRepository
 import com.attendo.ui.Routes
 import com.attendo.ui.container
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -97,6 +101,8 @@ class CourseEditorViewModel(
     private val attendance: AttendanceRepository,
     private val settings: SettingsStore,
     private val courseId: Long,
+    private val timetables: TimetableRepository? = null,
+    private val semesters: SemesterRepository? = null,
     private val clock: () -> LocalDate = LocalDate::now,
 ) : ViewModel() {
 
@@ -106,19 +112,31 @@ class CourseEditorViewModel(
     private val pending = MutableStateFlow<List<SlotDraft>>(emptyList())
     private val loaded = MutableStateFlow(isNew)
     private val saved = MutableStateFlow(false)
+    private val missing = MutableStateFlow(false)
 
     init {
+        viewModelScope.launch(Dispatchers.IO) { timetables?.ensureLoaded() }
         if (!isNew) {
-            viewModelScope.launch {
-                attendance.course(courseId).first()?.let { course ->
-                    edits.value = Edits(
-                        name = course.name,
-                        code = course.code,
-                        target = course.targetPercent,
-                        archived = course.archived,
-                    )
+            var initialized = false
+            viewModelScope.launch(Dispatchers.IO) {
+                attendance.course(courseId).collect { course ->
+                    if (course != null) {
+                        if (!initialized) {
+                            edits.value = Edits(
+                                name = course.name,
+                                code = course.code,
+                                target = course.targetPercent,
+                                archived = course.archived,
+                            )
+                            initialized = true
+                            loaded.value = true
+                        }
+                    } else {
+                        missing.value = true
+                        loaded.value = true
+                        saved.value = true
+                    }
                 }
-                loaded.value = true
             }
         }
     }
@@ -158,16 +176,24 @@ class CourseEditorViewModel(
     fun setArchived(value: Boolean) = edits.update { it.copy(archived = value) }
 
     fun save() {
+        if (missing.value || saved.value) return
         val current = edits.value
         if (current.code.isBlank() || current.name.isBlank()) return
 
         viewModelScope.launch {
+            val cutovers = activeCutovers()
             if (isNew) {
                 val newId = attendance.addCourse(current.toCourse(id = Routes.NEW))
-                pending.value.forEach { draft -> attendance.addPattern(draft.toPattern(newId, current.code)) }
+                pending.value.forEach { draft ->
+                    attendance.addPattern(draft.toPattern(newId, current.code, cutovers))
+                }
                 pending.value = emptyList()
             } else {
-                val existing = attendance.course(courseId).first() ?: return@launch
+                val existing = attendance.course(courseId).first() ?: run {
+                    missing.value = true
+                    saved.value = true
+                    return@launch
+                }
                 attendance.updateCourse(
                     existing.copy(
                         name = current.name.trim(),
@@ -184,13 +210,21 @@ class CourseEditorViewModel(
     // ---- weekly slots -------------------------------------------------------
 
     fun addSlot(draft: SlotDraft) {
-        if (!draft.fits) return
+        if (missing.value || saved.value || !draft.fits) return
         if (isNew) {
             // Negative placeholder ids keep list keys distinct until the real ones arrive.
             pending.update { it + draft.copy(patternId = -(it.size + 1).toLong()) }
             return
         }
-        viewModelScope.launch { attendance.addPattern(draft.toPattern(courseId, edits.value.code)) }
+        viewModelScope.launch {
+            if (attendance.course(courseId).first() == null) {
+                missing.value = true
+                saved.value = true
+                return@launch
+            }
+            val cutovers = activeCutovers()
+            attendance.addPattern(draft.toPattern(courseId, edits.value.code, cutovers))
+        }
     }
 
     /**
@@ -203,7 +237,7 @@ class CourseEditorViewModel(
      * fixing a typo on the first day of term should do.
      */
     fun updateSlot(draft: SlotDraft) {
-        if (!draft.fits) return
+        if (missing.value || saved.value || !draft.fits) return
         if (isNew) {
             pending.update { slots ->
                 slots.map { if (it.patternId == draft.patternId) draft else it }
@@ -211,8 +245,14 @@ class CourseEditorViewModel(
             return
         }
         viewModelScope.launch {
+            if (attendance.course(courseId).first() == null) {
+                missing.value = true
+                saved.value = true
+                return@launch
+            }
             val old = patternById(draft.patternId) ?: return@launch
-            val replacement = draft.toPattern(courseId, edits.value.code)
+            val cutovers = activeCutovers()
+            val replacement = draft.toPattern(courseId, edits.value.code, cutovers)
             if (hasHistory(old.id)) {
                 attendance.replacePattern(old, replacement.copy(id = 0L), clock())
             } else {
@@ -233,11 +273,17 @@ class CourseEditorViewModel(
      * un-happened by a later edit.
      */
     fun removeSlot(draft: SlotDraft) {
+        if (missing.value || saved.value) return
         if (isNew) {
             pending.update { slots -> slots.filterNot { it.patternId == draft.patternId } }
             return
         }
         viewModelScope.launch {
+            if (attendance.course(courseId).first() == null) {
+                missing.value = true
+                saved.value = true
+                return@launch
+            }
             val pattern = patternById(draft.patternId) ?: return@launch
             if (hasHistory(pattern.id)) {
                 attendance.retirePattern(pattern, clock())
@@ -279,7 +325,19 @@ class CourseEditorViewModel(
      * reuse the old pattern's own dates or let the repository floor the replacement at the day
      * after the last one it replaced.
      */
-    private fun SlotDraft.toPattern(forCourseId: Long, courseCode: String): SessionPattern =
+    private suspend fun activeCutovers(): List<TimetableCutover> {
+        val repo = timetables ?: return listOf(TimetableMigration.DEFAULT_CUTOVER)
+        val loaded = repo.ensureLoaded()
+        val semester = semesters?.currentSemester()
+        val effective = repo.effectiveForSemester(loaded, semester)
+        return effective.migrations.ifEmpty { listOf(TimetableMigration.DEFAULT_CUTOVER) }
+    }
+
+    private fun SlotDraft.toPattern(
+        forCourseId: Long,
+        courseCode: String,
+        cutovers: List<TimetableCutover> = listOf(TimetableMigration.DEFAULT_CUTOVER),
+    ): SessionPattern =
         SessionPattern(
             courseId = forCourseId,
             dayOfWeek = dayOfWeek,
@@ -290,6 +348,7 @@ class CourseEditorViewModel(
             effectiveFrom = TimetableMigration.effectiveFromFor(
                 code = courseCode,
                 termStart = settings.current.calendar.termStart,
+                cutovers = cutovers,
             ),
         )
 
@@ -305,7 +364,13 @@ class CourseEditorViewModel(
 
         fun factory(courseId: Long): ViewModelProvider.Factory = viewModelFactory {
             initializer {
-                CourseEditorViewModel(container.attendance, container.settings, courseId)
+                CourseEditorViewModel(
+                    attendance = container.attendance,
+                    settings = container.settings,
+                    courseId = courseId,
+                    timetables = container.timetable,
+                    semesters = container.semesters,
+                )
             }
         }
     }

@@ -258,6 +258,9 @@ interface AttendanceSyncDao {
     @Query("UPDATE attendance_sync_state SET initialPushDone = 1 WHERE userId = :userId")
     suspend fun markInitialPushDone(userId: String)
 
+    @Query("DELETE FROM attendance_sync_state WHERE userId = :userId")
+    suspend fun deleteState(userId: String)
+
     // ---------------------------------------------------------------- ownership
 
     /**
@@ -356,6 +359,18 @@ interface AttendanceSyncDao {
      */
     @Query("SELECT cloudId FROM attendance_sync_tombstones WHERE syncTable = :table")
     suspend fun tombstonedIds(table: String): List<String>
+
+    @Query("SELECT * FROM attendance_sync_tombstones WHERE syncTable = :table")
+    suspend fun tombstonesForTable(table: String): List<AttendanceSyncTombstoneEntity>
+
+    @Query("DELETE FROM attendance_sync_tombstones WHERE syncTable = :table AND cloudId = :cloudId AND pushedAt IS NULL")
+    suspend fun deletePendingTombstonesFor(table: String, cloudId: String)
+
+    @Query("DELETE FROM attendance_sync_tombstones WHERE `key` IN (:keys)")
+    suspend fun deleteTombstonesByKeys(keys: List<String>)
+
+    @Query("SELECT MAX(deletedAt) FROM attendance_sync_tombstones")
+    suspend fun maxTombstoneDeletedAt(): Instant?
 
     @Query("DELETE FROM attendance_sync_tombstones")
     suspend fun clearTombstones()

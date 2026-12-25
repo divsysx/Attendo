@@ -106,6 +106,13 @@ private class PdfPageWriter(private val document: PdfDocument) : AutoCloseable {
         color = INK
     }
 
+    /** A [TextPaint] matching [bodyBold], for `TextUtils.ellipsize` on long course codes. */
+    private val ellipsizerBold = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 11f
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        color = INK
+    }
+
     // ---- public entry point ---------------------------------------------------
 
     fun write(doc: SemesterRecordDoc) {
@@ -177,12 +184,16 @@ private class PdfPageWriter(private val document: PdfDocument) : AutoCloseable {
         courses.forEach { row ->
             if (y + COURSE_ROW > pageHeight - margin) { newPage(); courseHeader() }
             val baseline = y + (COURSE_ROW - body.lineHeight()) / 2f - body.ascent()
-            canvas.drawText(row.code, COL_CODE, baseline, bodyBold)
+            canvas.drawText(ellipsizeBold(row.code, COL_CODE_WIDTH), COL_CODE, baseline, bodyBold)
             canvas.drawText(ellipsize(row.name, COL_NAME_WIDTH), COL_NAME, baseline, body)
             drawRight(row.unitsHeld.toString(), COL_HELD_R, baseline, body)
             drawRight(row.unitsAttended.toString(), COL_ATT_R, baseline, body)
             val pctText = row.percent.displayPercent()
-            val pctPaint = if (row.meetsTarget) good else bad
+            val pctPaint = when {
+                row.percent == null -> muted
+                row.meetsTarget -> good
+                else -> bad
+            }
             drawRight(pctText, COL_PCT_R, baseline, pctPaint)
             drawRight(row.target.displayPercent(), COL_TGT_R, baseline, muted)
             y += COURSE_ROW
@@ -214,7 +225,7 @@ private class PdfPageWriter(private val document: PdfDocument) : AutoCloseable {
             canvas.drawText(ellipsize(row.courseCode, S_COURSE_WIDTH), S_COURSE, baseline, body)
             drawRight(row.unitsPlanned.toString(), S_HRS_R, baseline, body)
             drawRight(row.unitsAttended.toString(), S_ATT_R, baseline, body)
-            canvas.drawText(row.statusLabel, S_STATUS, baseline, muted)
+            canvas.drawText(ellipsize(row.statusLabel, S_STATUS_WIDTH), S_STATUS, baseline, muted)
             y += SESSION_ROW
         }
     }
@@ -316,6 +327,9 @@ private class PdfPageWriter(private val document: PdfDocument) : AutoCloseable {
     private fun ellipsize(text: String, maxWidth: Float): String =
         TextUtils.ellipsize(text, ellipsizer, maxWidth, TextUtils.TruncateAt.END)?.toString() ?: text
 
+    private fun ellipsizeBold(text: String, maxWidth: Float): String =
+        TextUtils.ellipsize(text, ellipsizerBold, maxWidth, TextUtils.TruncateAt.END)?.toString() ?: text
+
     private fun Paint.lineHeight(): Float = descent() - ascent()
 
     /** "75%", or an em dash when nothing has been held — the same convention as the dashboard. */
@@ -331,24 +345,29 @@ private class PdfPageWriter(private val document: PdfDocument) : AutoCloseable {
 
         val DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
 
-        // Course-table column geometry, measured from the left margin. Widths sum to 515.
-        // code 55 · name 275 · held 50 · att. 55 · % 40 · target 40.
-        const val COL_CODE = 0f
-        const val COL_NAME = 55f
-        const val COL_NAME_WIDTH = 275f
-        const val COL_HELD_R = 380f   // right edge of the Held column
-        const val COL_ATT_R = 435f    // right edge of Att.
-        const val COL_PCT_R = 475f    // right edge of %
-        const val COL_TGT_R = 515f    // right edge of Target
+        const val MARGIN = 40f
 
-        // Session-table column geometry. date 90 · time 60 · course 110 · planned 60 · att. 50 · status 145.
-        const val S_DATE = 0f
-        const val S_TIME = 90f
-        const val S_COURSE = 150f
+        // Course-table column geometry, anchored at MARGIN (40pt) across 515pt content width.
+        // code 55 · name 275 · held 50 · att. 55 · % 40 · target 40 -> 40..555.
+        const val COL_CODE = MARGIN + 0f
+        const val COL_CODE_WIDTH = 50f
+        const val COL_NAME = MARGIN + 55f
+        const val COL_NAME_WIDTH = 275f
+        const val COL_HELD_R = MARGIN + 380f   // right edge of the Held column
+        const val COL_ATT_R = MARGIN + 435f    // right edge of Att.
+        const val COL_PCT_R = MARGIN + 475f    // right edge of %
+        const val COL_TGT_R = MARGIN + 515f    // right edge of Target
+
+        // Session-table column geometry, anchored at MARGIN (40pt) across 515pt content width.
+        // date 90 · time 60 · course 110 · planned 60 · att. 50 · status 145 -> 40..555.
+        const val S_DATE = MARGIN + 0f
+        const val S_TIME = MARGIN + 90f
+        const val S_COURSE = MARGIN + 150f
         const val S_COURSE_WIDTH = 110f
-        const val S_HRS_R = 320f
-        const val S_ATT_R = 370f
-        const val S_STATUS = 375f
+        const val S_HRS_R = MARGIN + 320f
+        const val S_ATT_R = MARGIN + 370f
+        const val S_STATUS = MARGIN + 375f
+        const val S_STATUS_WIDTH = 140f
 
         const val COURSE_ROW = 17f
         const val COURSE_HEADER = 16f

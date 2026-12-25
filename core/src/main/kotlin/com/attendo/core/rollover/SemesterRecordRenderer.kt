@@ -150,7 +150,7 @@ object SemesterRecordRenderer {
             section = section?.ifBlank { null },
             batch = batch?.ifBlank { null },
             courses = stats.perCourse
-                .filter { it.sessionsHeld > 0 || it.sessionsCancelled > 0 || it.sessionsAwaitingReview > 0 }
+                .filter { !it.course.archived || it.sessionsHeld > 0 || it.sessionsCancelled > 0 || it.sessionsAwaitingReview > 0 }
                 .sortedWith(compareBy({ it.course.code }, { it.course.name }))
                 .map { it.toRow() },
             sessions = sessions

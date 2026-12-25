@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.attendo.data.account.AccountState
 import com.attendo.data.community.CommunityRepository
 import com.attendo.data.community.PendingMoveMemory
 import com.attendo.data.community.RemoteReportApi
@@ -37,10 +38,17 @@ data class ReportingIdentityUiState(
     val loaded: Boolean = false,
     /** False on a build without credentials — nothing on this screen can run. */
     val available: Boolean = false,
+    /** True when signed in with GitHub — accounts sync identity automatically without .atid files. */
+    val linkedAccount: Boolean = false,
     /** The status check answered. False means unreachable: no claim either way is made. */
     val statusKnown: Boolean = false,
+    /** Latest server clock anchor for deadline countdowns. */
+    val serverNow: java.time.Instant? = null,
     /** This identity has moved to another phone; every community write is refused. */
     val superseded: Boolean = false,
+    /** An unclaimed export code is currently active within its 3-day window. */
+    val transferArmed: Boolean = false,
+    val transferArmedExpiresAt: java.time.Instant? = null,
     /** Another phone has claimed this identity and the 24-hour window is running. */
     val transferPending: Boolean = false,
     /**
@@ -87,12 +95,25 @@ data class ReportingIdentityUiState(
 class ReportingIdentityViewModel(
     private val repository: CommunityRepository,
     available: Boolean,
+    private val accountState: StateFlow<AccountState>? = null,
 ) : ViewModel() {
 
-    private val _state = MutableStateFlow(ReportingIdentityUiState(available = available))
+    private val _state = MutableStateFlow(
+        ReportingIdentityUiState(
+            available = available,
+            linkedAccount = accountState?.value is AccountState.Linked,
+        ),
+    )
     val state: StateFlow<ReportingIdentityUiState> = _state.asStateFlow()
 
     init {
+        accountState?.let { accounts ->
+            viewModelScope.launch {
+                accounts.collect { account ->
+                    _state.update { it.copy(linkedAccount = account is AccountState.Linked) }
+                }
+            }
+        }
         refreshStatus()
     }
 
@@ -135,7 +156,10 @@ class ReportingIdentityViewModel(
                 before.copy(
                     loaded = true,
                     statusKnown = status != null,
+                    serverNow = status?.serverNow ?: before.serverNow,
                     superseded = status?.superseded == true,
+                    transferArmed = status?.transferArmed == true,
+                    transferArmedExpiresAt = status?.transferArmedExpiresAt,
                     transferPending = status?.transferPending == true,
                     claimPending = status?.claimPending == true,
                     claimReplacesIdentity = status?.claimReplacesIdentity == true,
@@ -198,10 +222,25 @@ class ReportingIdentityViewModel(
                     ok = true,
                 )
             } else {
+                val cancelledMessage = when (after.lastClaimAbortReason) {
+                    "claimant_activity" ->
+                        "Community activity interrupted the pending transfer before it finished. " +
+                            "This phone's identity is unchanged. Export a new identity file on " +
+                            "the old phone to try again."
+                    "account_linked" ->
+                        "One of the phones signed in with GitHub, so the anonymous transfer " +
+                            "was cancelled. Sign in with the same GitHub login instead."
+                    "expired_unfinalized" ->
+                        "The 24-hour completion window after the wait expired before the file " +
+                            "was imported again. Export a new identity file on the old phone to " +
+                            "try again."
+                    else ->
+                        "The transfer was cancelled or expired. This phone's identity " +
+                            "is unchanged. Export a new file on the old phone to try again."
+                }
                 IdentityNotice(
                     title = "The move was cancelled",
-                    message = "The transfer was cancelled or expired. This phone's identity " +
-                        "is unchanged.",
+                    message = cancelledMessage,
                     ok = true,
                 )
             }
@@ -340,16 +379,18 @@ class ReportingIdentityViewModel(
                             "Community actions here are paused. Using this phone won't cancel " +
                             "the move. Nothing is deleted until the replacement completes.",
                         ok = true,
-                        hint = "Import the same file again after the deadline. If the transfer " +
-                            "is cancelled or expires, your existing history stays unchanged.",
+                        hint = "Import the same file again within 24 hours after the deadline. " +
+                            "If the transfer is cancelled or expires, your existing history " +
+                            "stays unchanged.",
                     )
                 } else {
                     IdentityNotice(
                         title = "Transfer pending",
                         message = "The old phone can cancel until ${result.claimDeadline.localLabel()}. " +
-                            "Community activity on either phone can cancel this transfer.",
+                            "Community actions here are paused. Reports are saved and sent " +
+                            "when the transfer is resolved.",
                         ok = true,
-                        hint = "Import the same file again after the deadline to finish.",
+                        hint = "Import the same file again within 24 hours after the deadline to finish.",
                     )
                 }
             }
@@ -556,6 +597,7 @@ class ReportingIdentityViewModel(
                 ReportingIdentityViewModel(
                     repository = app.community,
                     available = app.communityClient != null,
+                    accountState = app.accountManager?.state,
                 )
             }
         }
@@ -620,6 +662,9 @@ internal fun claimRefusalLine(code: String): String = when (code) {
 
 /** The server's refusal of an approve/abort — both are owner decisions on a live grant. */
 internal fun transferDecisionFailureLine(code: String): String = when (code) {
+    "no_pending_transfer" ->
+        "No pending transfer or active export code was found. It may have already been " +
+            "cancelled or expired."
     "transfer_not_ready" ->
         "No transfer is pending. It may have completed, expired or been cancelled. " +
             "Check the status above."

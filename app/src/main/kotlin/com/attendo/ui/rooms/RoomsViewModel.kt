@@ -122,7 +122,7 @@ private data class Availability(
 class RoomsViewModel(
     private val timetables: TimetableRepository,
     private val settings: SettingsStore,
-    private val clock: () -> LocalDateTime = LocalDateTime::now,
+    private val clock: () -> LocalDateTime = { LocalDateTime.now(java.time.ZoneId.of("Asia/Kolkata")) },
 ) : ViewModel() {
 
     /** Null means "whatever slot it is now", which is where the tab opens. */

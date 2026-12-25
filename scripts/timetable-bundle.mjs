@@ -112,6 +112,9 @@ function splitCsv(line) {
       current += ch;
     }
   }
+  if (quoted) {
+    throw new Error(`Unterminated quote in CSV line: ${line}`);
+  }
   fields.push(current.trim());
   return fields;
 }
@@ -153,7 +156,8 @@ function parseKind(raw) {
   return null;
 }
 
-function parseTimetableCsv(text) {
+function parseTimetableCsv(rawText) {
+  const text = rawText.replace(/^\uFEFF/, '');
   const bookings = [];
   const lines = text.split(/\r?\n/);
   for (let idx = 0; idx < lines.length; idx++) {
@@ -237,7 +241,8 @@ function mergeAdjacent(bookings) {
   );
 }
 
-function parseGlossaryCsv(text) {
+function parseGlossaryCsv(rawText) {
+  const text = rawText.replace(/^\uFEFF/, '');
   const map = {};
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
@@ -250,6 +255,170 @@ function parseGlossaryCsv(text) {
     if (!(code in map)) map[code] = name;
   }
   return map;
+}
+
+const VALID_SEMESTER_TYPES = new Set(['ODD', 'EVEN', 'SUMMER']);
+const VALID_KINDS = new Set(['L', 'P', 'T']);
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const ISO_INSTANT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+
+function isValidIsoDate(raw) {
+  if (typeof raw !== 'string' || !ISO_DATE_RE.test(raw)) return false;
+  const [y, m, d] = raw.split('-').map((n) => Number.parseInt(n, 10));
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+function normalizeMigrations(rawMigrations) {
+  if (!Array.isArray(rawMigrations)) {
+    throw new Error('migrations must be an array');
+  }
+  return rawMigrations.map((cutover, index) => {
+    if (!cutover || typeof cutover !== 'object') {
+      throw new Error(`migrations[${index}] must be an object`);
+    }
+    const renames = {};
+    for (const [from, to] of Object.entries(cutover.renames ?? {})) {
+      const f = String(from).trim().toUpperCase();
+      const t = String(to).trim().toUpperCase();
+      if (!f || !t) throw new Error(`migrations[${index}].renames has blank key or value`);
+      renames[f] = t;
+    }
+    if (!Array.isArray(cutover.introduced ?? [])) {
+      throw new Error(`migrations[${index}].introduced must be an array`);
+    }
+    const introduced = (cutover.introduced ?? []).map((s) => String(s).trim().toUpperCase());
+    if (introduced.some((s) => !s)) {
+      throw new Error(`migrations[${index}].introduced has blank entry`);
+    }
+    return {
+      sequence: cutover.sequence,
+      effectiveFrom: cutover.effectiveFrom,
+      renames,
+      introduced,
+    };
+  });
+}
+
+function validatePayload(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new Error('Missing payload');
+  }
+  if (!Number.isInteger(payload.sequence) || payload.sequence < 1) {
+    throw new Error(`Invalid sequence: ${payload.sequence}`);
+  }
+  if (typeof payload.revision !== 'string' || !payload.revision.trim()) {
+    throw new Error('revision must not be blank');
+  }
+  if (
+    typeof payload.publishedAt !== 'string' ||
+    !ISO_INSTANT_RE.test(payload.publishedAt) ||
+    Number.isNaN(Date.parse(payload.publishedAt))
+  ) {
+    throw new Error(`Invalid publishedAt: ${payload.publishedAt}`);
+  }
+
+  if (payload.termHint !== null && payload.termHint !== undefined) {
+    const h = payload.termHint;
+    if (typeof h !== 'object' || Array.isArray(h)) {
+      throw new Error('Invalid termHint');
+    }
+    if (!Number.isInteger(h.year) || h.year < 2000 || h.year > 2100) {
+      throw new Error(`Invalid termHint.year: ${h.year}`);
+    }
+    const termType = typeof h.type === 'string' ? h.type.trim().toUpperCase() : '';
+    if (!VALID_SEMESTER_TYPES.has(termType)) {
+      throw new Error(`Invalid termHint.type: ${h.type}`);
+    }
+    if (!isValidIsoDate(h.startDate)) {
+      throw new Error(`Invalid termHint.startDate: ${h.startDate}`);
+    }
+    if (!isValidIsoDate(h.endDate)) {
+      throw new Error(`Invalid termHint.endDate: ${h.endDate}`);
+    }
+    if (h.endDate < h.startDate) {
+      throw new Error(`Invalid termHint: endDate (${h.endDate}) precedes startDate (${h.startDate})`);
+    }
+  }
+
+  if (!Array.isArray(payload.stemExceptions) || payload.stemExceptions.some((s) => typeof s !== 'string' || !s.trim())) {
+    throw new Error('stemExceptions must be an array of non-blank strings');
+  }
+  if (
+    !Array.isArray(payload.recurringSaturdaySections) ||
+    payload.recurringSaturdaySections.some((s) => typeof s !== 'string' || !s.trim())
+  ) {
+    throw new Error('recurringSaturdaySections must be an array of non-blank strings');
+  }
+
+  if (!Array.isArray(payload.migrations)) {
+    throw new Error('migrations must be an array');
+  }
+  let lastSeq = 0;
+  for (const [index, cutover] of payload.migrations.entries()) {
+    if (!cutover || typeof cutover !== 'object') {
+      throw new Error(`migrations[${index}] must be an object`);
+    }
+    if (!Number.isInteger(cutover.sequence) || cutover.sequence < 1 || cutover.sequence > payload.sequence) {
+      throw new Error(`migrations[${index}].sequence (${cutover.sequence}) out of range 1..${payload.sequence}`);
+    }
+    if (cutover.sequence <= lastSeq) {
+      throw new Error('migrations must have strictly increasing sequences');
+    }
+    lastSeq = cutover.sequence;
+    if (!isValidIsoDate(cutover.effectiveFrom)) {
+      throw new Error(`migrations[${index}].effectiveFrom invalid: ${cutover.effectiveFrom}`);
+    }
+    if (!cutover.renames || typeof cutover.renames !== 'object' || Array.isArray(cutover.renames)) {
+      throw new Error(`migrations[${index}].renames must be an object`);
+    }
+    for (const [from, to] of Object.entries(cutover.renames)) {
+      if (typeof from !== 'string' || typeof to !== 'string' || !from.trim() || !to.trim()) {
+        throw new Error(`migrations[${index}].renames has blank key or value`);
+      }
+    }
+    if (!Array.isArray(cutover.introduced) || cutover.introduced.some((s) => typeof s !== 'string' || !s.trim())) {
+      throw new Error(`migrations[${index}].introduced must be an array of non-blank strings`);
+    }
+  }
+
+  for (const field of ['subjects', 'faculty']) {
+    const dict = payload[field];
+    if (!dict || typeof dict !== 'object' || Array.isArray(dict)) {
+      throw new Error(`${field} must be an object`);
+    }
+    for (const [code, name] of Object.entries(dict)) {
+      if (!code.trim() || typeof name !== 'string' || !name.trim()) {
+        throw new Error(`${field} contains a blank code or name`);
+      }
+    }
+  }
+
+  if (!Array.isArray(payload.bookings) || payload.bookings.length === 0) {
+    throw new Error('Bundle has no bookings');
+  }
+  for (const [i, b] of payload.bookings.entries()) {
+    if (!b || typeof b !== 'object') throw new Error(`bookings[${i}] must be an object`);
+    const day = typeof b.day === 'string' ? DAY_MAP[b.day.trim().toLowerCase()] : null;
+    if (!day) throw new Error(`bookings[${i}].day invalid: ${b.day}`);
+    if (
+      !Number.isInteger(b.startHour) ||
+      !Number.isInteger(b.units) ||
+      b.startHour < 9 ||
+      b.startHour > 17 ||
+      b.units < 1 ||
+      b.startHour + b.units > 18
+    ) {
+      throw new Error(`bookings[${i}] violates TimeGrid: ${b.startHour} + ${b.units}h`);
+    }
+    if (typeof b.subject !== 'string' || !b.subject.trim() || typeof b.section !== 'string' || !b.section.trim()) {
+      throw new Error(`bookings[${i}] missing subject or section`);
+    }
+    const kind = parseKind(b.kind ?? 'L');
+    if (!kind || !VALID_KINDS.has(kind)) {
+      throw new Error(`bookings[${i}].kind invalid: ${b.kind}`);
+    }
+  }
 }
 
 // ---- Key helpers ----
@@ -304,6 +473,17 @@ function cmdBuild(args) {
   const revision = (args.revision ?? '2026-odd-r1').trim();
   if (!revision) throw new Error('--revision must not be blank');
 
+  if (sequence > 1 && !args['allow-default-term']) {
+    const hasExplicitTerm =
+      Boolean(args['no-term-hint']) ||
+      Boolean(args['term-year'] && args['term-type'] && args['term-start'] && args['term-end']);
+    if (!hasExplicitTerm || !args.migrations) {
+      throw new Error(
+        `sequence=${sequence} (> 1) requires explicit term flags (--term-year/--term-type/--term-start/--term-end or --no-term-hint) and --migrations <file> (or pass --allow-default-term)`,
+      );
+    }
+  }
+
   const assetsDir = path.resolve(args.assets ?? DEFAULT_ASSETS_DIR);
   const outPath = path.resolve(args.out ?? DEFAULT_OUT_PATH);
 
@@ -323,17 +503,21 @@ function cmdBuild(args) {
           endDate: args['term-end'] ?? DEFAULT_TERM_HINT.endDate,
         };
 
-  const stemExceptions = args['stem-exceptions']
-    ? args['stem-exceptions'].split(',').map((s) => s.trim()).filter(Boolean)
-    : DEFAULT_STEM_EXCEPTIONS;
+  const stemExceptions = (
+    args['stem-exceptions']
+      ? args['stem-exceptions'].split(',').map((s) => s.trim()).filter(Boolean)
+      : DEFAULT_STEM_EXCEPTIONS
+  ).map((s) => s.toUpperCase());
 
   const recurringSaturdaySections = args['recurring-saturdays'] !== undefined
     ? args['recurring-saturdays'].split(',').map((s) => s.trim()).filter(Boolean)
     : DEFAULT_RECURRING_SATURDAYS;
 
-  const migrations = args.migrations
-    ? JSON.parse(fs.readFileSync(path.resolve(args.migrations), 'utf8'))
-    : DEFAULT_MIGRATIONS;
+  const migrations = normalizeMigrations(
+    args.migrations
+      ? JSON.parse(fs.readFileSync(path.resolve(args.migrations), 'utf8'))
+      : DEFAULT_MIGRATIONS,
+  );
 
   const publishedAt = args['published-at'] ?? new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
 
@@ -349,6 +533,8 @@ function cmdBuild(args) {
     faculty,
     bookings,
   };
+
+  validatePayload(payload);
 
   const canonical = canonicalStringify(payload);
   const privateKey = crypto.createPrivateKey(fs.readFileSync(keyPath, 'utf8'));
@@ -383,21 +569,10 @@ function cmdVerify(args, positional) {
 
   if (doc.format !== FORMAT) throw new Error(`Invalid format: ${doc.format}`);
   if (doc.schemaVersion !== SCHEMA_VERSION) throw new Error(`Invalid schemaVersion: ${doc.schemaVersion}`);
-  if (!doc.signature || doc.signature.algorithm !== SIGNATURE_ALGORITHM) {
+  if (!doc.signature || doc.signature.algorithm !== SIGNATURE_ALGORITHM || !doc.signature.value) {
     throw new Error(`Invalid signature algorithm: ${doc.signature?.algorithm}`);
   }
-  if (!doc.payload || typeof doc.payload !== 'object') throw new Error('Missing payload');
-  if (!Number.isInteger(doc.payload.sequence) || doc.payload.sequence < 1) {
-    throw new Error(`Invalid sequence: ${doc.payload.sequence}`);
-  }
-  if (!Array.isArray(doc.payload.bookings) || doc.payload.bookings.length === 0) {
-    throw new Error('Bundle has no bookings');
-  }
-  for (const [i, b] of doc.payload.bookings.entries()) {
-    if (b.startHour < 9 || b.startHour > 17 || b.units < 1 || b.startHour + b.units > 18) {
-      throw new Error(`bookings[${i}] violates TimeGrid: ${b.startHour} + ${b.units}h`);
-    }
-  }
+  validatePayload(doc.payload);
 
   const canonical = canonicalStringify(doc.payload);
   const publicKey = crypto.createPublicKey({
@@ -439,25 +614,27 @@ function parseArgs(argv) {
   return { flags, positional };
 }
 
-const [command, ...rest] = process.argv.slice(2);
-const { flags, positional } = parseArgs(rest);
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  const [command, ...rest] = process.argv.slice(2);
+  const { flags, positional } = parseArgs(rest);
 
-try {
-  switch (command) {
-    case 'keygen':
-      cmdKeygen(flags);
-      break;
-    case 'build':
-      cmdBuild(flags);
-      break;
-    case 'verify':
-      cmdVerify(flags, positional);
-      break;
-    default:
-      console.error('Usage: node scripts/timetable-bundle.mjs <keygen|build|verify> [options]');
-      process.exit(1);
+  try {
+    switch (command) {
+      case 'keygen':
+        cmdKeygen(flags);
+        break;
+      case 'build':
+        cmdBuild(flags);
+        break;
+      case 'verify':
+        cmdVerify(flags, positional);
+        break;
+      default:
+        console.error('Usage: node scripts/timetable-bundle.mjs <keygen|build|verify> [options]');
+        process.exit(1);
+    }
+  } catch (err) {
+    console.error(`Error: ${err.message}`);
+    process.exit(1);
   }
-} catch (err) {
-  console.error(`Error: ${err.message}`);
-  process.exit(1);
 }

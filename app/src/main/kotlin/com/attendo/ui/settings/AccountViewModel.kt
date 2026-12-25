@@ -109,12 +109,28 @@ class AccountViewModel(
         // callback does not say which button opened the browser, and neither verdict
         // depends on which did. Collected for as long as this ViewModel lives, so the
         // sentence is waiting whenever the Account screen is next looked at.
-        manager?.notices?.let { notices ->
+        manager?.pendingNotice?.let { notices ->
             viewModelScope.launch {
                 notices.collect { notice ->
-                    linking.value = false
-                    signingIn.value = false
-                    message.value = accountMessageOf(notice)
+                    if (notice != null) {
+                        linking.value = false
+                        signingIn.value = false
+                        message.value = accountMessageOf(notice)
+                        manager.consumePendingNotice(notice)
+                    }
+                }
+            }
+        }
+        manager?.foregrounds?.let { events ->
+            viewModelScope.launch {
+                events.collect {
+                    if (!linking.value &&
+                        !signingIn.value &&
+                        !manager.callbackImportInFlight.value &&
+                        message.value == AccountMessage.OPENING
+                    ) {
+                        message.value = null
+                    }
                 }
             }
         }

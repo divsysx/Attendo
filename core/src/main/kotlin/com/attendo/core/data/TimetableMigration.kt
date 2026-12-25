@@ -150,11 +150,11 @@ object TimetableMigration {
         val active = courses
             .filterNot { it.archived }
             .filter { course -> patterns.any { it.courseId == course.id && it.isOpenEnded } }
-        val byCode = incoming.associateBy { it.course.code }
+        val byCode = incoming.associateBy { it.course.code.trim().uppercase() }
 
         val changes = active.mapNotNull { course ->
             val code = renamed(course.code, renames)
-            val proposal = byCode[code]
+            val proposal = byCode[code.trim().uppercase()]
             val live = patterns.filter { it.courseId == course.id && it.isOpenEnded }
 
             if (proposal == null) {
@@ -177,19 +177,19 @@ object TimetableMigration {
                 val change = CourseChange(
                     courseId = course.id,
                     fromCode = course.code,
-                    toCode = code,
+                    toCode = proposal.course.code,
                     toName = name,
                     retired = retired,
-                    added = added.map { it.copy(effectiveFrom = effectiveFrom) },
+                    added = added.map { it.copy(effectiveFrom = maxOf(effectiveFrom, it.effectiveFrom)) },
                 )
                 change.takeIf { !it.isEmpty }
             }
         }
 
-        val tracked = active.mapTo(mutableSetOf()) { renamed(it.code, renames) }
+        val tracked = active.mapTo(mutableSetOf()) { renamed(it.code, renames).trim().uppercase() }
         val newlyAvailable = incoming
             .map { it.course.code }
-            .filterNot { it in tracked }
+            .filterNot { it.trim().uppercase() in tracked }
             .distinct()
             .sorted()
 
@@ -251,8 +251,10 @@ object TimetableMigration {
      * seeder has suffixed is still introduced. `DE-1` is not `DE`: the hyphen is part of the
      * code, so the prefix rule cannot reach it.
      */
-    fun introduces(code: String): Boolean =
-        code in INTRODUCED || INTRODUCED.any { code.startsWith("$it ") }
+    fun introduces(code: String): Boolean {
+        val upper = code.trim().uppercase()
+        return upper in INTRODUCED || INTRODUCED.any { upper.startsWith("$it ") }
+    }
 
     /**
      * The `effectiveFrom` the first pattern for [code] should carry.
@@ -276,9 +278,13 @@ object TimetableMigration {
         termStart: LocalDate,
         cutovers: List<TimetableCutover>,
     ): LocalDate {
+        val upper = code.trim().uppercase()
         val matching = cutovers
             .filter { cutover ->
-                code in cutover.introduced || cutover.introduced.any { code.startsWith("$it ") }
+                cutover.introduced.any { raw ->
+                    val intro = raw.trim().uppercase()
+                    upper == intro || upper.startsWith("$intro ")
+                }
             }
             .maxOfOrNull { it.effectiveFrom }
         return if (matching != null) maxOf(termStart, matching) else termStart
@@ -309,9 +315,13 @@ object TimetableMigration {
      * seeder splits it into three courses, so a renamed subject renames all three.
      */
     fun renamed(code: String, renames: Map<String, String> = RENAMED): String {
+        val trimmed = code.trim()
         renames.forEach { (from, to) ->
-            if (code == from) return to
-            if (code.startsWith("$from ")) return to + code.removePrefix(from)
+            val cleanFrom = from.trim()
+            if (trimmed.equals(cleanFrom, ignoreCase = true)) return to
+            if (trimmed.startsWith("$cleanFrom ", ignoreCase = true)) {
+                return to + trimmed.substring(cleanFrom.length)
+            }
         }
         return code
     }

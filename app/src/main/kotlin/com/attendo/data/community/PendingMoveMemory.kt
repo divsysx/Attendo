@@ -30,6 +30,7 @@ class PendingMoveMemory(private val context: Context) {
     data class Pending(
         val claimant: Boolean,
         val reportIds: Set<String>,
+        val replaceClaimant: Boolean = false,
     )
 
     fun read(): Pending? {
@@ -38,6 +39,7 @@ class PendingMoveMemory(private val context: Context) {
         return Pending(
             claimant = role == ROLE_CLAIMANT,
             reportIds = prefs.getStringSet(KEY_REPORT_IDS, emptySet())?.toSet() ?: emptySet(),
+            replaceClaimant = prefs.getBoolean(KEY_REPLACE_CLAIMANT, false),
         )
     }
 
@@ -52,6 +54,7 @@ class PendingMoveMemory(private val context: Context) {
             .edit()
             .putString(KEY_ROLE, if (pending.claimant) ROLE_CLAIMANT else ROLE_OWNER)
             .putStringSet(KEY_REPORT_IDS, pending.reportIds)
+            .putBoolean(KEY_REPLACE_CLAIMANT, pending.replaceClaimant)
             .commit()
     }
 
@@ -61,12 +64,14 @@ class PendingMoveMemory(private val context: Context) {
             .edit()
             .remove(KEY_ROLE)
             .remove(KEY_REPORT_IDS)
+            .remove(KEY_REPLACE_CLAIMANT)
             .commit()
     }
 
     companion object {
         private const val KEY_ROLE = "pendingMove.role"
         private const val KEY_REPORT_IDS = "pendingMove.reportIds"
+        private const val KEY_REPLACE_CLAIMANT = "pendingMove.replaceClaimant"
         private const val ROLE_OWNER = "owner"
         private const val ROLE_CLAIMANT = "claimant"
     }

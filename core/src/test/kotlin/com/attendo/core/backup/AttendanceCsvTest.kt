@@ -39,7 +39,7 @@ class AttendanceCsvTest {
                 "hours_planned,hours_attended,percent,status,cancellation_reason,origin,room,note",
             AttendanceCsv.HEADER,
         )
-        assertEquals(AttendanceCsv.HEADER, csv.trimEnd('\n').lines().first())
+        assertEquals(AttendanceCsv.UTF8_BOM + AttendanceCsv.HEADER, csv.trimEnd('\n').lines().first())
     }
 
     @Test
@@ -325,7 +325,7 @@ class AttendanceCsvTest {
     fun `an empty record still exports a header, so the file opens`() {
         val exported = AttendanceCsv.export(BackupSnapshot())
 
-        assertEquals(AttendanceCsv.HEADER + "\n", exported)
+        assertEquals(AttendanceCsv.UTF8_BOM + AttendanceCsv.HEADER + "\n", exported)
         assertTrue(rowsOf(exported).isEmpty())
     }
 

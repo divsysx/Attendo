@@ -43,6 +43,7 @@ class UpdateVerifier(private val context: Context) {
         val packageOk = info.packageName
         val versionCode = versionCodeOf(info)
         val signer = signerOf(info)
+        val minSdk = info.applicationInfo?.minSdkVersion
 
         val digest = sha256Of(apk)
         return ApkGate.decide(
@@ -52,6 +53,8 @@ class UpdateVerifier(private val context: Context) {
             apkVersionCode = versionCode,
             signerSha256 = signer,
             fileSha256 = digest,
+            apkMinSdk = minSdk,
+            deviceSdkInt = Build.VERSION.SDK_INT,
         )
     }
 
@@ -88,14 +91,21 @@ class UpdateVerifier(private val context: Context) {
             PackageManager.GET_SIGNATURES
         }
 
-    /** The APK's signing certificate digest, or null when the file offers none. */
-    private fun signerOf(info: PackageInfo): String? =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            info.signingInfo?.apkContentsSigners?.firstOrNull()?.let { sha256Of(it.toByteArray()) }
+    /**
+     * The APK's single signing certificate digest, or null when the file offers none or
+     * carries multiple ambiguous signers.
+     */
+    private fun signerOf(info: PackageInfo): String? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signingInfo = info.signingInfo ?: return null
+            if (signingInfo.hasMultipleSigners()) return null
+            val certs = signingInfo.apkContentsSigners ?: signingInfo.signingCertificateHistory
+            certs?.takeIf { it.size == 1 }?.single()?.let { sha256Of(it.toByteArray()) }
         } else {
             @Suppress("DEPRECATION")
-            info.signatures?.firstOrNull()?.let { sha256Of(it) }
+            info.signatures?.takeIf { it.size == 1 }?.single()?.let { sha256Of(it) }
         }
+    }
 
     private fun sha256Of(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes)

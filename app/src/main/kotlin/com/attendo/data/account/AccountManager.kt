@@ -109,6 +109,7 @@ class AccountManager(
     private val terminateLocalAttendanceClaim: suspend (String) -> Unit,
     private val scope: CoroutineScope,
     private val withAttendanceSyncPaused: suspend (suspend () -> SignOutcome) -> SignOutcome = { it() },
+    private val abortActiveIdentityTransfer: suspend () -> Unit = {},
 ) {
 
     /**
@@ -177,6 +178,21 @@ class AccountManager(
     /** What the browser round-trip concluded on its own, without a second press. */
     private val handoffNotices = MutableSharedFlow<HandoffNotice>(extraBufferCapacity = 1)
 
+    /** Consumable latest handoff notice so cold-start OAuth refusals survive until UI subscribes. */
+    private val pendingNoticeState = MutableStateFlow<HandoffNotice?>(null)
+
+    val pendingNotice: StateFlow<HandoffNotice?> = pendingNoticeState.asStateFlow()
+
+    /** True while an OAuth callback fragment is actively importing. */
+    private val callbackInFlight = MutableStateFlow(false)
+
+    val callbackImportInFlight: StateFlow<Boolean> = callbackInFlight.asStateFlow()
+
+    /** Signals foreground returns when no OAuth callback import is running. */
+    private val foregroundEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    val foregrounds: SharedFlow<Unit> = foregroundEvents.asSharedFlow()
+
     /**
      * Asks the server whether the account this install's session names still exists, and
      * applies the answer.
@@ -234,20 +250,38 @@ class AccountManager(
                 AuthLifecycleState.NORMAL_SIGNED_OUT
             } else {
                 // Refresh an expired access token before probing GET /auth/v1/user so an
-                // ordinary expired token does not masquerade as an auth failure.
-                val session = if (storedSession.expiresAt <= kotlinx.datetime.Clock.System.now()) {
-                    runCatching { auth.refreshCurrentSession() }
-                    (auth.sessionStatus.value as? SessionStatus.Authenticated)?.session ?: storedSession
-                } else {
-                    storedSession
+                // ordinary expired token does not masquerade as an auth failure, while
+                // preserving authoritative user_not_found or transport verdicts from refresh.
+                var refreshedSession: io.github.jan.supabase.auth.user.UserSession? = null
+                var refreshFailure: Throwable? = null
+                if (storedSession.expiresAt <= kotlinx.datetime.Clock.System.now()) {
+                    refreshedSession = runCatching { auth.refreshSession(storedSession.refreshToken) }
+                        .onFailure { error ->
+                            if (error is CancellationException) throw error
+                            refreshFailure = error
+                        }
+                        .getOrNull()
+                        ?.also { updated ->
+                            runCatching { auth.importSession(updated) }
+                        }
                 }
-                val probe = runCatching {
-                    auth.retrieveUser(session.accessToken)
-                    AccountProbe.UserReturned
-                }.getOrElse { error ->
-                    // Cancellation is the screen going away, never a verdict.
-                    if (error is CancellationException) throw error
-                    probeOf(error)
+                val session = refreshedSession
+                    ?: (auth.sessionStatus.value as? SessionStatus.Authenticated)?.session
+                    ?: storedSession
+                val refreshProbe = refreshFailure?.let(::probeOf)
+                val probe = when {
+                    refreshProbe == AccountProbe.Unreachable -> AccountProbe.Unreachable
+                    refreshProbe != null &&
+                        AuthLifecyclePolicy.stateOf(refreshProbe) == AuthLifecycleState.SERVER_ACCOUNT_GONE ->
+                        refreshProbe
+                    else -> runCatching {
+                        auth.retrieveUser(session.accessToken)
+                        AccountProbe.UserReturned
+                    }.getOrElse { error ->
+                        // Cancellation is the screen going away, never a verdict.
+                        if (error is CancellationException) throw error
+                        probeOf(error)
+                    }
                 }
                 AuthLifecyclePolicy.stateOf(probe).also {
                     android.util.Log.d(
@@ -374,6 +408,7 @@ class AccountManager(
 
     /** GitHub's consent screen was answered with "no". Not an error, and not the network's fault. */
     fun onAuthCancelled() {
+        pendingNoticeState.value = HandoffNotice.CANCELLED
         handoffNotices.tryEmit(HandoffNotice.CANCELLED)
     }
 
@@ -387,7 +422,9 @@ class AccountManager(
      * other code, and no code at all, falls to the safe one-line refusal.
      */
     fun onAuthRefused(errorCode: String? = null) {
-        handoffNotices.tryEmit(handoffNoticeOf(errorCode))
+        val notice = handoffNoticeOf(errorCode)
+        pendingNoticeState.value = notice
+        handoffNotices.tryEmit(notice)
     }
 
     /**
@@ -411,23 +448,31 @@ class AccountManager(
      * network's gets the generic one.
      */
     fun importCallbackSession(fragment: String) {
+        callbackInFlight.value = true
         scope.launch {
-            validationGate.withLock {
-                if (fragment == lastHandledFragment) return@withLock
-                lastHandledFragment = fragment
-                runCatching {
-                    val auth = client.client.auth
-                    val session = auth.parseSessionFromFragment(fragment)
-                    val user = auth.retrieveUser(session.accessToken)
-                    withSendsBlocked {
-                        retireTheOutgoingIdentityIfTheUserChanges(auth, user.id)
-                        auth.importSession(session.copy(user = user), source = SessionSource.External)
+            try {
+                validationGate.withLock {
+                    if (fragment == lastHandledFragment) return@withLock
+                    lastHandledFragment = fragment
+                    runCatching {
+                        val auth = client.client.auth
+                        val session = auth.parseSessionFromFragment(fragment)
+                        val user = auth.retrieveUser(session.accessToken)
+                        withSendsBlocked {
+                            retireTheOutgoingIdentityIfTheUserChanges(auth, user.id)
+                            auth.importSession(session.copy(user = user), source = SessionSource.External)
+                        }
+                        pendingNoticeState.value = null
+                    }.onFailure { error ->
+                        // Allow retry if import failed before committing the new session.
+                        if (lastHandledFragment == fragment) lastHandledFragment = null
+                        val notice = handoffNoticeOfFailure(error)
+                        pendingNoticeState.value = notice
+                        handoffNotices.tryEmit(notice)
                     }
-                }.onFailure { error ->
-                    // Allow retry if import failed before committing the new session.
-                    if (lastHandledFragment == fragment) lastHandledFragment = null
-                    handoffNotices.tryEmit(handoffNoticeOfFailure(error))
                 }
+            } finally {
+                callbackInFlight.value = false
             }
         }
     }
@@ -517,13 +562,20 @@ class AccountManager(
      */
     suspend fun signOut(): SignOutcome = withContext(Dispatchers.IO) {
         withAttendanceSyncPaused {
-            runCatching { client.client.auth.signOut() }.fold(
-                onSuccess = { SignOutcome.SignedOut },
-                onFailure = { error ->
-                    if (error is CancellationException) throw error
-                    SignOutcome.Failed
-                },
-            )
+            var outcome: SignOutcome = SignOutcome.Failed
+            withSendsBlocked {
+                outcome = runCatching { client.client.auth.signOut() }.fold(
+                    onSuccess = {
+                        discardLocalCommunityRows()
+                        SignOutcome.SignedOut
+                    },
+                    onFailure = { error ->
+                        if (error is CancellationException) throw error
+                        SignOutcome.Failed
+                    },
+                )
+            }
+            outcome
         }
     }
 
@@ -562,6 +614,7 @@ class AccountManager(
         val auth = client.client.auth
         identityStore.ensureSession(client)
             ?: return@withContext HandoffOutcome.Failed(HandoffFailure.NETWORK)
+        runCatching { abortActiveIdentityTransfer() }
         runCatching {
             val authorizeUrl = auth.getOAuthUrl(Github, url = LINK_AUTHORIZE_PATH) {
                 queryParams[SKIP_HTTP_REDIRECT_PARAM] = "true"
@@ -634,6 +687,16 @@ class AccountManager(
                 HandoffOutcome.Failed(handoffFailureOf(error))
             },
         )
+    }
+
+    fun consumePendingNotice(notice: HandoffNotice) {
+        pendingNoticeState.compareAndSet(notice, null)
+    }
+
+    fun onAppForegrounded() {
+        if (!callbackInFlight.value) {
+            foregroundEvents.tryEmit(Unit)
+        }
     }
 
     companion object {

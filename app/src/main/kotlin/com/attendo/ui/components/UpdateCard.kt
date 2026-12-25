@@ -71,7 +71,7 @@ internal fun UpdateCard(
         }
 
         is UpdateState.Installing -> UpdateCardFrame(state.manifest, modifier) {
-            StatusBody("Android will ask you to confirm installation.")
+            InstallingBody(onInstall, onDismiss)
         }
     }
 }
@@ -156,6 +156,19 @@ private fun ReadyToInstallBody(onInstall: () -> Unit) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     ActionRow { AttendoPrimaryButton(onClick = onInstall) { Text("Install") } }
+}
+
+@Composable
+private fun InstallingBody(onInstall: () -> Unit, onDismiss: () -> Unit) {
+    Text(
+        text = "Android will ask you to confirm installation.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    ActionRow {
+        AttendoPrimaryButton(onClick = onInstall) { Text("Install") }
+        TextButton(onClick = onDismiss) { Text("Not now") }
+    }
 }
 
 @Composable

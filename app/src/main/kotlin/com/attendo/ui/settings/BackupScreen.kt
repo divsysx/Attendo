@@ -161,6 +161,10 @@ fun BackupScreen(
         ActivityResultContracts.CreateDocument(BackupCodec.MIME_TYPE),
     ) { target -> if (target != null) viewModel.exportBackup(target) }
 
+    val saveSetAside = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(BackupCodec.MIME_TYPE),
+    ) { target -> if (target != null) viewModel.exportSetAsideAttendance(target) }
+
     val saveCsv = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument(AttendanceCsv.MIME_TYPE),
     ) { target -> if (target != null) viewModel.exportCsv(target) }
@@ -195,6 +199,7 @@ fun BackupScreen(
                 state = state,
                 listState = listState,
                 onExportBackup = { saveBackup.launch(viewModel.suggestedBackupFileName()) },
+                onExportSetAside = { saveSetAside.launch(viewModel.suggestedSetAsideFileName()) },
                 onImportBackup = { openBackup.launch(IMPORT_MIME_TYPES) },
                 onExportPdf = { savePdf.launch(viewModel.suggestedPdfFileName()) },
                 onExportCsv = { saveCsv.launch(viewModel.suggestedCsvFileName()) },
@@ -286,6 +291,7 @@ private fun BackupContent(
     state: BackupUiState,
     listState: LazyListState,
     onExportBackup: () -> Unit,
+    onExportSetAside: () -> Unit,
     onImportBackup: () -> Unit,
     onExportPdf: () -> Unit,
     onExportCsv: () -> Unit,
@@ -376,6 +382,29 @@ private fun BackupContent(
                     }
                     AttendoSecondaryButton(onClick = onExportCsv, modifier = Modifier.fillMaxWidth()) {
                         Text("Export attendance (CSV)")
+                    }
+                }
+            }
+        }
+
+        if (state.hasSetAsideAttendance) {
+            item {
+                SectionHeaderWithInfo(
+                    title = "Removed account copy",
+                    explanation = "A copy of a removed account's attendance was kept on this " +
+                        "phone in Attendo's backup format. Export it to save a copy outside " +
+                        "this phone or import it later.",
+                )
+            }
+            item {
+                GroupedTonalCard {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        AttendoSecondaryButton(
+                            onClick = onExportSetAside,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Export set-aside attendance (JSON)")
+                        }
                     }
                 }
             }

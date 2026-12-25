@@ -140,6 +140,37 @@ data class BackupSnapshot(
         )
         val sessionIds = orderedSessions.withIndex().associate { (i, s) -> s.id to i + 1L }
 
+        val remappedSessions = orderedSessions.mapIndexed { i, session ->
+            session.copy(
+                id = i + 1L,
+                courseId = courseIds[session.courseId] ?: 0L,
+                patternId = session.patternId?.let(patternIds::getValue),
+                // A link to a session that is not here is not a link. The replacement of
+                // a reschedule is an ad-hoc row and can be deleted on its own, which
+                // leaves the cancelled original pointing at nothing; the cancellation
+                // itself is still true, so the row keeps its status and loses the arrow.
+                movedToSessionId = session.movedToSessionId?.let(sessionIds::get),
+                movedFromSessionId = session.movedFromSessionId?.let(sessionIds::get),
+            )
+        }
+        val sessionsById = remappedSessions.associateBy { it.id }
+        val symmetricSessions = remappedSessions.map { session ->
+            val validMovedTo = session.movedToSessionId?.takeIf { toId ->
+                session.status == SessionStatus.CANCELLED &&
+                    sessionsById[toId]?.movedFromSessionId == session.id
+            }
+            val validMovedFrom = session.movedFromSessionId?.takeIf { fromId ->
+                sessionsById[fromId]?.let { origin ->
+                    origin.status == SessionStatus.CANCELLED && origin.movedToSessionId == session.id
+                } == true
+            }
+            if (validMovedTo == session.movedToSessionId && validMovedFrom == session.movedFromSessionId) {
+                session
+            } else {
+                session.copy(movedToSessionId = validMovedTo, movedFromSessionId = validMovedFrom)
+            }
+        }
+
         return copy(
             semesters = orderedSemesters.mapIndexed { i, semester -> semester.copy(id = i + 1L) },
             courses = orderedCourses.mapIndexed { i, course ->
@@ -152,19 +183,7 @@ data class BackupSnapshot(
             patterns = orderedPatterns.mapIndexed { i, pattern ->
                 pattern.copy(id = i + 1L, courseId = courseIds[pattern.courseId] ?: 0L)
             },
-            sessions = orderedSessions.mapIndexed { i, session ->
-                session.copy(
-                    id = i + 1L,
-                    courseId = courseIds[session.courseId] ?: 0L,
-                    patternId = session.patternId?.let(patternIds::getValue),
-                    // A link to a session that is not here is not a link. The replacement of
-                    // a reschedule is an ad-hoc row and can be deleted on its own, which
-                    // leaves the cancelled original pointing at nothing; the cancellation
-                    // itself is still true, so the row keeps its status and loses the arrow.
-                    movedToSessionId = session.movedToSessionId?.let(sessionIds::get),
-                    movedFromSessionId = session.movedFromSessionId?.let(sessionIds::get),
-                )
-            },
+            sessions = symmetricSessions,
         )
     }
 }

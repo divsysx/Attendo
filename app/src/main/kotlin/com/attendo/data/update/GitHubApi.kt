@@ -32,25 +32,16 @@ class GitHubApi(
     }
 
     /**
-     * Fetches the release's `.sha256` asset, when there is one, and returns the manifest
-     * carrying it.
-     *
-     * A missing or unreadable checksum is not fatal: verification still has the package
-     * identity, the signer and the version to fall back on. The checksum is the strongest
-     * check, so the release process publishes one — but the app must not refuse to update
-     * a student because a sidecar file was forgotten.
+     * Fetches the release's `.sha256` sidecar asset when the release published one, and
+     * fails closed (`null`) if a published sidecar cannot be fetched or parsed. Legacy
+     * releases that published no `.sha256` asset (e.g. Attendo 1.0) pass through unchanged.
      */
-    private suspend fun withChecksum(manifest: UpdateManifest): UpdateManifest {
-        val assetUrl = checksumAssetUrl(manifest) ?: return manifest
-        val body = http.getText(assetUrl) ?: return manifest
-        val digest = GitHubReleaseParser.parseSha256(body) ?: return manifest
+    private suspend fun withChecksum(manifest: UpdateManifest): UpdateManifest? {
+        val assetUrl = manifest.checksumAssetUrl ?: return manifest
+        val body = http.getText(assetUrl) ?: return null
+        val digest = GitHubReleaseParser.parseSha256(body) ?: return null
         return manifest.copy(apkSha256 = digest)
     }
-
-    /** The checksum asset's URL, derived from the APK asset's URL by suffix. */
-    private fun checksumAssetUrl(manifest: UpdateManifest): String? =
-        manifest.apkUrl.takeIf { it.endsWith(".apk", ignoreCase = true) }
-            ?.let { it + GitHubReleaseParser.SHA256_ASSET_SUFFIX }
 
     private companion object {
         const val API_BASE: String = "https://api.github.com/repos"

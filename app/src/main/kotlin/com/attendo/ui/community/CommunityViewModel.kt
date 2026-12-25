@@ -267,6 +267,9 @@ class CommunityViewModel(
      * channel); every later call is just a refresh — a screen reappearing should show
      * the world as it is now, not as the last visit left it.
      */
+    /** Best-known instant anchored to the server clock when available. */
+    fun anchoredNow(): Instant = repository.anchoredNow()
+
     fun onShown() {
         if (!started) {
             started = true
@@ -289,6 +292,19 @@ class CommunityViewModel(
                 }
             }
 
+            viewModelScope.launch {
+                repository.identityResets.collect {
+                    _state.value = _state.value.copy(
+                        polls = emptyList(),
+                        myPolls = null,
+                        myPollIds = emptySet(),
+                        myPollsSettled = false,
+                        pollError = null,
+                    )
+                    reloadLocal()
+                }
+            }
+
             // Realtime is a freshness nudge, nothing more: an event means "the snapshot you
             // have is out of date", and the refetch — not the event — is what updates the
             // screen. One shared channel for every surface: the app-level instance holds
@@ -303,15 +319,17 @@ class CommunityViewModel(
                     runCatching {
                         var lastFetch = 0L
                         while (isActive) {
-                            realtime.changes().collect {
-                                if (wallClock() - lastFetch >= REFETCH_FLOOR_MS) {
-                                    lastFetch = wallClock()
-                                    // A nudge that arrives while a fetch is running is
-                                    // coalesced into one more pass (see refresh) — never
-                                    // dropped — so marking the floor here is safe: the
-                                    // pulse's answer may trail by one fetch, but it always
-                                    // comes.
-                                    refresh()
+                            runCatching {
+                                realtime.changes().collect {
+                                    if (wallClock() - lastFetch >= REFETCH_FLOOR_MS) {
+                                        lastFetch = wallClock()
+                                        // A nudge that arrives while a fetch is running is
+                                        // coalesced into one more pass (see refresh) — never
+                                        // dropped — so marking the floor here is safe: the
+                                        // pulse's answer may trail by one fetch, but it always
+                                        // comes.
+                                        refresh()
+                                    }
                                 }
                             }
                             // The collect above ended: the feed failed quietly (most often
@@ -532,7 +550,7 @@ class CommunityViewModel(
      */
     private fun contextDateError(context: ReportContext): String? {
         val date = context.classDate ?: return null
-        return if (!CommunityRules.isReportDateInRange(CommunityRules.campusToday(java.time.Instant.now()), date)) {
+        return if (!CommunityRules.isReportDateInRange(CommunityRules.campusToday(anchoredNow()), date)) {
             "Choose yesterday, today or tomorrow."
         } else null
     }
@@ -565,7 +583,8 @@ class CommunityViewModel(
     fun undoReport(key: String, onDone: (Boolean) -> Unit = {}) {
         repository.undoReport(key) { outcome ->
             if (outcome == CommunityRepository.WithdrawOutcome.DONE ||
-                outcome == CommunityRepository.WithdrawOutcome.ALREADY
+                outcome == CommunityRepository.WithdrawOutcome.ALREADY ||
+                outcome == CommunityRepository.WithdrawOutcome.REFUSED
             ) {
                 refresh()
             }
@@ -595,7 +614,8 @@ class CommunityViewModel(
     fun undoPoll(pollId: String, onDone: (Boolean) -> Unit = {}) {
         repository.undoPoll(pollId) { outcome ->
             if (outcome == CommunityRepository.WithdrawOutcome.DONE ||
-                outcome == CommunityRepository.WithdrawOutcome.ALREADY
+                outcome == CommunityRepository.WithdrawOutcome.ALREADY ||
+                outcome == CommunityRepository.WithdrawOutcome.REFUSED
             ) {
                 refresh()
             }
@@ -662,7 +682,12 @@ class CommunityViewModel(
                 val container = container
                 CommunityViewModel(
                     repository = container.community,
-                    realtime = container.communityClient?.let { RealtimeObservations(it) },
+                    realtime = container.communityClient?.let {
+                        RealtimeObservations(
+                            client = it,
+                            ensureSession = container.community::ensureRealtimeSession,
+                        )
+                    },
                 )
             }
         }

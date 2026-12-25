@@ -117,6 +117,29 @@ class OutboxPolicyTest {
     fun `nextFrozenCheckAt schedules fixed 15m recheck regardless of attempts`() {
         assertEquals(t0.plus(Duration.ofMinutes(15)), OutboxPolicy.nextFrozenCheckAt(t0))
     }
+
+    @Test
+    fun `nextFrozenCheckAt anchors on lastFailureAt when newer than frozenAt and clamps future timestamps`() {
+        val lastProbe = t0.plus(Duration.ofMinutes(16))
+        assertEquals(
+            lastProbe.plus(Duration.ofMinutes(15)),
+            OutboxPolicy.nextFrozenCheckAt(
+                frozenAt = t0,
+                lastFailureAt = lastProbe,
+                now = lastProbe,
+            ),
+        )
+
+        val futureFrozen = t0.plus(Duration.ofDays(30))
+        assertEquals(
+            t0.plus(Duration.ofMinutes(15)),
+            OutboxPolicy.nextFrozenCheckAt(
+                frozenAt = futureFrozen,
+                lastFailureAt = null,
+                now = t0,
+            ),
+        )
+    }
 }
 
 /** Folding observations into the Rooms tab's one-line-per-room summaries. */

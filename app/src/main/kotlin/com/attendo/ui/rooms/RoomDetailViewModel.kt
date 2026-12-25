@@ -69,7 +69,7 @@ class RoomDetailViewModel(
     private val room: String,
     private val timetables: TimetableRepository,
     private val settings: SettingsStore,
-    private val clock: () -> LocalDateTime = LocalDateTime::now,
+    private val clock: () -> LocalDateTime = { LocalDateTime.now(java.time.ZoneId.of("Asia/Kolkata")) },
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(RoomDetailUiState(room = room))

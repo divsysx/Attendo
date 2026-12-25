@@ -47,6 +47,11 @@ data class UpdateManifest(
     val apkSha256: String? = null,
     /** Which line this release came off. Naming one channel now, not several. */
     val channel: ReleaseChannel = ReleaseChannel.STABLE,
+    /**
+     * Where the `.sha256` sidecar asset lives when the release explicitly published one.
+     * Null on legacy releases (e.g. Attendo 1.0) that shipped no sidecar asset.
+     */
+    val checksumAssetUrl: String? = null,
 )
 
 /** The release lines a provider can be asked about. One exists today. */
@@ -220,6 +225,16 @@ object GitHubReleaseParser {
             .firstOrNull { it.string("name")?.endsWith(".apk", ignoreCase = true) == true }
             ?: return null
         val apkUrl = apk.string("browser_download_url") ?: return null
+        val apkName = apk.string("name").orEmpty()
+        val expectedSidecarName = apkName + SHA256_ASSET_SUFFIX
+        val sidecar = assets
+            .map { it.jsonObject }
+            .firstOrNull { asset ->
+                val name = asset.string("name").orEmpty()
+                name.equals(expectedSidecarName, ignoreCase = true) ||
+                    name.endsWith(".apk$SHA256_ASSET_SUFFIX", ignoreCase = true)
+            }
+        val checksumAssetUrl = sidecar?.string("browser_download_url")?.trim()?.ifBlank { null }
 
         return UpdateManifest(
             versionName = versionName,
@@ -230,6 +245,7 @@ object GitHubReleaseParser {
             apkSizeBytes = apk.long("size"),
             apkSha256 = null, // Set by the caller once the checksum asset has been fetched and parsed.
             channel = ReleaseChannel.STABLE,
+            checksumAssetUrl = checksumAssetUrl,
         )
     }
 

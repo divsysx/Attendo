@@ -291,8 +291,9 @@ class AttendanceSyncStore(
             database.patternDao().deleteAll()
             database.courseDao().deleteAll()
             database.semesterDao().deleteAll()
-            // Clear old tombstones
+            // Clear old tombstones and reset target account's sync state so a wiped local DB pulls full history
             syncDao.clearTombstones()
+            syncDao.deleteState(newUserId)
             // Claim for new account
             claimAttendance(newUserId, at)
         }
@@ -552,21 +553,26 @@ class AttendanceSyncStore(
         // session whose pattern was uploaded by an earlier pass and is not in this one.
         val patternCloudIds = patternDao.cloudIdentities().associate { it.id to it.cloudId }
         val courseCloudIdsForSessions = courseDao.cloudIdentities().associate { it.id to it.cloudId }
+        val usedSessionCloudIds = sessionDao.cloudIdentities().mapTo(mutableSetOf()) { it.cloudId }
         val staleSessions = if (initial) sessionDao.all() else sessionDao.dirty()
         val sessions = ArrayList<SessionEntity>(staleSessions.size)
         for (row in staleSessions) {
-            val derived = row.cloudId
-                ?: row.patternId?.takeIf { it > 0L }?.let { patternCloudIds[it] }
+            val cloudId = if (row.cloudId != null) {
+                usedSessionCloudIds += row.cloudId
+                row.cloudId
+            } else {
+                val derived = row.patternId?.takeIf { it > 0L }?.let { patternCloudIds[it] }
                     ?.let { patternCloudId -> AttendanceSyncPolicy.cloudSessionId(patternCloudId, row.date) }
-                ?: row.patternId?.takeIf { it < 0L }?.let {
-                    courseCloudIdsForSessions[row.courseId]?.let { courseCloudId ->
-                        AttendanceSyncPolicy.retiredSessionCloudId(courseCloudId, row.date, row.startHour, row.kind.name)
+                    ?: row.patternId?.takeIf { it < 0L }?.let {
+                        courseCloudIdsForSessions[row.courseId]?.let { courseCloudId ->
+                            AttendanceSyncPolicy.retiredSessionCloudId(courseCloudId, row.date, row.startHour, row.kind.name)
+                        }
                     }
-                }
-            // An ad-hoc class has nothing to derive from and gets a random id. It is one
-            // device's extra, which is exactly why the cloud's unique index exempts a
-            // session with no pattern from the one-class-per-slot rule.
-            val cloudId = derived ?: AttendanceSyncPolicy.newCloudId()
+                // Disambiguate colliding derived IDs (e.g. two orphan retired sessions on the same
+                // course/date/hour/kind) so a single upsert chunk never hits Postgres 21000.
+                derived?.takeIf { usedSessionCloudIds.add(it) }
+                    ?: AttendanceSyncPolicy.newCloudId().also { usedSessionCloudIds.add(it) }
+            }
             val editedAt = row.clientUpdatedAt ?: stamp
             if (row.cloudId == cloudId && row.clientUpdatedAt == editedAt) {
                 sessions += row
@@ -642,7 +648,33 @@ class AttendanceSyncStore(
         // is a cross-account *write*, so the rule is stated in a form the tests can pin rather
         // than only in a `WHERE` clause. The two cannot disagree — the filter never rejects a
         // row the query returned for any reason other than the rule itself.
-        val tombstones = syncDao.pendingTombstonesForUser(userId)
+        val liveUpdatedAtByTableAndCloudId: Map<Pair<String, String>, Long> = buildMap {
+            semesterDao.all().forEach { row ->
+                row.cloudId?.let { put(SyncTable.SEMESTERS.wireName to it, row.clientUpdatedAt ?: Long.MAX_VALUE) }
+            }
+            courseDao.all().forEach { row ->
+                row.cloudId?.let { put(SyncTable.COURSES.wireName to it, row.clientUpdatedAt ?: Long.MAX_VALUE) }
+            }
+            patternDao.all().forEach { row ->
+                row.cloudId?.let { put(SyncTable.PATTERNS.wireName to it, row.clientUpdatedAt ?: Long.MAX_VALUE) }
+            }
+            sessionDao.all().forEach { row ->
+                row.cloudId?.let { put(SyncTable.SESSIONS.wireName to it, row.clientUpdatedAt ?: Long.MAX_VALUE) }
+            }
+        }
+        val rawPendingTombstones = syncDao.pendingTombstonesForUser(userId)
+        val selfTombstoneKeys = rawPendingTombstones
+            .filter { row ->
+                val liveStamp = liveUpdatedAtByTableAndCloudId[row.syncTable to row.cloudId]
+                liveStamp != null && liveStamp >= row.deletedAt.toEpochMilli()
+            }
+            .map { it.key }
+        if (selfTombstoneKeys.isNotEmpty()) {
+            syncDao.deleteTombstonesByKeys(selfTombstoneKeys)
+        }
+
+        val tombstones = rawPendingTombstones
+            .filter { it.key !in selfTombstoneKeys }
             .filter { AttendanceSyncPolicy.tombstonePushableBy(it.userId, userId) }
             .mapNotNull { row ->
                 val table = SyncTable.entries.firstOrNull { it.wireName == row.syncTable } ?: return@mapNotNull null
@@ -706,7 +738,10 @@ class AttendanceSyncStore(
         for ((table, rows) in accepted) {
             val tableClamps = clampedTimestamps[table].orEmpty()
             for (row in rows) {
-                val syncedAt = tableClamps[row.cloudId] ?: row.clientUpdatedAt
+                val syncedAt = AttendanceSyncPolicy.resolvedPushedTimestamp(
+                    sentAt = row.clientUpdatedAt,
+                    returnedAt = tableClamps[row.cloudId],
+                )
                 when (table) {
                     SyncTable.SEMESTERS -> semesterDao.clearDirtyAndSyncTimestamp(row.id, row.clientUpdatedAt, syncedAt)
                     SyncTable.COURSES -> courseDao.clearDirtyAndSyncTimestamp(row.id, row.clientUpdatedAt, syncedAt)
@@ -774,10 +809,22 @@ class AttendanceSyncStore(
      * page commits — so the pass can never get past the row, and sync on that device stops for
      * good, at the first table in the order. See [AttendanceSyncPolicy.semesterPlacement].
      */
+    private suspend fun localTombstonesByCloudId(table: SyncTable): MutableMap<String, Long> =
+        syncDao.tombstonesForTable(table.wireName)
+            .groupBy { it.cloudId }
+            .mapValues { (_, list) -> list.maxOf { it.deletedAt.toEpochMilli() } }
+            .toMutableMap()
+
+    private fun bumpedChildTimestamp(floorMillis: Long, existingMillis: Long?): Long =
+        maxOf(now().toEpochMilli(), floorMillis + 1L, (existingMillis ?: 0L) + 1L)
+
     suspend fun applySemesters(rows: List<SemesterRow>): Applied = database.withTransaction {
+        val localTombstones = localTombstonesByCloudId(SyncTable.SEMESTERS)
         val applied = mutableListOf<Long>()
         val superseded = mutableListOf<SemesterEntity>()
         val supersededSemesters = mutableMapOf<String, Long>()
+        var appliedLiveActiveSemester = false
+        var maxUpdatedAt = 0L
 
         for (row in rows.sortedBy { it.revision }) {
             // Unreadable `client_updated_at` — a NOT NULL column the server always renders.
@@ -786,6 +833,19 @@ class AttendanceSyncStore(
             if (updatedAt == null) {
                 applied += row.revision
                 continue
+            }
+            maxUpdatedAt = maxOf(maxUpdatedAt, updatedAt)
+            if (row.deletedAt == null) {
+                val tombstonedAt = localTombstones[row.id]
+                if (tombstonedAt != null) {
+                    if (!AttendanceSyncPolicy.remoteWins(updatedAt, tombstonedAt)) {
+                        applied += row.revision
+                        continue
+                    } else {
+                        syncDao.deletePendingTombstonesFor(SyncTable.SEMESTERS.wireName, row.id)
+                        localTombstones.remove(row.id)
+                    }
+                }
             }
             val existing = semesterDao.byCloudId(row.id)
             when (AttendanceSyncPolicy.decisionFor(updatedAt, row.deletedAt != null, existing?.clientUpdatedAt)) {
@@ -805,6 +865,7 @@ class AttendanceSyncStore(
                         applied += row.revision
                         continue
                     }
+                    if (!incoming.archived) appliedLiveActiveSemester = true
                     // The second lookup, made only when the first found nothing: a row that
                     // already resolved by cloud id has nothing to ask the term about.
                     val occupant = if (existing != null) null else semesterDao.byTerm(incoming.year, incoming.type)
@@ -846,6 +907,17 @@ class AttendanceSyncStore(
                         SemesterPlacement.SUPERSEDE -> {
                             val here = requireNotNull(occupant)
                             semesterDao.update(incoming.copy(id = here.id))
+                            val childCourses = courseDao.all().filter { it.semesterId == here.id }
+                            if (childCourses.isNotEmpty()) {
+                                courseDao.updateAll(
+                                    childCourses.map { child ->
+                                        child.copy(
+                                            clientUpdatedAt = bumpedChildTimestamp(updatedAt, child.clientUpdatedAt),
+                                            dirty = true,
+                                        )
+                                    },
+                                )
+                            }
                             here.cloudId?.let { supersededSemesters[it] = here.id }
                             superseded += here
                         }
@@ -864,20 +936,20 @@ class AttendanceSyncStore(
             }
         }
 
+        if (appliedLiveActiveSemester) {
+            val referencedSemesterIds = courseDao.all().mapNotNullTo(mutableSetOf()) { it.semesterId }
+            semesterDao.all()
+                .filter { sem ->
+                    sem.cloudId == null && !sem.dirty && sem.clientUpdatedAt == null && sem.id !in referencedSemesterIds
+                }
+                .forEach { placeholder -> semesterDao.deleteById(placeholder.id) }
+        }
+
         if (superseded.isNotEmpty()) {
-            // Stamped from this device's clock at this moment, like any other deletion: the
-            // duplicate is being deleted *now*, and the server's `lww_touch` would refuse a
-            // tombstone carrying the timestamp the row already had.
-            //
-            // Scoped to the account the incoming rows name rather than to the ownership row.
-            // The row on the wire says whose it is, and this pass is reading that account's
-            // data — so the deletion belongs to it even if the local claim is absent or names
-            // someone else. A tombstone that fell back to the claim in that state would be an
-            // unscoped one, which any account may push: the next account to sign in on this
-            // phone would delete a stranger's semester.
+            val tombstoneInstant = Instant.ofEpochMilli(bumpedChildTimestamp(maxUpdatedAt, null))
             recordTombstonesFor(
                 DeletedRows(semesters = superseded),
-                now(),
+                tombstoneInstant,
                 deletingFor = rows.firstNotNullOfOrNull { it.userId.takeIf(String::isNotEmpty) },
             )
         }
@@ -889,10 +961,12 @@ class AttendanceSyncStore(
         supersededSemesters: Map<String, Long> = emptyMap(),
     ): Applied = database.withTransaction {
         val semesterIds = semesterDao.cloudIdentities().associate { it.cloudId to it.id }
+        val localTombstones = localTombstonesByCloudId(SyncTable.COURSES)
         val applied = mutableListOf<Long>()
         val superseded = mutableListOf<CourseEntity>()
         val supersededCourses = mutableMapOf<String, Long>()
         val deletingFor = rows.firstNotNullOfOrNull { it.userId.takeIf(String::isNotEmpty) }
+        var maxUpdatedAt = 0L
 
         for (row in rows.sortedBy { it.revision }) {
             val existing = courseDao.byCloudId(row.id)
@@ -900,6 +974,19 @@ class AttendanceSyncStore(
             if (updatedAt == null) {
                 applied += row.revision
                 continue
+            }
+            maxUpdatedAt = maxOf(maxUpdatedAt, updatedAt)
+            if (row.deletedAt == null) {
+                val tombstonedAt = localTombstones[row.id]
+                if (tombstonedAt != null) {
+                    if (!AttendanceSyncPolicy.remoteWins(updatedAt, tombstonedAt)) {
+                        applied += row.revision
+                        continue
+                    } else {
+                        syncDao.deletePendingTombstonesFor(SyncTable.COURSES.wireName, row.id)
+                        localTombstones.remove(row.id)
+                    }
+                }
             }
             when (AttendanceSyncPolicy.decisionFor(updatedAt, row.deletedAt != null, existing?.clientUpdatedAt)) {
                 PullDecision.SKIP_STALE -> applied += row.revision
@@ -909,6 +996,22 @@ class AttendanceSyncStore(
                     // which is the local half of what the deleting device pushed tombstones
                     // for. Room enables foreign key enforcement, so the cascade is real.
                     existing?.let { courseDao.deleteById(it.id) }
+                    val ownerKey = row.userId.takeIf { it.isNotEmpty() } ?: attendanceOwner()?.userId.orEmpty()
+                    val prefix = if (ownerKey.isNotEmpty()) "$ownerKey:" else ""
+                    val deletedInstant = millisOrNull(row.deletedAt)?.let(Instant::ofEpochMilli)
+                        ?: Instant.ofEpochMilli(updatedAt)
+                    syncDao.recordTombstone(
+                        AttendanceSyncTombstoneEntity(
+                            key = "$prefix${SyncTable.COURSES.wireName}:${row.id}",
+                            syncTable = SyncTable.COURSES.wireName,
+                            cloudId = row.id,
+                            payloadJson = "{}",
+                            deletedAt = deletedInstant,
+                            pushedAt = deletedInstant,
+                            userId = ownerKey,
+                        ),
+                    )
+                    localTombstones[row.id] = maxOf(localTombstones[row.id] ?: Long.MIN_VALUE, deletedInstant.toEpochMilli())
                     applied += row.revision
                 }
 
@@ -965,6 +1068,28 @@ class AttendanceSyncStore(
                                     semesterId = incoming.semesterId ?: here.semesterId,
                                 ),
                             )
+                            val childPatterns = patternDao.forCourse(here.id)
+                            if (childPatterns.isNotEmpty()) {
+                                patternDao.updateAll(
+                                    childPatterns.map { pat ->
+                                        pat.copy(
+                                            clientUpdatedAt = bumpedChildTimestamp(updatedAt, pat.clientUpdatedAt),
+                                            dirty = true,
+                                        )
+                                    },
+                                )
+                            }
+                            val childSessions = sessionDao.forCourse(here.id)
+                            if (childSessions.isNotEmpty()) {
+                                sessionDao.updateAll(
+                                    childSessions.map { sess ->
+                                        sess.copy(
+                                            clientUpdatedAt = bumpedChildTimestamp(updatedAt, sess.clientUpdatedAt),
+                                            dirty = true,
+                                        )
+                                    },
+                                )
+                            }
                             here.cloudId?.let { supersededCourses[it] = here.id }
                             superseded += here
                         }
@@ -972,7 +1097,13 @@ class AttendanceSyncStore(
                         CoursePlacement.KEEP_LOCAL -> {
                             val here = requireNotNull(occupant)
                             if (here.semesterId == null && incoming.semesterId != null) {
-                                courseDao.update(here.copy(semesterId = incoming.semesterId, dirty = true))
+                                courseDao.update(
+                                    here.copy(
+                                        semesterId = incoming.semesterId,
+                                        clientUpdatedAt = bumpedChildTimestamp(updatedAt, here.clientUpdatedAt),
+                                        dirty = true,
+                                    ),
+                                )
                             }
                             supersededCourses[row.id] = here.id
                             superseded += incoming
@@ -984,13 +1115,18 @@ class AttendanceSyncStore(
         }
 
         // Collapse any pre-existing duplicate courses sharing (semesterId, lower(code)) into one canonical course.
-        val mergedDuplicates = deduplicateLocalCourses(supersededCourses)
-        superseded += mergedDuplicates
+        val mergedDeleted = deduplicateLocalCourses(supersededCourses)
+        val allDeletedCourses = superseded + mergedDeleted.courses
 
-        if (superseded.isNotEmpty()) {
+        if (allDeletedCourses.isNotEmpty() || mergedDeleted.patterns.isNotEmpty() || mergedDeleted.sessions.isNotEmpty()) {
+            val tombstoneInstant = Instant.ofEpochMilli(bumpedChildTimestamp(maxUpdatedAt, null))
             recordTombstonesFor(
-                DeletedRows(courses = superseded),
-                now(),
+                DeletedRows(
+                    courses = allDeletedCourses,
+                    patterns = mergedDeleted.patterns,
+                    sessions = mergedDeleted.sessions,
+                ),
+                tombstoneInstant,
                 deletingFor = deletingFor,
             )
         }
@@ -1001,16 +1137,18 @@ class AttendanceSyncStore(
      * Merges any duplicate local courses with the same `(semesterId, lower(code))` into one
      * canonical course: re-parents patterns & reviewed sessions, drops duplicate unreviewed
      * `SCHEDULED` drafts, resolves same-slot reviewed conflicts by newer `clientUpdatedAt` /
-     * non-`SCHEDULED`, and returns the dropped duplicate courses so their `cloudId`s can be
+     * non-`SCHEDULED`, and returns the dropped duplicate rows so their `cloudId`s can be
      * tombstoned.
      */
     private suspend fun deduplicateLocalCourses(
         supersededCourses: MutableMap<String, Long>,
-    ): List<CourseEntity> {
+    ): DeletedRows {
         val grouped = courseDao.all().groupBy {
             Triple(it.semesterId, it.code.trim().lowercase(), it.archived)
         }
-        val dropped = mutableListOf<CourseEntity>()
+        val droppedCourses = mutableListOf<CourseEntity>()
+        val droppedPatterns = mutableListOf<PatternEntity>()
+        val droppedSessions = mutableListOf<SessionEntity>()
         for ((_, group) in grouped) {
             if (group.size <= 1) continue
             // Prefer the course with the most reviewed sessions, then newest clientUpdatedAt, then lowest id.
@@ -1024,27 +1162,48 @@ class AttendanceSyncStore(
             )
             val canonical = scored.first().first
             for ((duplicate, _, _) in scored.drop(1)) {
-                mergeCourseInto(keep = canonical, drop = duplicate)
+                val merged = mergeCourseInto(keep = canonical, drop = duplicate)
                 duplicate.cloudId?.let { supersededCourses[it] = canonical.id }
-                dropped += duplicate
+                droppedCourses += duplicate
+                droppedPatterns += merged.patterns
+                droppedSessions += merged.sessions
             }
         }
-        return dropped
+        return DeletedRows(courses = droppedCourses, patterns = droppedPatterns, sessions = droppedSessions)
     }
 
-    private suspend fun mergeCourseInto(keep: CourseEntity, drop: CourseEntity) {
+    private suspend fun mergeCourseInto(keep: CourseEntity, drop: CourseEntity): DeletedRows {
         val keepPatterns = patternDao.forCourse(keep.id).toMutableList()
         val dropPatterns = patternDao.forCourse(drop.id)
         val patternRemap = mutableMapOf<Long, Long>()
+        val droppedPatterns = mutableListOf<PatternEntity>()
+        val droppedSessions = mutableListOf<SessionEntity>()
+        val floor = maxOf(keep.clientUpdatedAt ?: 0L, drop.clientUpdatedAt ?: 0L)
 
         for (dp in dropPatterns) {
             val match = keepPatterns.firstOrNull { kp ->
-                kp.dayOfWeek == dp.dayOfWeek && kp.startHour == dp.startHour && kp.kind == dp.kind
+                AttendanceSyncPolicy.patternsOccupySameSlot(
+                    aDay = kp.dayOfWeek.value,
+                    aHour = kp.startHour,
+                    aKind = kp.kind.name,
+                    aFrom = kp.effectiveFrom,
+                    aTo = kp.effectiveTo,
+                    bDay = dp.dayOfWeek.value,
+                    bHour = dp.startHour,
+                    bKind = dp.kind.name,
+                    bFrom = dp.effectiveFrom,
+                    bTo = dp.effectiveTo,
+                )
             }
             if (match != null) {
                 patternRemap[dp.id] = match.id
+                if (dp.cloudId != null && dp.cloudId != match.cloudId) droppedPatterns += dp
             } else {
-                val moved = dp.copy(courseId = keep.id, dirty = true)
+                val moved = dp.copy(
+                    courseId = keep.id,
+                    clientUpdatedAt = bumpedChildTimestamp(floor, dp.clientUpdatedAt),
+                    dirty = true,
+                )
                 patternDao.update(moved)
                 keepPatterns += moved
             }
@@ -1059,7 +1218,12 @@ class AttendanceSyncStore(
                     (ks.date == ds.date && ks.startHour == ds.startHour && ks.kind == ds.kind)
             }
             if (conflict == null) {
-                val moved = ds.copy(courseId = keep.id, patternId = mappedPatternId, dirty = true)
+                val moved = ds.copy(
+                    courseId = keep.id,
+                    patternId = mappedPatternId,
+                    clientUpdatedAt = bumpedChildTimestamp(floor, ds.clientUpdatedAt),
+                    dirty = true,
+                )
                 sessionDao.update(moved)
                 keepSessions += moved
             } else {
@@ -1068,12 +1232,20 @@ class AttendanceSyncStore(
                     conflict.status != SessionStatus.SCHEDULED && ds.status == SessionStatus.SCHEDULED -> false
                     else -> (ds.clientUpdatedAt ?: 0L) > (conflict.clientUpdatedAt ?: 0L)
                 }
+                val winningCloudId = conflict.cloudId ?: ds.cloudId
+                if (ds.cloudId != null && ds.cloudId != winningCloudId) {
+                    droppedSessions += ds
+                }
                 if (dropWins) {
                     val merged = ds.copy(
                         id = conflict.id,
                         courseId = keep.id,
                         patternId = conflict.patternId ?: mappedPatternId,
-                        cloudId = conflict.cloudId ?: ds.cloudId,
+                        cloudId = winningCloudId,
+                        clientUpdatedAt = bumpedChildTimestamp(
+                            maxOf(floor, conflict.clientUpdatedAt ?: 0L),
+                            ds.clientUpdatedAt,
+                        ),
                         dirty = true,
                     )
                     sessionDao.update(merged)
@@ -1090,6 +1262,7 @@ class AttendanceSyncStore(
             }
         }
         courseDao.deleteById(drop.id)
+        return DeletedRows(patterns = droppedPatterns, sessions = droppedSessions)
     }
 
     suspend fun applyPatterns(
@@ -1098,17 +1271,33 @@ class AttendanceSyncStore(
     ): Applied = database.withTransaction {
         val courseIds = courseDao.cloudIdentities().associate { it.cloudId to it.id }
         val deletedCourses = tombstonedIds(SyncTable.COURSES)
+        val localTombstones = localTombstonesByCloudId(SyncTable.PATTERNS)
         val applied = mutableListOf<Long>()
         val superseded = mutableListOf<PatternEntity>()
+        val supersededSessions = mutableListOf<SessionEntity>()
         val supersededPatterns = mutableMapOf<String, Long>()
         val deletingFor = rows.firstNotNullOfOrNull { it.userId.takeIf(String::isNotEmpty) }
         var deferred: Long? = null
+        var maxUpdatedAt = 0L
         for (row in rows.sortedBy { it.revision }) {
             val existing = patternDao.byCloudId(row.id)
             val updatedAt = millisOrNull(row.clientUpdatedAt)
             if (updatedAt == null) {
                 applied += row.revision
                 continue
+            }
+            maxUpdatedAt = maxOf(maxUpdatedAt, updatedAt)
+            if (row.deletedAt == null) {
+                val tombstonedAt = localTombstones[row.id]
+                if (tombstonedAt != null) {
+                    if (!AttendanceSyncPolicy.remoteWins(updatedAt, tombstonedAt)) {
+                        applied += row.revision
+                        continue
+                    } else {
+                        syncDao.deletePendingTombstonesFor(SyncTable.PATTERNS.wireName, row.id)
+                        localTombstones.remove(row.id)
+                    }
+                }
             }
             when (AttendanceSyncPolicy.decisionFor(updatedAt, row.deletedAt != null, existing?.clientUpdatedAt)) {
                 PullDecision.SKIP_STALE -> applied += row.revision
@@ -1140,9 +1329,18 @@ class AttendanceSyncStore(
                         null
                     } else {
                         patternDao.forCourse(courseId).firstOrNull { candidate ->
-                            candidate.dayOfWeek == entity.dayOfWeek &&
-                                candidate.startHour == entity.startHour &&
-                                candidate.kind == entity.kind
+                            AttendanceSyncPolicy.patternsOccupySameSlot(
+                                aDay = candidate.dayOfWeek.value,
+                                aHour = candidate.startHour,
+                                aKind = candidate.kind.name,
+                                aFrom = candidate.effectiveFrom,
+                                aTo = candidate.effectiveTo,
+                                bDay = entity.dayOfWeek.value,
+                                bHour = entity.startHour,
+                                bKind = entity.kind.name,
+                                bFrom = entity.effectiveFrom,
+                                bTo = entity.effectiveTo,
+                            )
                         }
                     }
                     when (
@@ -1169,7 +1367,23 @@ class AttendanceSyncStore(
 
                         PatternPlacement.SUPERSEDE -> {
                             val here = requireNotNull(occupant)
+                            val newPatternCloudId = requireNotNull(entity.cloudId)
                             patternDao.update(entity.copy(id = here.id))
+                            val childSessions = sessionDao.forPattern(here.id)
+                            if (childSessions.isNotEmpty()) {
+                                val updatedChildren = childSessions.map { sess ->
+                                    val newSessCloud = AttendanceSyncPolicy.cloudSessionId(newPatternCloudId, sess.date)
+                                    if (sess.cloudId != null && sess.cloudId != newSessCloud) {
+                                        supersededSessions += sess
+                                    }
+                                    sess.copy(
+                                        cloudId = newSessCloud,
+                                        clientUpdatedAt = bumpedChildTimestamp(updatedAt, sess.clientUpdatedAt),
+                                        dirty = true,
+                                    )
+                                }
+                                sessionDao.updateAll(updatedChildren)
+                            }
                             here.cloudId?.let { supersededPatterns[it] = here.id }
                             superseded += here
                         }
@@ -1184,10 +1398,11 @@ class AttendanceSyncStore(
                 }
             }
         }
-        if (superseded.isNotEmpty()) {
+        if (superseded.isNotEmpty() || supersededSessions.isNotEmpty()) {
+            val tombstoneInstant = Instant.ofEpochMilli(bumpedChildTimestamp(maxUpdatedAt, null))
             recordTombstonesFor(
-                DeletedRows(patterns = superseded),
-                now(),
+                DeletedRows(patterns = superseded, sessions = supersededSessions),
+                tombstoneInstant,
                 deletingFor = deletingFor,
             )
         }
@@ -1201,9 +1416,11 @@ class AttendanceSyncStore(
     ): Applied = database.withTransaction {
         val courseIds = courseDao.cloudIdentities().associate { it.cloudId to it.id }
         val patternIds = patternDao.cloudIdentities().associate { it.cloudId to it.id }
-        val sessionIds = sessionDao.cloudIdentities().associate { it.cloudId to it.id }
+        val sessionIds = sessionDao.cloudIdentities().associate { it.cloudId to it.id }.toMutableMap()
         val deletedCourses = tombstonedIds(SyncTable.COURSES)
+        val localTombstones = localTombstonesByCloudId(SyncTable.SESSIONS)
         val applied = mutableListOf<Long>()
+        val pendingLinkFixes = mutableListOf<Triple<Long, String?, String?>>()
         var deferred: Long? = null
         for (row in rows.sortedBy { it.revision }) {
             val existing = sessionDao.byCloudId(row.id)
@@ -1212,11 +1429,26 @@ class AttendanceSyncStore(
                 applied += row.revision
                 continue
             }
+            if (row.deletedAt == null) {
+                val tombstonedAt = localTombstones[row.id]
+                if (tombstonedAt != null) {
+                    if (!AttendanceSyncPolicy.remoteWins(updatedAt, tombstonedAt)) {
+                        applied += row.revision
+                        continue
+                    } else {
+                        syncDao.deletePendingTombstonesFor(SyncTable.SESSIONS.wireName, row.id)
+                        localTombstones.remove(row.id)
+                    }
+                }
+            }
             when (AttendanceSyncPolicy.decisionFor(updatedAt, row.deletedAt != null, existing?.clientUpdatedAt)) {
                 PullDecision.SKIP_STALE -> applied += row.revision
 
                 PullDecision.DELETE -> {
-                    existing?.let { sessionDao.deleteById(it.id) }
+                    existing?.let {
+                        sessionDao.deleteById(it.id)
+                        it.cloudId?.let { cid -> sessionIds.remove(cid) }
+                    }
                     applied += row.revision
                 }
 
@@ -1244,15 +1476,6 @@ class AttendanceSyncStore(
                         applied += row.revision
                         continue
                     }
-                    // The row the cloud id names is only one of the two places this class can
-                    // already be. `(patternId, date)` is unique locally and this device
-                    // generates its own rows from its own patterns long before it ever syncs,
-                    // so the slot is often occupied by a row the cloud has never heard of —
-                    // which is the ordinary state of a second device, not an edge case. A
-                    // plain insert there is a constraint violation, and a violation here is
-                    // not one lost row: it aborts this page's transaction, and the cursor
-                    // advances only once a page commits, so it can never get past the row.
-                    // Sync on that device stops for good. See [sessionPlacement].
                     val occupant = if (existing != null) {
                         null
                     } else {
@@ -1266,30 +1489,49 @@ class AttendanceSyncStore(
                             remoteClientUpdatedAt = updatedAt,
                         )
                     ) {
-                        SessionPlacement.UPDATE -> sessionDao.update(entity)
-                        SessionPlacement.INSERT -> sessionDao.insert(entity)
+                        SessionPlacement.UPDATE -> {
+                            sessionDao.update(entity)
+                            sessionIds[row.id] = entity.id
+                            if (row.movedToSessionId != null || row.movedFromSessionId != null) {
+                                pendingLinkFixes += Triple(entity.id, row.movedToSessionId, row.movedFromSessionId)
+                            }
+                        }
 
-                        // The occupant is newer, so it stands. Nothing is written, and nothing
-                        // needs to be: the occupancy is not a permanent split. On its next push
-                        // the occupant derives exactly this cloud id — `cloudSessionId` of its
-                        // own pattern — and uploads under it with its own, newer timestamp,
-                        // which the server's `lww_touch` accepts. The two copies converge on
-                        // the occupant's values with no help from here.
-                        SessionPlacement.SKIP_STALE -> Unit
+                        SessionPlacement.INSERT -> {
+                            val insertedId = sessionDao.insert(entity)
+                            sessionIds[row.id] = insertedId
+                            if (row.movedToSessionId != null || row.movedFromSessionId != null) {
+                                pendingLinkFixes += Triple(insertedId, row.movedToSessionId, row.movedFromSessionId)
+                            }
+                        }
 
-                        // The occupant becomes this row: it keeps its own primary key, so
-                        // anything on this device referencing it still resolves, and it takes
-                        // the incoming cloud id — which its next push would have derived for it
-                        // anyway. A slot occupant that somehow already had a cloud id keeps
-                        // that identity instead: adopting the incoming one would strand a row
-                        // the cloud holds under an id nothing here would ever name again, and
-                        // identity outlives any single pass.
+                        SessionPlacement.SKIP_STALE -> {
+                            occupant?.let { here ->
+                                here.cloudId?.let { cid -> sessionIds[cid] = here.id }
+                            }
+                        }
+
                         SessionPlacement.ADOPT -> occupant?.let { here ->
-                            sessionDao.update(entity.copy(id = here.id, cloudId = here.cloudId ?: entity.cloudId))
+                            val adoptedCloudId = here.cloudId ?: entity.cloudId
+                            sessionDao.update(entity.copy(id = here.id, cloudId = adoptedCloudId))
+                            adoptedCloudId?.let { cid -> sessionIds[cid] = here.id }
+                            if (row.movedToSessionId != null || row.movedFromSessionId != null) {
+                                pendingLinkFixes += Triple(here.id, row.movedToSessionId, row.movedFromSessionId)
+                            }
                         }
                     }
                     applied += row.revision
                 }
+            }
+        }
+        for ((localId, movedToCloud, movedFromCloud) in pendingLinkFixes) {
+            val resolvedTo = movedToCloud?.let { sessionIds[it] }
+            val resolvedFrom = movedFromCloud?.let { sessionIds[it] }
+            val stored = sessionDao.byId(localId) ?: continue
+            val nextTo = resolvedTo ?: stored.movedToSessionId
+            val nextFrom = resolvedFrom ?: stored.movedFromSessionId
+            if (nextTo != stored.movedToSessionId || nextFrom != stored.movedFromSessionId) {
+                sessionDao.update(stored.copy(movedToSessionId = nextTo, movedFromSessionId = nextFrom))
             }
         }
         Applied(applied, deferred)

@@ -142,6 +142,9 @@ interface SemesterDao {
     @Query("SELECT * FROM semesters WHERE year = :year AND type = :type")
     suspend fun byTerm(year: Int, type: SemesterType): SemesterEntity?
 
+    @Query("SELECT * FROM semesters WHERE id = :id")
+    suspend fun byId(id: Long): SemesterEntity?
+
     // ---- cloud sync (see AttendanceSyncDao) --------------------------------
 
     @Query("SELECT * FROM semesters WHERE cloudId = :cloudId")
@@ -301,6 +304,9 @@ interface SessionDao {
 
     @Query("SELECT * FROM sessions WHERE id = :id")
     suspend fun byId(id: Long): SessionEntity?
+
+    @Query("SELECT * FROM sessions WHERE movedToSessionId = :replacementId")
+    suspend fun pointingMovedTo(replacementId: Long): List<SessionEntity>
 
     @Query("SELECT * FROM sessions WHERE courseId = :courseId")
     suspend fun forCourse(courseId: Long): List<SessionEntity>

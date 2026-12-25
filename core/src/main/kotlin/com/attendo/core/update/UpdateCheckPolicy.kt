@@ -72,6 +72,12 @@ sealed interface ApkVerification {
     /** A valid Attendo build, but the same version or older than the one installed. */
     data object NotNewer : ApkVerification
 
+    /** Newer than installed, but its versionCode disagrees with the release manifest. */
+    data object VersionMismatch : ApkVerification
+
+    /** Requires a newer Android SDK than this device runs. */
+    data object UnsupportedSdk : ApkVerification
+
     /** Reads as an app, but not this app — a different package name. */
     data object WrongPackage : ApkVerification
 
@@ -104,11 +110,17 @@ object ApkGate {
         apkVersionCode: Long?,
         signerSha256: String?,
         fileSha256: String?,
+        apkMinSdk: Int? = null,
+        deviceSdkInt: Int = Int.MAX_VALUE,
     ): ApkVerification {
         // A null package or version code means the file did not parse as an APK at all.
         if (apkPackage == null || apkVersionCode == null) return ApkVerification.NotAnApk
         if (apkPackage != expectedPackage(manifest)) return ApkVerification.WrongPackage
         if (apkVersionCode <= installed.code) return ApkVerification.NotNewer
+        manifest.versionCode?.let { expectedCode ->
+            if (apkVersionCode != expectedCode) return ApkVerification.VersionMismatch
+        }
+        if (apkMinSdk != null && apkMinSdk > deviceSdkInt) return ApkVerification.UnsupportedSdk
         if (signerSha256 == null) return ApkVerification.NotSignedByReleaseKey
         if (!signerSha256.equals(releaseSignerSha256(manifest), ignoreCase = true)) {
             return ApkVerification.WrongSigner

@@ -145,7 +145,7 @@ class TimetableMigrator(
         val applicableCutovers = timetable.migrations
             .filter { it.sequence > lastApplied && it.sequence <= timetable.sequence }
             .sortedBy { it.sequence }
-        val effectiveFrom = applicableCutovers.lastOrNull()?.effectiveFrom ?: clock()
+        val effectiveFrom = applicableCutovers.firstOrNull()?.effectiveFrom ?: clock()
         val renames = TimetableMigration.composeRenames(applicableCutovers)
 
         val plan = if (section != null) {
@@ -159,6 +159,9 @@ class TimetableMigrator(
                     batch = currentSettings.batch,
                     subjects = timetable.subjects,
                     defaultTarget = currentSettings.courseTarget,
+                    startFor = { code ->
+                        TimetableMigration.effectiveFromFor(code, effectiveFrom, applicableCutovers)
+                    },
                     stemExceptions = timetable.stemExceptions,
                 ).proposals,
                 effectiveFrom = effectiveFrom,

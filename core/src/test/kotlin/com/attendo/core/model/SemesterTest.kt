@@ -195,6 +195,21 @@ class SemesterTest {
         assertEquals("2027–28", next.academicYear)
     }
 
+    @Test
+    fun `chronological term ordering orders odd before even within an academic year and across years`() {
+        val even2026 = Semester(year = 2026, type = SemesterType.EVEN, startDate = jan(2026), endDate = may(2026))
+        val odd2026 = odd2026()
+        val even2027 = Semester(year = 2027, type = SemesterType.EVEN, startDate = jan(2027), endDate = may(2027))
+        val odd2027 = Semester(year = 2027, type = SemesterType.ODD, startDate = jul(2027), endDate = dec(2027))
+
+        assertTrue(odd2026.isAfterTerm(even2026))
+        assertTrue(even2027.isAfterTerm(odd2026))
+        assertTrue(odd2027.isAfterTerm(even2027))
+        assertFalse(odd2026.isAfterTerm(odd2026.copy(id = 42L)))
+        assertFalse(odd2026.isAfterTerm(even2027))
+        assertFalse(even2026.isAfterTerm(odd2026))
+    }
+
     // ---- the calendar it composes -------------------------------------------
 
     @Test

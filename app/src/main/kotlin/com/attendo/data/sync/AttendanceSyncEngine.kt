@@ -98,6 +98,7 @@ class AttendanceSyncEngine(
      * production construction site wires the real writer.
      */
     private val preserveRemovedAccountAttendance: suspend () -> Unit,
+    private val clearSafetySnapshot: () -> Unit = {},
     private val scope: CoroutineScope,
     private val now: () -> Instant = Instant::now,
 ) {
@@ -277,16 +278,22 @@ class AttendanceSyncEngine(
      * deleted; the store reads the claim at the transition and takes the copy itself. See
      * [AttendanceSyncStore.switchAttendanceOwner].
      */
-    suspend fun switchAttendanceOwner(newUserId: String, at: Instant) =
+    suspend fun switchAttendanceOwner(newUserId: String, at: Instant) {
         store.switchAttendanceOwner(newUserId, at, preserveRemovedAccountAttendance)
+        settings.replaceAll(com.attendo.data.AppSettings(), notifyWrite = false)
+        clearSafetySnapshot()
+    }
 
     /**
      * The same transition, for the lifecycle that reaches it when the claim's account has
      * been established gone — the same call, because the store reads the claim rather than
      * trusting the branch that arrived here.
      */
-    suspend fun releaseTerminatedClaim(newUserId: String, at: Instant) =
+    suspend fun releaseTerminatedClaim(newUserId: String, at: Instant) {
         store.releaseTerminatedClaim(newUserId, at, preserveRemovedAccountAttendance)
+        settings.replaceAll(com.attendo.data.AppSettings(), notifyWrite = false)
+        clearSafetySnapshot()
+    }
 
     suspend fun restoreRemote(userId: String) = store.restoreRemote(userId)
 
@@ -441,7 +448,7 @@ class AttendanceSyncEngine(
             OwnershipVerdict.QUARANTINE_NEW_LIFECYCLE -> {
                 Log.d(TAG, "operation: runPass, ownershipVerdict is QUARANTINE_NEW_LIFECYCLE -> releasing for userId: $userId")
                 try {
-                    store.releaseTerminatedClaim(userId, now(), preserveRemovedAccountAttendance)
+                    releaseTerminatedClaim(userId, now())
                 } catch (t: Throwable) {
                     Log.e(TAG, "operation: runPass, releaseTerminatedClaim exception class: ${t::class.qualifiedName}, message: ${t.message}", t)
                     throw t
@@ -874,14 +881,17 @@ class AttendanceSyncEngine(
 
         var accountsAgreed: AttendanceSyncStore.AccountsAgreed? = null
         batch.accounts?.let { body ->
+            val sentAt = batch.accountsClientUpdatedAt ?: at.toEpochMilli()
             val res = api.pushAccounts(body)
             if (res is AttendanceSyncApi.PushResult.Ok) {
-                accountsAgreed = AttendanceSyncStore.AccountsAgreed(
-                    clientUpdatedAt = res.clampedTimestamps[userId]
-                        ?: batch.accountsClientUpdatedAt
-                        ?: at.toEpochMilli(),
-                    fingerprint = batch.accountsFingerprint.orEmpty(),
-                )
+                val returnedAt = res.clampedTimestamps[userId]
+                val currentFp = settings.current.toRow(userId, 0L).fingerprint()
+                if ((returnedAt == null || returnedAt <= sentAt) && currentFp == batch.accountsFingerprint) {
+                    accountsAgreed = AttendanceSyncStore.AccountsAgreed(
+                        clientUpdatedAt = AttendanceSyncPolicy.resolvedPushedTimestamp(sentAt, returnedAt),
+                        fingerprint = batch.accountsFingerprint.orEmpty(),
+                    )
+                }
             }
         }
         Log.d(

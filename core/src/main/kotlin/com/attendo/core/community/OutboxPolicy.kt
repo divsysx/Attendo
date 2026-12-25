@@ -62,7 +62,15 @@ object OutboxPolicy {
      * Next recheck instant for a row paused by `identity_frozen`. Never capped by
      * [MAX_ATTEMPTS] so a 24h transfer freeze does not permanently fail queued reports.
      */
-    fun nextFrozenCheckAt(now: Instant): Instant = now.plus(FROZEN_CHECK_DELAY)
+    fun nextFrozenCheckAt(
+        frozenAt: Instant,
+        lastFailureAt: Instant? = null,
+        now: Instant? = null,
+    ): Instant {
+        val latest = if (lastFailureAt != null && lastFailureAt.isAfter(frozenAt)) lastFailureAt else frozenAt
+        val anchor = if (now != null && latest.isAfter(now)) now else latest
+        return anchor.plus(FROZEN_CHECK_DELAY)
+    }
 
     /**
      * True when a queued outbox submission has gone stale while offline and must be marked
