@@ -104,6 +104,43 @@ class AttendanceSyncStore(
 
     suspend fun stampSync(userId: String, at: Instant) = syncDao.stampSync(userId, at)
 
+    /**
+     * Resets all cloud-sync metadata after the server-side `delete_my_cloud_data()` RPC
+     * succeeds, keeping every local semester, course, pattern, and session intact on the phone
+     * while clearing cloud IDs, dirty flags, cursors, tombstones, and ownership so nothing is
+     * accidentally re-uploaded.
+     */
+    suspend fun resetCloudSyncMetadata(userId: String) = database.withTransaction {
+        // Keep attendance_sync_owner intact so another account signing in later cannot
+        // silently claim and upload this phone's local rows (enforced by AttendanceOwnershipContractTest).
+        syncDao.deleteState(userId)
+        syncDao.clearTombstones()
+        val semesters = database.semesterDao().all()
+        semesters.forEach {
+            database.semesterDao().update(
+                it.copy(cloudId = null, clientUpdatedAt = null, deletedAt = null, dirty = false),
+            )
+        }
+        val courses = database.courseDao().all()
+        courses.forEach {
+            database.courseDao().update(
+                it.copy(cloudId = null, clientUpdatedAt = null, deletedAt = null, dirty = false),
+            )
+        }
+        val patterns = database.patternDao().all()
+        if (patterns.isNotEmpty()) {
+            database.patternDao().updateAll(
+                patterns.map { it.copy(cloudId = null, clientUpdatedAt = null, deletedAt = null, dirty = false) },
+            )
+        }
+        val sessions = database.sessionDao().all()
+        if (sessions.isNotEmpty()) {
+            database.sessionDao().updateAll(
+                sessions.map { it.copy(cloudId = null, clientUpdatedAt = null, deletedAt = null, dirty = false) },
+            )
+        }
+    }
+
     /** The cloud ids of rows this device has deleted, which the pull path asks about. */
     suspend fun tombstonedIds(table: SyncTable): Set<String> =
         syncDao.tombstonedIds(table.wireName).toSet()

@@ -23,6 +23,8 @@ data class Course(
     val archived: Boolean = false,
     /** The semester this course is taught in, or null on an install that has none yet. */
     val semesterId: Long? = null,
+    /** Optional manually entered instructor name; overrides timetable lookup when set. */
+    val instructor: String? = null,
 ) {
     init {
         require(name.isNotBlank()) { "course name must not be blank" }

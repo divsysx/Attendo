@@ -17,6 +17,8 @@ export function TriagePage() {
     [sessionModels, nowParts],
   );
 
+  const daysCount = useMemo(() => new Set(queue.map((s) => s.date)).size, [queue]);
+
   const [index, setIndex] = useState(0);
   const clampedIndex = queue.length === 0 ? 0 : Math.min(index, queue.length - 1);
   const current = queue[clampedIndex] ?? null;
@@ -119,10 +121,11 @@ export function TriagePage() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-[var(--ink-primary)]">
-            Backlog triage
+            Review past classes
           </h1>
           <p className="tabular-nums text-xs text-[var(--ink-muted)]">
-            {clampedIndex + 1} of {queue.length} · {formatShortDate(current.date)}
+            {daysCount} {daysCount === 1 ? 'day' : 'days'} to review · {clampedIndex + 1} of{' '}
+            {queue.length} · {formatShortDate(current.date)}
           </p>
         </div>
         <button

@@ -8,7 +8,7 @@ import { DashboardPage } from './ui/pages/DashboardPage';
 import { TimetablePage } from './ui/pages/TimetablePage';
 import { DayReviewPage } from './ui/pages/DayReviewPage';
 import { TriagePage } from './ui/pages/TriagePage';
-import { CourseDetailPage, CoursesPage } from './ui/pages/CoursesAndDetailPages';
+import { CourseDetailPage, CourseEditorPage, CoursesPage } from './ui/pages/CoursesAndDetailPages';
 import { SeedPage } from './ui/pages/SeedPage';
 import { CommunityPage, RoomsPage } from './ui/pages/RoomsAndCommunityPages';
 import {
@@ -95,7 +95,7 @@ export function AttendoRoutes() {
         path="/courses/:id/edit"
         element={
           <ProtectedShell>
-            <CourseDetailPage />
+            <CourseEditorPage />
           </ProtectedShell>
         }
       />

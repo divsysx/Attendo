@@ -7,3 +7,4 @@ export * from './glossary';
 export * from './sectionSeeder';
 export * from './timetableMigration';
 export * from './rolloverDecision';
+export * from './instructorResolver';

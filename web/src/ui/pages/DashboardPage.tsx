@@ -1,16 +1,19 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowRight, CalendarDays, Download, Inbox, Sparkles } from 'lucide-react';
+import { ArrowRight, CalendarDays, CheckCheck, Download, Inbox, Sparkles } from 'lucide-react';
 import {
+  AttendanceCsv,
   AttendanceEngine,
   Percent,
   TimeGrid,
+  UnitMask,
 } from '../../core';
 import { useApp } from '../AppContext';
 import {
   GroupedSurface,
   TargetMarginGauge,
   downloadTextFile,
+  formatAdviceLine,
   formatShortDate,
 } from '../components/Primitives';
 import { OnboardingGrid } from './LoginAndCallback';
@@ -35,9 +38,11 @@ export function DashboardPage() {
     showPostTermCsvDialog,
     dismissPostTermCsvDialog,
     services,
+    reload,
     showToast,
   } = useApp();
   const navigate = useNavigate();
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   const overallTarget = useMemo(
     () => Percent.ofBasisPoints(settings.overallTargetBp),
@@ -82,6 +87,10 @@ export function DashboardPage() {
     [sessionModels, nowParts],
   );
 
+  const backlogDaysCount = useMemo(() => {
+    return new Set(backlogSessions.map((s) => s.date)).size;
+  }, [backlogSessions]);
+
   const todaySessions = useMemo(
     () =>
       sessionModels
@@ -90,11 +99,27 @@ export function DashboardPage() {
     [sessionModels, today],
   );
 
+  const todayScheduled = useMemo(
+    () => todaySessions.filter((s) => s.status === 'SCHEDULED'),
+    [todaySessions],
+  );
+
+  const scopeLabel = useMemo(() => {
+    if (settings.attendanceBasis === 'PERSONAL' && settings.joinedOn) {
+      return `Counting from ${formatShortDate(settings.joinedOn)}`;
+    }
+    if (isPostTerm) {
+      return `Term ended ${formatShortDate(effectiveTermEnd)}`;
+    }
+    return null;
+  }, [settings.attendanceBasis, settings.joinedOn, isPostTerm, effectiveTermEnd]);
+
   const courseRows = useMemo(() => {
     return courseModels.map((course) => {
       const cSessions = sessionModels.filter((s) => s.courseId === course.id);
       const cPatterns = patternModels.filter((p) => p.courseId === course.id);
       const tally = AttendanceEngine.tallyOf(attendanceWindow.filter(cSessions));
+      const awaitingCount = cSessions.filter((s) => s.isBacklogEligibleOn(nowParts)).length;
       const remaining = AttendanceEngine.remainingScheduledUnits({
         patterns: cPatterns,
         sessions: cSessions,
@@ -111,11 +136,15 @@ export function DashboardPage() {
         effectiveTermEnd,
       );
       const pct = tally.percent;
+      const fillPct =
+        tally.unitsHeld > 0
+          ? Math.min(100, Math.max(0, (tally.unitsAttended / tally.unitsHeld) * 100))
+          : 0;
       const isMet =
         tally.unitsHeld > 0 &&
         BigInt(tally.unitsAttended) * 10_000n >=
           BigInt(course.targetPercent.basisPoints) * BigInt(tally.unitsHeld);
-      return { course, tally, advice, pct, isMet };
+      return { course, tally, advice, pct, fillPct, isMet, awaitingCount };
     });
   }, [
     courseModels,
@@ -125,6 +154,7 @@ export function DashboardPage() {
     calendar,
     activeSemesterModel,
     today,
+    nowParts,
     effectiveTermEnd,
   ]);
 
@@ -139,11 +169,54 @@ export function DashboardPage() {
       window: attendanceWindow,
     });
     downloadTextFile(
-      `attendo-${activeSemester?.year ?? 'term'}-${activeSemester?.type ?? 'semester'}.csv`,
+      AttendanceCsv.suggestedFileName(today),
       csv,
       'text/csv;charset=utf-8',
     );
     showToast('Semester attendance CSV exported');
+  }
+
+  async function handleMarkTodayPresent() {
+    if (todayScheduled.length === 0 || bulkBusy) return;
+    setBulkBusy(true);
+    try {
+      for (const s of todayScheduled) {
+        await services.repo.approveSession(s.id, UnitMask.allPresent(s.unitsPlanned).bits);
+      }
+      await reload();
+      showToast(`Marked ${todayScheduled.length} classes present`);
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  async function handleBacklogBulk(action: 'absent' | 'cancel') {
+    if (backlogSessions.length === 0 || bulkBusy) return;
+    setBulkBusy(true);
+    try {
+      const ids = backlogSessions.map((s) => s.id);
+      for (const s of backlogSessions) {
+        if (action === 'absent') {
+          await services.repo.markSessionAbsent(s.id);
+        } else {
+          await services.repo.cancelSession(s.id, 'FACULTY_CANCELLED', null);
+        }
+      }
+      await reload();
+      showToast(
+        action === 'absent'
+          ? `Marked ${ids.length} past classes absent`
+          : `Cancelled ${ids.length} past classes`,
+        async () => {
+          for (const id of ids) {
+            await services.repo.reopenSession(id);
+          }
+          await reload();
+        },
+      );
+    } finally {
+      setBulkBusy(false);
+    }
   }
 
   if (loadingData) {
@@ -158,8 +231,32 @@ export function DashboardPage() {
     return <OnboardingGrid />;
   }
 
+  const greeting = settings.displayName?.trim()
+    ? `Hi, ${settings.displayName.trim()}`
+    : 'Attendance';
+  const subtitleParts = [
+    formatShortDate(today),
+    activeSemesterModel ? activeSemesterModel.label : null,
+    settings.section ? settings.section : null,
+  ].filter(Boolean);
+
   return (
     <div className="space-y-5">
+      {/* Greeting & context header */}
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight text-[var(--ink-primary)]">
+            {greeting}
+          </h1>
+          <p className="text-xs text-[var(--ink-muted)]">{subtitleParts.join(' · ')}</p>
+        </div>
+        {scopeLabel && (
+          <span className="rounded-md bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ink-muted)] border border-[var(--border-hairline)]">
+            {scopeLabel}
+          </span>
+        )}
+      </div>
+
       {/* One-time OTA Timetable updated banner */}
       {otaNotice && (
         <div
@@ -207,7 +304,7 @@ export function DashboardPage() {
 
       {/* Focused 2-pane Desktop split */}
       <div className="grid gap-5 lg:grid-cols-[1fr_340px] lg:items-start">
-        {/* Primary left pane: Overall gauge + Courses ledger */}
+        {/* Primary left pane: Overall gauge + Courses */}
         <div className="space-y-5">
           <GroupedSurface className="p-5">
             <TargetMarginGauge
@@ -231,48 +328,83 @@ export function DashboardPage() {
             }
           >
             <ul className="divide-y divide-[var(--border-hairline)]">
-              {courseRows.map(({ course, tally, pct, isMet }) => (
-                <li key={course.id}>
-                  <Link
-                    to={`/courses/${course.id}`}
-                    className="flex min-h-[56px] items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-[var(--bg-surface-interactive)]"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-medium text-[var(--ink-primary)]">
-                        {course.code}{' '}
-                        <span className="font-normal text-[var(--ink-muted)]">
-                          · {course.name}
-                        </span>
-                      </p>
-                      <p className="tabular-nums mt-0.5 text-xs text-[var(--ink-muted)]">
-                        {tally.unitsAttended}/{tally.unitsHeld}h · Target{' '}
-                        {course.targetPercent.format(0)}%
-                      </p>
-                    </div>
-                    <span
-                      className="tabular-nums w-[64px] shrink-0 text-right text-sm font-semibold"
-                      style={{
-                        color:
-                          tally.unitsHeld === 0
-                            ? 'var(--ink-muted)'
-                            : isMet
-                              ? 'var(--band-full-text)'
-                              : 'var(--band-absent-text)',
-                      }}
+              {courseRows.map(({ course, tally, advice, pct, fillPct, isMet, awaitingCount }) => {
+                const targetMarker = Math.min(100, Math.max(0, course.targetPercent.basisPoints / 100));
+                const barColor =
+                  tally.unitsHeld === 0
+                    ? 'var(--border-strong)'
+                    : isMet
+                      ? 'var(--band-full-text)'
+                      : 'var(--band-absent-text)';
+
+                return (
+                  <li key={course.id}>
+                    <Link
+                      to={`/courses/${course.id}`}
+                      className="block px-4 py-3.5 transition-colors hover:bg-[var(--bg-surface-interactive)]"
                     >
-                      {pct ? `${pct.format(2)}%` : '—'}
-                    </span>
-                  </Link>
-                </li>
-              ))}
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="truncate text-sm font-medium text-[var(--ink-primary)]">
+                              {course.code}{' '}
+                              <span className="font-normal text-[var(--ink-muted)]">
+                                · {course.name}
+                              </span>
+                            </p>
+                            {awaitingCount > 0 && (
+                              <span className="band-awaiting tabular-nums rounded px-1.5 py-0.5 text-[10px] font-medium">
+                                {awaitingCount} to review
+                              </span>
+                            )}
+                          </div>
+                          <p className="tabular-nums mt-0.5 text-xs text-[var(--ink-muted)]">
+                            {tally.unitsAttended}/{tally.unitsHeld}h · Target{' '}
+                            {course.targetPercent.format(2)}%
+                          </p>
+                        </div>
+                        <span
+                          className="tabular-nums w-[68px] shrink-0 text-right text-sm font-semibold"
+                          style={{
+                            color:
+                              tally.unitsHeld === 0
+                                ? 'var(--ink-muted)'
+                                : isMet
+                                  ? 'var(--band-full-text)'
+                                  : 'var(--band-absent-text)',
+                          }}
+                        >
+                          {pct ? `${pct.format(2)}%` : '—'}
+                        </span>
+                      </div>
+
+                      <div className="relative mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-surface-subtle)]">
+                        <div
+                          className="h-full rounded-full"
+                          style={{ width: `${fillPct}%`, backgroundColor: barColor }}
+                        />
+                        <div
+                          aria-hidden="true"
+                          className="absolute top-0 bottom-0 w-0.5 bg-[var(--ink-primary)] opacity-60"
+                          style={{ left: `${targetMarker}%` }}
+                        />
+                      </div>
+
+                      <p className="mt-1.5 text-[11px] text-[var(--ink-muted)]">
+                        {formatAdviceLine(advice, course.targetPercent)}
+                      </p>
+                    </Link>
+                  </li>
+                );
+              })}
             </ul>
           </GroupedSurface>
         </div>
 
-        {/* Right pane: Backlog triage + Today card */}
+        {/* Right pane: Backlog review + Today card */}
         <div className="space-y-5">
           {backlogSessions.length > 0 && (
-            <GroupedSurface className="p-4">
+            <GroupedSurface className="space-y-3 p-4">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-start gap-2.5">
                   <Inbox
@@ -281,11 +413,11 @@ export function DashboardPage() {
                   />
                   <div>
                     <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
-                      Backlog review
+                      {backlogDaysCount} {backlogDaysCount === 1 ? 'day' : 'days'} to review
                     </h2>
                     <p className="tabular-nums mt-0.5 text-xs text-[var(--ink-muted)]">
                       {backlogSessions.length} unreviewed{' '}
-                      {backlogSessions.length === 1 ? 'session' : 'sessions'} waiting
+                      {backlogSessions.length === 1 ? 'class' : 'classes'} waiting
                     </p>
                   </div>
                 </div>
@@ -294,8 +426,27 @@ export function DashboardPage() {
                   onClick={() => navigate('/triage')}
                   className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-[var(--accent-primary)] px-3 text-xs font-semibold text-[var(--accent-on-primary)]"
                 >
-                  Triage
+                  Review
                   <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2 border-t border-[var(--border-hairline)] pt-2.5">
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={() => void handleBacklogBulk('absent')}
+                  className="min-h-[34px] flex-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-surface-interactive)] disabled:opacity-50"
+                >
+                  Mark all missed
+                </button>
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={() => void handleBacklogBulk('cancel')}
+                  className="min-h-[34px] flex-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-surface-interactive)] disabled:opacity-50"
+                >
+                  Cancel all
                 </button>
               </div>
             </GroupedSurface>
@@ -339,36 +490,55 @@ export function DashboardPage() {
                   No classes scheduled for today.
                 </p>
               ) : (
-                <ul className="divide-y divide-[var(--border-hairline)]">
-                  {todaySessions.map((s) => {
-                    const c = courseById.get(s.courseId);
-                    return (
-                      <li key={s.id}>
-                        <Link
-                          to={`/day/${today}`}
-                          className="flex items-center justify-between gap-3 px-4 py-3 text-xs hover:bg-[var(--bg-surface-interactive)]"
-                        >
-                          <div className="min-w-0">
-                            <p className="truncate font-medium text-[var(--ink-primary)]">
-                              {c ? c.code : `Course #${s.courseId}`}
-                            </p>
-                            <p className="tabular-nums text-[var(--ink-muted)]">
-                              {TimeGrid.rangeLabel(s.startHour, s.unitsPlanned)}
-                              {s.room ? ` · ${s.room}` : ''}
-                            </p>
-                          </div>
-                          <span className="shrink-0 text-[11px] text-[var(--ink-muted)]">
-                            {s.status === 'SCHEDULED'
-                              ? 'Review'
-                              : s.status === 'CANCELLED'
-                                ? 'Cancelled'
-                                : `${s.unitsAttended}/${s.unitsPlanned}h`}
-                          </span>
-                        </Link>
-                      </li>
-                    );
-                  })}
-                </ul>
+                <>
+                  {todayScheduled.length > 0 ? (
+                    <div className="border-b border-[var(--border-hairline)] px-4 py-2.5">
+                      <button
+                        type="button"
+                        disabled={bulkBusy}
+                        onClick={() => void handleMarkTodayPresent()}
+                        className="inline-flex min-h-[36px] w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3 text-xs font-semibold text-[var(--accent-on-primary)] disabled:opacity-60"
+                      >
+                        <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                        Mark all present ({todayScheduled.length})
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="border-b border-[var(--border-hairline)] px-4 py-2 text-xs text-[var(--band-full-text)]">
+                      All caught up for today
+                    </p>
+                  )}
+                  <ul className="divide-y divide-[var(--border-hairline)]">
+                    {todaySessions.map((s) => {
+                      const c = courseById.get(s.courseId);
+                      return (
+                        <li key={s.id}>
+                          <Link
+                            to={`/day/${today}`}
+                            className="flex items-center justify-between gap-3 px-4 py-3 text-xs hover:bg-[var(--bg-surface-interactive)]"
+                          >
+                            <div className="min-w-0">
+                              <p className="truncate font-medium text-[var(--ink-primary)]">
+                                {c ? c.code : `Course #${s.courseId}`}
+                              </p>
+                              <p className="tabular-nums text-[var(--ink-muted)]">
+                                {TimeGrid.rangeLabel(s.startHour, s.unitsPlanned)}
+                                {s.room ? ` · ${s.room}` : ''}
+                              </p>
+                            </div>
+                            <span className="shrink-0 text-[11px] text-[var(--ink-muted)]">
+                              {s.status === 'SCHEDULED'
+                                ? 'Review'
+                                : s.status === 'CANCELLED'
+                                  ? 'Cancelled'
+                                  : `${s.unitsAttended}/${s.unitsPlanned}h`}
+                            </span>
+                          </Link>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </>
               )}
             </GroupedSurface>
           )}

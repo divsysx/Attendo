@@ -36,6 +36,7 @@ export interface CourseInit {
   id?: number;
   name: string;
   code: string;
+  instructor?: string | null;
   targetPercent?: Percent;
   colorArgb?: number;
   archived?: boolean;
@@ -46,6 +47,7 @@ export class Course {
   readonly id: number;
   readonly name: string;
   readonly code: string;
+  readonly instructor: string | null;
   readonly targetPercent: Percent;
   readonly colorArgb: number;
   readonly archived: boolean;
@@ -61,6 +63,8 @@ export class Course {
     this.id = init.id ?? 0;
     this.name = init.name;
     this.code = init.code;
+    const rawInstr = init.instructor?.trim() ?? '';
+    this.instructor = rawInstr.length > 0 ? rawInstr.slice(0, 120) : null;
     this.targetPercent = init.targetPercent ?? Percent.DEFAULT_TARGET;
     this.colorArgb = init.colorArgb ?? 0;
     this.archived = init.archived ?? false;
@@ -80,6 +84,7 @@ export class Course {
       id: overrides.id ?? this.id,
       name: overrides.name ?? this.name,
       code: overrides.code ?? this.code,
+      instructor: overrides.instructor !== undefined ? overrides.instructor : this.instructor,
       targetPercent: overrides.targetPercent ?? this.targetPercent,
       colorArgb: overrides.colorArgb ?? this.colorArgb,
       archived: overrides.archived ?? this.archived,

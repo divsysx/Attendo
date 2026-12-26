@@ -27,10 +27,30 @@ export function buildSupabaseClientOptions(): SupabaseClientOptions<'public'> {
       ? {
           lock: async <R>(
             name: string,
-            _acquireTimeout: number,
+            acquireTimeout: number,
             fn: () => Promise<R>,
           ): Promise<R> => {
-            return navigator.locks.request(name, async () => fn());
+            const timeoutMs = acquireTimeout > 0 ? acquireTimeout : 10_000;
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), timeoutMs);
+            try {
+              return await navigator.locks.request(
+                name,
+                { signal: controller.signal },
+                async () => {
+                  clearTimeout(timer);
+                  return fn();
+                },
+              );
+            } catch (err) {
+              clearTimeout(timer);
+              // On suspended Safari/iOS PWA tabs, a stale lock can abort the request;
+              // fall back to running `fn` directly rather than deadlocking auth/sync.
+              if (err instanceof DOMException && err.name === 'AbortError') {
+                return fn();
+              }
+              throw err;
+            }
           },
         }
       : {}),

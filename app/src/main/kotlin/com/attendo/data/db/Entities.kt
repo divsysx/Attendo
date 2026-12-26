@@ -41,6 +41,8 @@ data class CourseEntity(
     val targetBasisPoints: Int,
     val colorArgb: Int,
     val archived: Boolean,
+    /** Optional manually entered instructor name. */
+    val instructor: String? = null,
     /**
      * The semester this course belongs to, or null on a row written before semesters existed.
      *
@@ -210,6 +212,7 @@ fun CourseEntity.toModel(): Course = Course(
     colorArgb = colorArgb,
     archived = archived,
     semesterId = semesterId,
+    instructor = instructor,
 )
 
 fun Course.toEntity(): CourseEntity = CourseEntity(
@@ -220,6 +223,7 @@ fun Course.toEntity(): CourseEntity = CourseEntity(
     colorArgb = colorArgb,
     archived = archived,
     semesterId = semesterId,
+    instructor = instructor?.trim()?.ifEmpty { null }?.take(120),
 )
 
 fun SemesterEntity.toModel(): Semester = Semester(

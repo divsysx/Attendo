@@ -76,6 +76,7 @@ data class CourseEditorUiState(
     val isNew: Boolean = true,
     val name: String = "",
     val code: String = "",
+    val instructor: String = "",
     val target: Percent = Percent.DEFAULT_TARGET,
     val archived: Boolean = false,
     val slots: List<SlotDraft> = emptyList(),
@@ -125,6 +126,7 @@ class CourseEditorViewModel(
                             edits.value = Edits(
                                 name = course.name,
                                 code = course.code,
+                                instructor = course.instructor.orEmpty(),
                                 target = course.targetPercent,
                                 archived = course.archived,
                             )
@@ -158,6 +160,7 @@ class CourseEditorViewModel(
             isNew = isNew,
             name = current.name,
             code = current.code,
+            instructor = current.instructor,
             target = current.target,
             archived = current.archived,
             slots = slots.sortedWith(compareBy({ it.dayOfWeek }, { it.startHour })),
@@ -170,6 +173,8 @@ class CourseEditorViewModel(
     fun setName(value: String) = edits.update { it.copy(name = value) }
 
     fun setCode(value: String) = edits.update { it.copy(code = value) }
+
+    fun setInstructor(value: String) = edits.update { it.copy(instructor = value.take(120)) }
 
     fun setTarget(value: Percent) = edits.update { it.copy(target = value) }
 
@@ -198,6 +203,7 @@ class CourseEditorViewModel(
                     existing.copy(
                         name = current.name.trim(),
                         code = current.code.trim(),
+                        instructor = current.instructor.trim().ifEmpty { null }?.take(120),
                         targetPercent = current.target,
                         archived = current.archived,
                     ),
@@ -306,6 +312,7 @@ class CourseEditorViewModel(
         id = id,
         name = name.trim(),
         code = code.trim(),
+        instructor = instructor.trim().ifEmpty { null }?.take(120),
         targetPercent = target,
         archived = archived,
     )
@@ -355,6 +362,7 @@ class CourseEditorViewModel(
     private data class Edits(
         val name: String = "",
         val code: String = "",
+        val instructor: String = "",
         val target: Percent = Percent.DEFAULT_TARGET,
         val archived: Boolean = false,
     )

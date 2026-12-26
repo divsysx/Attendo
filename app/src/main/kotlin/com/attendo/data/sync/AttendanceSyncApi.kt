@@ -8,6 +8,7 @@ import io.github.jan.supabase.exceptions.RestException
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.query.Columns
 import io.github.jan.supabase.postgrest.query.Order
+import io.github.jan.supabase.postgrest.rpc
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.ListSerializer
@@ -86,6 +87,44 @@ class AttendanceSyncApi(private val client: CommunityClient) {
 
     /** The accounts row is a singleton per account and has no [SyncTable] of its own. */
     suspend fun pushAccounts(row: JsonObject): PushResult = push(ACCOUNTS, listOf(row))
+
+    /**
+     * Invokes `attendance.delete_my_cloud_data()` to hard-delete ONLY the linked user's rows
+     * across `attendance.{sessions,patterns,courses,semesters,accounts}`.
+     */
+    @OptIn(io.github.jan.supabase.annotations.SupabaseExperimental::class)
+    suspend fun deleteMyCloudData(): PushResult {
+        Log.d(TAG, "operation: delete_my_cloud_data, schema: $SCHEMA, request started, ${authDiagnostic()}")
+        return runCatching {
+            postgrest.rpc(function = "delete_my_cloud_data") {
+                headers["Content-Profile"] = SCHEMA
+                headers["Accept-Profile"] = SCHEMA
+            }
+            Log.d(TAG, "operation: delete_my_cloud_data, schema: $SCHEMA, HTTP status: 2xx -> PushResult.Ok")
+            PushResult.Ok()
+        }.recoverCatching { error ->
+            if (error is RestException) {
+                val code = refusalCode(error.message)
+                Log.e(
+                    TAG,
+                    "operation: delete_my_cloud_data, schema: $SCHEMA, ${failureDiagnostic(error)}, " +
+                        "${authDiagnostic()} -> PushResult.Refused(code: $code)",
+                    error
+                )
+                PushResult.Refused(code)
+            } else {
+                throw error
+            }
+        }.getOrElse { error ->
+            Log.e(
+                TAG,
+                "operation: delete_my_cloud_data, schema: $SCHEMA, ${failureDiagnostic(error)}, " +
+                    "${authDiagnostic()} -> PushResult.Unreachable",
+                error
+            )
+            PushResult.Unreachable
+        }
+    }
 
     private suspend fun push(table: String, rows: List<JsonObject>): PushResult {
         if (rows.isEmpty()) return PushResult.Ok()

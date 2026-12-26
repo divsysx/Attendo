@@ -165,6 +165,8 @@ internal data class WireCourse(
     val archived: Boolean = false,
     /** The semester it is taught in. Absent in a file written before version 2. */
     val semesterRef: String? = null,
+    /** Optional manually entered instructor name. Absent in older backups. */
+    val instructor: String? = null,
 )
 
 @Serializable

@@ -913,6 +913,26 @@ class AttendanceSyncEngine(
         return accepted.isNotEmpty() || acceptedTombstones.isNotEmpty() || accountsAgreed != null
     }
 
+    /**
+     * Erases ONLY the linked user's server-side attendance rows via
+     * `attendance.delete_my_cloud_data()` and resets local sync metadata so the phone does
+     * not immediately re-upload the deleted data. Local attendance rows stay intact.
+     */
+    suspend fun deleteMyCloudData(): DeleteCloudDataResult {
+        val currentApi = api ?: return DeleteCloudDataResult.NotLinked
+        val account = accountState.value as? AccountState.Linked ?: return DeleteCloudDataResult.NotLinked
+        return passGate.withLock {
+            when (currentApi.deleteMyCloudData()) {
+                is AttendanceSyncApi.PushResult.Ok -> {
+                    store.resetCloudSyncMetadata(account.uid)
+                    DeleteCloudDataResult.Cleared
+                }
+                is AttendanceSyncApi.PushResult.Refused -> DeleteCloudDataResult.Refused
+                AttendanceSyncApi.PushResult.Unreachable -> DeleteCloudDataResult.Unreachable
+            }
+        }
+    }
+
     private companion object {
         private const val TAG = "AttendanceSyncDiag"
 
@@ -971,4 +991,12 @@ sealed interface SyncPassResult {
 
     /** A pull could not reach the server. Network / 5xx, not deletion. */
     data object Unreachable : SyncPassResult
+}
+
+/** Result of erasing server-side attendance data via `attendance.delete_my_cloud_data()`. */
+sealed interface DeleteCloudDataResult {
+    data object Cleared : DeleteCloudDataResult
+    data object NotLinked : DeleteCloudDataResult
+    data object Refused : DeleteCloudDataResult
+    data object Unreachable : DeleteCloudDataResult
 }

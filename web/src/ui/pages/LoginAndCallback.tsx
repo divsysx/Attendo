@@ -1,18 +1,18 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { CalendarPlus, KeyRound, RefreshCw, Smartphone, Upload } from 'lucide-react';
-import { BackupCodec } from '../../core';
+import { BackupCodec, type BackupSnapshot } from '../../core';
 import { useApp } from '../AppContext';
-import { GroupedSurface } from '../components/Primitives';
+import { AttendoMark, GroupedSurface, downloadTextFile } from '../components/Primitives';
 
 export function LoginPage() {
-  const { services, auth } = useApp();
+  const { services, auth, today, showToast } = useApp();
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (auth.status === 'authenticated') {
+    if (auth.status === 'authenticated' || auth.status === 'owner_mismatch') {
       navigate('/', { replace: true });
     }
   }, [auth.status, navigate]);
@@ -20,15 +20,60 @@ export function LoginPage() {
   return (
     <main className="pt-safe pb-safe flex min-h-dvh-safe items-center justify-center bg-[var(--bg-canvas)] p-4">
       <div className="w-full max-w-md rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-7">
-        <p className="text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
-          Attendo Web
-        </p>
-        <h1 className="mt-1.5 text-2xl font-semibold tracking-tight text-[var(--ink-primary)]">
-          Attendance ledger
-        </h1>
-        <p className="mt-2 text-sm leading-relaxed text-[var(--ink-muted)]">
+        <div className="flex items-center gap-3">
+          <AttendoMark size={44} />
+          <div>
+            <h1 className="text-2xl font-semibold tracking-tight text-[var(--ink-primary)]">
+              Attendo
+            </h1>
+            <p className="text-xs text-[var(--ink-muted)]">Attendance, synced across devices</p>
+          </div>
+        </div>
+
+        <p className="mt-4 text-sm leading-relaxed text-[var(--ink-muted)]">
           Sign in with GitHub to sync your attendance across Android and Web.
         </p>
+
+        {auth.status === 'account_gone' && (
+          <div
+            role="alert"
+            className="mt-4 space-y-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5 text-xs"
+          >
+            <p className="font-semibold text-[var(--ink-primary)]">
+              Your previous account was removed
+            </p>
+            <p className="text-[var(--ink-muted)]">
+              Export a backup of any local data on this browser, or clear it before signing in
+              again.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  const json = await services.backupService.exportBackupJson();
+                  downloadTextFile(
+                    BackupCodec.suggestedFileName(today),
+                    json,
+                    'application/json;charset=utf-8',
+                  );
+                  showToast('Backup exported');
+                }}
+                className="min-h-[36px] rounded-lg border border-[var(--border-hairline)] px-3 text-xs font-medium text-[var(--ink-primary)]"
+              >
+                Export backup (JSON)
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await services.authStore.signOut();
+                }}
+                className="min-h-[36px] rounded-lg bg-[var(--accent-primary)] px-3 text-xs font-semibold text-[var(--accent-on-primary)]"
+              >
+                Clear browser data
+              </button>
+            </div>
+          </div>
+        )}
 
         {error && (
           <p
@@ -58,8 +103,8 @@ export function LoginPage() {
         </button>
 
         <p className="mt-5 border-t border-[var(--border-hairline)] pt-4 text-xs leading-relaxed text-[var(--ink-muted)]">
-          Privacy note: GitHub is used only as an authentication key. Your GitHub username, email,
-          avatar, and profile details are never stored or displayed.
+          GitHub is used only to identify your account. Your GitHub username, email, avatar, and
+          profile details are never stored or displayed.
         </p>
       </div>
     </main>
@@ -72,7 +117,7 @@ export function AuthCallbackPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (auth.status === 'authenticated') {
+    if (auth.status === 'authenticated' || auth.status === 'owner_mismatch') {
       navigate('/', { replace: true });
     }
   }, [auth.status, navigate]);
@@ -126,32 +171,45 @@ export function OnboardingGrid() {
   const { services, auth, reload, syncNow, showToast } = useApp();
   const navigate = useNavigate();
   const [rawJson, setRawJson] = useState<string | null>(null);
+  const [decodedSnapshot, setDecodedSnapshot] = useState<BackupSnapshot | null>(null);
   const [preview, setPreview] = useState<{
     courseCount: number;
     sessionCount: number;
     patternCount: number;
   } | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
+  const [restoring, setRestoring] = useState(false);
   const [checkingSync, setCheckingSync] = useState(false);
 
   async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
+    // Reset input value so picking the same file again triggers onChange.
+    e.target.value = '';
     if (!file) return;
     setImportError(null);
-    const text = await file.text();
-    const res = await BackupCodec.decode(text);
-    if (!res.ok) {
+    try {
+      const text = await file.text();
+      const res = await BackupCodec.decode(text);
+      if (!res.ok) {
+        setPreview(null);
+        setRawJson(null);
+        setDecodedSnapshot(null);
+        setImportError(res.problems.map((p) => p.message).join(' '));
+        return;
+      }
+      setRawJson(text);
+      setDecodedSnapshot(res.backup.snapshot);
+      setPreview({
+        courseCount: res.backup.snapshot.courses.length,
+        sessionCount: res.backup.snapshot.sessions.length,
+        patternCount: res.backup.snapshot.patterns.length,
+      });
+    } catch (err) {
       setPreview(null);
       setRawJson(null);
-      setImportError(res.problems.map((p) => p.message).join(' '));
-      return;
+      setDecodedSnapshot(null);
+      setImportError(err instanceof Error ? err.message : 'Could not read backup file.');
     }
-    setRawJson(text);
-    setPreview({
-      courseCount: res.backup.snapshot.courses.length,
-      sessionCount: res.backup.snapshot.sessions.length,
-      patternCount: res.backup.snapshot.patterns.length,
-    });
   }
 
   return (
@@ -178,13 +236,21 @@ export function OnboardingGrid() {
               checking.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => navigate('/seed')}
-            className="mt-5 min-h-[44px] w-full rounded-lg bg-[var(--accent-primary)] px-4 text-sm font-semibold text-[var(--accent-on-primary)]"
-          >
-            Add from timetable
-          </button>
+          <div className="mt-5 space-y-2">
+            <button
+              type="button"
+              onClick={() => navigate('/seed')}
+              className="min-h-[44px] w-full rounded-lg bg-[var(--accent-primary)] px-4 text-sm font-semibold text-[var(--accent-on-primary)]"
+            >
+              Add from timetable
+            </button>
+            <Link
+              to="/courses"
+              className="block text-center text-xs font-medium text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+            >
+              Or add a course by hand
+            </Link>
+          </div>
         </GroupedSurface>
 
         {/* Path B: Import Android .json backup */}
@@ -228,20 +294,39 @@ export function OnboardingGrid() {
                 </p>
                 <button
                   type="button"
+                  disabled={restoring}
                   onClick={async () => {
-                    const res = await services.backupService.importBackupJson(rawJson, {
-                      ownerUserId: auth.userId ?? undefined,
-                    });
-                    if (res.ok) {
-                      await reload();
-                      showToast(`Restored ${res.coursesCount} courses`);
-                    } else {
-                      setImportError(res.problems.map((p) => p.message).join(' '));
+                    setRestoring(true);
+                    setImportError(null);
+                    try {
+                      const res = await services.backupService.importBackupJson(rawJson, {
+                        ownerUserId: auth.userId ?? undefined,
+                        predecodedSnapshot: decodedSnapshot ?? undefined,
+                        beforeReplace: async () => {
+                          await services.syncEngine?.stopAndDrain();
+                        },
+                        afterReplace: () => {
+                          services.syncEngine?.resume();
+                        },
+                      });
+                      if (res.ok) {
+                        await reload();
+                        showToast(`Restored ${res.coursesCount} courses`);
+                      } else {
+                        setImportError(res.problems.map((p) => p.message).join(' '));
+                      }
+                    } catch (err) {
+                      services.syncEngine?.resume();
+                      setImportError(
+                        err instanceof Error ? err.message : 'Restore failed. Please try again.',
+                      );
+                    } finally {
+                      setRestoring(false);
                     }
                   }}
-                  className="mt-2.5 min-h-[40px] w-full rounded-lg bg-[var(--accent-primary)] px-3 text-xs font-semibold text-[var(--accent-on-primary)]"
+                  className="mt-2.5 min-h-[40px] w-full rounded-lg bg-[var(--accent-primary)] px-3 text-xs font-semibold text-[var(--accent-on-primary)] disabled:opacity-60"
                 >
-                  Restore backup
+                  {restoring ? 'Restoring…' : 'Restore backup'}
                 </button>
               </div>
             )}

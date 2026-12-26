@@ -26,6 +26,7 @@ export interface CourseRecord {
   semesterId: number | null;
   name: string;
   code: string;
+  instructor?: string | null;
   targetBasisPoints: number;
   colorArgb: number;
   archived: boolean;
@@ -78,6 +79,7 @@ export interface SyncStateRecord {
   lastWriteMillis: number;
   lastAccountPushedAt: number | null;
   lastAccountRemoteAt: number | null;
+  cloudClearedPaused?: boolean;
 }
 
 export interface SyncTombstoneRecord {
@@ -86,6 +88,7 @@ export interface SyncTombstoneRecord {
   userId: string;
   deletedAtMs: number;
   clientUpdatedAt: number;
+  parentCloudId?: string | null;
 }
 
 export interface SettingsRecord {
@@ -170,6 +173,30 @@ export class AttendoDb extends Dexie {
       timetableCache: 'id',
       safetySnapshot: 'id',
     });
+    this.version(2)
+      .stores({
+        semesters: '++id, cloudId, [year+type]',
+        courses: '++id, cloudId, semesterId, code',
+        patterns: '++id, cloudId, courseId',
+        sessions: '++id, cloudId, courseId, patternId, date, [patternId+date]',
+        syncState: 'id',
+        syncTombstones: 'cloudId, table, userId',
+        settings: 'id',
+        communityOutbox: 'id, status, nextDueAtMs',
+        communityCache: 'key',
+        timetableCache: 'id',
+        safetySnapshot: 'id',
+      })
+      .upgrade(async (tx) => {
+        await tx
+          .table('courses')
+          .toCollection()
+          .modify((c: CourseRecord) => {
+            if (c.instructor === undefined) {
+              c.instructor = null;
+            }
+          });
+      });
   }
 }
 

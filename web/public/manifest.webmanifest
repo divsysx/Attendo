@@ -1,7 +1,7 @@
 {
   "name": "Attendo",
   "short_name": "Attendo",
-  "description": "Calm, exact attendance ledger and campus timetable.",
+  "description": "Track your college attendance and campus timetable.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

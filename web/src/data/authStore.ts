@@ -40,12 +40,18 @@ export interface AuthSupabaseLike {
   };
 }
 
-export type AuthStatus = 'loading' | 'signed_out' | 'authenticated' | 'account_gone';
+export type AuthStatus =
+  | 'loading'
+  | 'signed_out'
+  | 'authenticated'
+  | 'account_gone'
+  | 'owner_mismatch';
 
 /** Public state exposed to UI: strictly status + opaque userId (zero GitHub metadata). */
 export interface AuthState {
   readonly status: AuthStatus;
   readonly userId: string | null;
+  readonly previousOwnerId?: string | null;
 }
 
 export type AuthCallbackResult =
@@ -67,6 +73,7 @@ export interface AuthStore {
   bootstrap(): Promise<AuthState>;
   signInWithGitHub(): Promise<{ ok: boolean; error?: string }>;
   handleAuthCallback(callbackUrl: string): Promise<AuthCallbackResult>;
+  resolveOwnerMismatchStartFresh(): Promise<AuthState>;
   signOut(): Promise<void>;
   dispose(): void;
 }
@@ -87,13 +94,45 @@ function defaultOrigin(): string {
   return typeof window !== 'undefined' ? window.location.origin : '';
 }
 
+async function hasLocalAttendanceData(db: AttendoDb): Promise<boolean> {
+  const [sems, courses, patterns, sessions] = await Promise.all([
+    db.semesters.count(),
+    db.courses.count(),
+    db.patterns.count(),
+    db.sessions.count(),
+  ]);
+  return sems + courses + patterns + sessions > 0;
+}
+
+async function markOwnerTerminated(db: AttendoDb, goneUserId: string | null): Promise<void> {
+  const existing = await db.syncState.get('singleton');
+  await db.syncState.put({
+    id: 'singleton',
+    ownerUserId: existing?.ownerUserId ?? goneUserId,
+    ownerTerminated: true,
+    loggedOutEditsForUserId: existing?.loggedOutEditsForUserId ?? null,
+    cursor: existing?.cursor ?? 0,
+    initialPushDone: existing?.initialPushDone ?? false,
+    lastSyncedAtMs: existing?.lastSyncedAtMs ?? null,
+    lastWriteMillis: existing?.lastWriteMillis ?? 0,
+    lastAccountPushedAt: existing?.lastAccountPushedAt ?? null,
+    lastAccountRemoteAt: existing?.lastAccountRemoteAt ?? null,
+    cloudClearedPaused: existing?.cloudClearedPaused ?? false,
+  });
+}
+
 /**
  * Mandatory GitHub PKCE auth store for Attendo Web.
  *
  * - Never calls `signInAnonymously()` and refuses anonymous JWTs (`0022` `is_linked_account`).
  * - Exposes only opaque `userId` (never GitHub name, email, avatar, or token).
- * - Handles `user_not_found` after token refresh by transitioning to `account_gone`.
- * - `signOut()` pauses sync, wipes all private IndexedDB tables (C4), and clears Supabase session.
+ * - Handles `user_not_found` by marking `ownerTerminated = true`, draining sync, and setting
+ *   `account_gone` BEFORE `supabase.auth.signOut()` so `SIGNED_OUT` cannot clobber it.
+ * - Enforces strict `ownerUserId` verification on every login/restore: if IndexedDB holds
+ *   data from a different or removed account, pauses sync and enters `owner_mismatch` so
+ *   `UUID_1`'s rows are NEVER auto-uploaded into `UUID_2`.
+ * - Deduplicates PKCE callback exchange per `code` so React 18 `<StrictMode>` remounts
+ *   never fail with `missing_pkce_code`.
  */
 export function createAuthStore(options: AuthStoreOptions): AuthStore {
   const { supabase, db } = options;
@@ -102,12 +141,43 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
 
   let state: AuthState = { status: 'loading', userId: null };
   const listeners = new Set<(next: AuthState) => void>();
+  const inflightCallbacks = new Map<string, Promise<AuthCallbackResult>>();
 
   function setState(next: AuthState): void {
     state = next;
     for (const listener of listeners) {
       listener(state);
     }
+  }
+
+  async function admitAuthenticatedUser(userId: string): Promise<AuthState> {
+    const syncState = await db.syncState.get('singleton');
+    const localHasData = await hasLocalAttendanceData(db);
+
+    const differentOwner =
+      syncState?.ownerUserId != null && syncState.ownerUserId !== userId;
+    const terminatedWithData = Boolean(syncState?.ownerTerminated) && localHasData;
+
+    if ((differentOwner && localHasData) || terminatedWithData) {
+      await options.onBeforeSignOut?.();
+      const mismatch: AuthState = {
+        status: 'owner_mismatch',
+        userId,
+        previousOwnerId: syncState?.ownerUserId ?? null,
+      };
+      setState(mismatch);
+      return mismatch;
+    }
+
+    // If IndexedDB is empty (or already owned by this user), ensure syncState cleanly claims userId.
+    if (differentOwner || syncState?.ownerTerminated) {
+      await wipePrivateTables(db);
+    }
+
+    const authed: AuthState = { status: 'authenticated', userId };
+    setState(authed);
+    options.onSignedIn?.(userId);
+    return authed;
   }
 
   async function validateSessionUser(user: AuthUserLike): Promise<AuthState> {
@@ -121,9 +191,12 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
     const { data, error } = await supabase.auth.getUser();
     if (isUserNotFoundError(error)) {
       await options.onBeforeSignOut?.();
-      await supabase.auth.signOut();
+      await markOwnerTerminated(db, user.id);
       const gone: AuthState = { status: 'account_gone', userId: null };
+      // Set `account_gone` BEFORE calling signOut() so `onAuthStateChange('SIGNED_OUT')`
+      // sees `state.status === 'account_gone'` and does not clobber it to `signed_out`.
       setState(gone);
+      await supabase.auth.signOut();
       return gone;
     }
     if (error || !data.user || data.user.is_anonymous === true) {
@@ -132,10 +205,7 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
       return signedOut;
     }
 
-    const authed: AuthState = { status: 'authenticated', userId: data.user.id };
-    setState(authed);
-    options.onSignedIn?.(data.user.id);
-    return authed;
+    return admitAuthenticatedUser(data.user.id);
   }
 
   const {
@@ -195,7 +265,12 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
       }
 
       const code = parsed.searchParams.get('code');
-      const oauthError = parsed.searchParams.get('error_description') ?? parsed.searchParams.get('error');
+      const oauthError =
+        parsed.searchParams.get('error_description') ?? parsed.searchParams.get('error');
+
+      if (code && inflightCallbacks.has(code)) {
+        return inflightCallbacks.get(code)!;
+      }
 
       // Strip sensitive PKCE parameters before returning regardless of outcome.
       parsed.searchParams.delete('code');
@@ -211,28 +286,70 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
         return { ok: false, reason: oauthError };
       }
       if (!code) {
+        if (state.status === 'authenticated' && state.userId) {
+          return { ok: true, userId: state.userId };
+        }
         return { ok: false, reason: 'missing_pkce_code' };
       }
 
-      const { data, error } = await supabase.auth.exchangeCodeForSession(code);
-      if (isUserNotFoundError(error)) {
-        setState({ status: 'account_gone', userId: null });
-        return { ok: false, reason: 'user_not_found' };
-      }
-      if (error || !data.session?.user) {
-        setState({ status: 'signed_out', userId: null });
-        return { ok: false, reason: error?.message ?? 'exchange_failed' };
-      }
-      if (data.session.user.is_anonymous === true) {
-        await supabase.auth.signOut();
-        setState({ status: 'signed_out', userId: null });
-        return { ok: false, reason: 'anonymous_not_allowed' };
-      }
+      const promise = (async (): Promise<AuthCallbackResult> => {
+        const { data, error } = await supabase.auth.exchangeCodeForSession(code);
+        if (isUserNotFoundError(error)) {
+          await options.onBeforeSignOut?.();
+          await markOwnerTerminated(db, null);
+          setState({ status: 'account_gone', userId: null });
+          return { ok: false, reason: 'user_not_found' };
+        }
+        if (error || !data.session?.user) {
+          setState({ status: 'signed_out', userId: null });
+          return { ok: false, reason: error?.message ?? 'exchange_failed' };
+        }
+        if (data.session.user.is_anonymous === true) {
+          await supabase.auth.signOut();
+          setState({ status: 'signed_out', userId: null });
+          return { ok: false, reason: 'anonymous_not_allowed' };
+        }
 
-      const userId = data.session.user.id;
-      setState({ status: 'authenticated', userId });
-      options.onSignedIn?.(userId);
-      return { ok: true, userId };
+        const userId = data.session.user.id;
+        await admitAuthenticatedUser(userId);
+        return { ok: true, userId };
+      })();
+
+      inflightCallbacks.set(code, promise);
+      try {
+        return await promise;
+      } finally {
+        // Keep briefly for StrictMode double-mount, then release.
+        setTimeout(() => inflightCallbacks.delete(code), 5_000);
+      }
+    },
+
+    async resolveOwnerMismatchStartFresh(): Promise<AuthState> {
+      const targetUserId = state.userId;
+      if (!targetUserId) {
+        const signedOut: AuthState = { status: 'signed_out', userId: null };
+        setState(signedOut);
+        return signedOut;
+      }
+      await options.onBeforeSignOut?.();
+      await wipePrivateTables(db);
+      await db.syncState.put({
+        id: 'singleton',
+        ownerUserId: targetUserId,
+        ownerTerminated: false,
+        loggedOutEditsForUserId: null,
+        cursor: 0,
+        initialPushDone: false,
+        lastSyncedAtMs: null,
+        lastWriteMillis: 0,
+        lastAccountPushedAt: null,
+        lastAccountRemoteAt: null,
+        cloudClearedPaused: false,
+      });
+      const authed: AuthState = { status: 'authenticated', userId: targetUserId };
+      setState(authed);
+      options.onSignedIn?.(targetUserId);
+      return authed;
     },
 
     async signOut(): Promise<void> {
@@ -245,6 +362,7 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
     dispose(): void {
       subscription.unsubscribe();
       listeners.clear();
+      inflightCallbacks.clear();
     },
   };
 }

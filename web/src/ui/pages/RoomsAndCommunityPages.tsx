@@ -1,6 +1,17 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Info, MessageSquarePlus, ShieldAlert, ThumbsDown, ThumbsUp, Vote, X } from 'lucide-react';
+import {
+  Info,
+  MessageSquarePlus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  ShieldAlert,
+  ThumbsDown,
+  ThumbsUp,
+  Vote,
+  X,
+} from 'lucide-react';
 import {
   CommunityObservationType,
   CommunityReportKind,
@@ -13,7 +24,7 @@ import {
   type DayOfWeek,
 } from '../../core';
 import { useApp } from '../AppContext';
-import { GroupedSurface } from '../components/Primitives';
+import { GroupedSurface, InfoDisclosure } from '../components/Primitives';
 
 const DAY_CODES: ReadonlyArray<{ code: string; dow: DayOfWeek; label: string }> = [
   { code: 'MON', dow: 'MONDAY', label: 'Mon' },
@@ -25,6 +36,31 @@ const DAY_CODES: ReadonlyArray<{ code: string; dow: DayOfWeek; label: string }> 
 ];
 
 const HOURS = [9, 10, 11, 12, 13, 14, 15, 16, 17] as const;
+
+function reportKindLabel(kind: string): string {
+  switch (kind) {
+    case CommunityReportKind.ROOM_OCCUPIED_DESPITE_FREE:
+      return 'Room occupied';
+    case CommunityReportKind.ROOM_FREE_DESPITE_BUSY:
+      return 'Room free';
+    case CommunityReportKind.CLASS_CANCELLED:
+      return 'Class cancelled';
+    case CommunityReportKind.CLASS_ROOM_CHANGED:
+      return 'Room changed';
+    case CommunityReportKind.CLASS_MOVED:
+    case CommunityReportKind.CLASS_MOVED_HERE:
+      return 'Class moved';
+    case CommunityReportKind.CLASS_TIME_CHANGED:
+      return 'Class time changed';
+    case CommunityReportKind.EXTRA_CLASS:
+      return 'Extra class';
+    default:
+      return kind
+        .toLowerCase()
+        .replace(/_/g, ' ')
+        .replace(/^\w/, (c) => c.toUpperCase());
+  }
+}
 
 function parseDayParam(raw: string | null, fallbackDow: DayOfWeek): DayOfWeek {
   if (!raw) return fallbackDow === 'SUNDAY' ? 'MONDAY' : fallbackDow;
@@ -75,7 +111,7 @@ function ObservationCard({
       <div className="flex items-start justify-between gap-2">
         <div>
           <p className="font-semibold text-[var(--ink-primary)]">
-            {obs.kind.replace(/_/g, ' ')}
+            {reportKindLabel(obs.kind)}
             {obs.room ? ` · Room ${obs.room}` : ''}
           </p>
           {obs.note && <p className="mt-1 text-[var(--ink-muted)]">{obs.note}</p>}
@@ -179,13 +215,17 @@ export function RoomsPage() {
   const { room: paramRoom } = useParams<{ room: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
+  const detailRef = useRef<HTMLDivElement | null>(null);
 
   const {
     today,
+    nowDate,
     calendar,
     effectiveTimetable,
     observations,
     polls,
+    myReports,
+    myPolls,
     outbox,
     services,
     refreshCommunity,
@@ -193,10 +233,14 @@ export function RoomsPage() {
   } = useApp();
 
   const todayDow = dayOfWeekOf(today);
+  const defaultDow = todayDow === 'SUNDAY' ? 'MONDAY' : todayDow;
+  const nowHour = Math.min(17, Math.max(9, nowDate.getHours()));
+
   const selectedDay = parseDayParam(searchParams.get('day'), todayDow);
   const rawHour = Number(searchParams.get('hour'));
-  const selectedHour = Number.isInteger(rawHour) && rawHour >= 9 && rawHour <= 17 ? rawHour : 10;
+  const selectedHour = Number.isInteger(rawHour) && rawHour >= 9 && rawHour <= 17 ? rawHour : nowHour;
 
+  const [searchQuery, setSearchQuery] = useState('');
   const [legendOpen, setLegendOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [reportKind, setReportKind] = useState<CommunityReportKind>(
@@ -209,6 +253,18 @@ export function RoomsPage() {
   const [pollOpt1, setPollOpt1] = useState('Yes');
   const [pollOpt2, setPollOpt2] = useState('No');
 
+  useEffect(() => {
+    if (!reportOpen && !pollOpen) return;
+    function onEsc(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        setReportOpen(false);
+        setPollOpen(false);
+      }
+    }
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [reportOpen, pollOpen]);
+
   const isNonTeachingDay = !calendar.isTeachingDay(today);
 
   function updateFilter(nextDay: DayOfWeek, nextHour: number) {
@@ -217,11 +273,19 @@ export function RoomsPage() {
 
   const statuses = useMemo(() => {
     if (!effectiveTimetable) return [];
-    return RoomAvailability.statusesAt(
+    const all = RoomAvailability.statusesAt(
       effectiveTimetable.bookings,
       createSlotQuery(selectedDay, selectedHour),
     );
-  }, [effectiveTimetable, selectedDay, selectedHour]);
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return all;
+    return all.filter(
+      (s) => s.room.toLowerCase().includes(q) || s.summary.toLowerCase().includes(q),
+    );
+  }, [effectiveTimetable, selectedDay, selectedHour, searchQuery]);
+
+  const freeStatuses = useMemo(() => statuses.filter((s) => s.isFree), [statuses]);
+  const busyStatuses = useMemo(() => statuses.filter((s) => !s.isFree), [statuses]);
 
   // Per-room occupied hours for the 9-hour capsule strip
   const occupiedByRoom = useMemo(() => {
@@ -242,6 +306,20 @@ export function RoomsPage() {
   const activeRoom = paramRoom ?? statuses[0]?.room ?? null;
   const activeRoomStatus = statuses.find((s) => s.room === activeRoom) ?? null;
 
+  // Weekly schedule for the active room
+  const weeklyRoomSchedule = useMemo(() => {
+    if (!activeRoom || !effectiveTimetable) return [];
+    return DAY_CODES.map((d) => {
+      const bookings = effectiveTimetable.bookings
+        .filter((b) => b.room === activeRoom && b.dayOfWeek === d.dow)
+        .sort((a, b) => a.startHour - b.startHour);
+      return { day: d, bookings };
+    }).filter((entry) => entry.bookings.length > 0);
+  }, [activeRoom, effectiveTimetable]);
+
+  const myReportIds = useMemo(() => new Set(myReports.map((r) => r.id)), [myReports]);
+  const myPollIds = useMemo(() => new Set(myPolls.map((p) => p.id)), [myPolls]);
+
   const roomObservations = useMemo(
     () => observations.filter((o) => !activeRoom || o.room === activeRoom),
     [observations, activeRoom],
@@ -252,20 +330,87 @@ export function RoomsPage() {
   );
 
   const anchoredNow = services.communityStore?.anchoredServerNowMs() ?? null;
+  const isAtNow = selectedDay === defaultDow && selectedHour === nowHour;
+
+  function renderRoomRow(st: (typeof statuses)[number]) {
+    const occ = occupiedByRoom.get(st.room) ?? new Set<number>();
+    const selected = st.room === activeRoom;
+    return (
+      <li key={st.room}>
+        <button
+          type="button"
+          onClick={() => {
+            navigate(
+              `/rooms/${encodeURIComponent(st.room)}?day=${dayCodeOf(selectedDay)}&hour=${selectedHour}`,
+            );
+            if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+              detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+          }}
+          className={`w-full px-4 py-3 text-left transition-colors hover:bg-[var(--bg-surface-interactive)] ${
+            selected ? 'bg-[var(--accent-tint)]/60' : ''
+          }`}
+        >
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-sm font-semibold text-[var(--ink-primary)]">{st.room}</span>
+            <span
+              className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
+                st.isFree ? 'band-full' : 'band-cancelled'
+              }`}
+            >
+              {st.isFree ? 'Free' : 'In use'}
+            </span>
+          </div>
+
+          {/* 9-hour (9–18) rounded capsule strip (hidden on non-teaching days) */}
+          {!isNonTeachingDay && (
+            <div
+              aria-label={`9 AM to 6 PM availability for ${st.room}`}
+              className="mt-2 grid grid-cols-9 gap-1"
+            >
+              {HOURS.map((h) => {
+                const booked = occ.has(h);
+                const isCurrentHour = h === selectedHour;
+                return (
+                  <span
+                    key={h}
+                    title={`${TimeGrid.hourLabel(h)}: ${booked ? 'Booked' : 'Free'}`}
+                    className={`h-2.5 rounded-full ${booked ? 'band-cancelled' : 'band-full'} ${
+                      isCurrentHour
+                        ? 'ring-2 ring-[var(--ink-primary)] ring-offset-1 ring-offset-[var(--bg-surface)]'
+                        : ''
+                    }`}
+                  />
+                );
+              })}
+            </div>
+          )}
+        </button>
+      </li>
+    );
+  }
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-[var(--ink-primary)]">
-            Room radar
-          </h1>
+          <h1 className="text-xl font-semibold tracking-tight text-[var(--ink-primary)]">Rooms</h1>
           <p className="text-xs text-[var(--ink-muted)]">
             Free rooms and live campus observations.
           </p>
         </div>
 
         <div className="flex items-center gap-2">
+          {!isAtNow && (
+            <button
+              type="button"
+              onClick={() => updateFilter(defaultDow, nowHour)}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--ink-primary)]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              Back to now
+            </button>
+          )}
           <Link
             to="/community"
             className="inline-flex min-h-[40px] items-center whitespace-nowrap rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--ink-primary)]"
@@ -284,6 +429,15 @@ export function RoomsPage() {
         </div>
       </div>
 
+      {isNonTeachingDay && (
+        <div
+          role="note"
+          className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs text-[var(--ink-muted)]"
+        >
+          Today is a non-teaching day — regular timetable room bookings may not apply.
+        </div>
+      )}
+
       {/* 3-swatch capsule legend */}
       {legendOpen && (
         <div className="flex flex-wrap items-center gap-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs text-[var(--ink-muted)]">
@@ -300,8 +454,23 @@ export function RoomsPage() {
         </div>
       )}
 
-      {/* Day & Hour URL-synced filters */}
+      {/* Search + Day & Hour URL-synced filters */}
       <GroupedSurface className="space-y-3 p-4">
+        <div className="relative">
+          <Search
+            className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]"
+            aria-hidden="true"
+          />
+          <input
+            type="search"
+            aria-label="Find a room"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Find a room…"
+            className="min-h-[40px] w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] py-2 pr-3 pl-9 text-sm text-[var(--ink-primary)]"
+          />
+        </div>
+
         <div className="grid grid-cols-6 gap-1.5" role="group" aria-label="Day filter">
           {DAY_CODES.map((d) => (
             <button
@@ -341,75 +510,36 @@ export function RoomsPage() {
 
       {/* Desktop master-detail split */}
       <div className="grid gap-5 lg:grid-cols-[1fr_360px] lg:items-start">
-        <GroupedSurface title={`Rooms (${statuses.length})`}>
+        <div className="space-y-4">
           {statuses.length === 0 ? (
-            <p className="p-4 text-xs text-[var(--ink-muted)]">No rooms found in timetable.</p>
+            <GroupedSurface>
+              <p className="p-4 text-xs text-[var(--ink-muted)]">No matching rooms found.</p>
+            </GroupedSurface>
           ) : (
-            <ul className="divide-y divide-[var(--border-hairline)]">
-              {statuses.map((st) => {
-                const occ = occupiedByRoom.get(st.room) ?? new Set<number>();
-                const selected = st.room === activeRoom;
-                return (
-                  <li key={st.room}>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        navigate(
-                          `/rooms/${encodeURIComponent(st.room)}?day=${dayCodeOf(selectedDay)}&hour=${selectedHour}`,
-                        )
-                      }
-                      className={`w-full px-4 py-3 text-left transition-colors hover:bg-[var(--bg-surface-interactive)] ${
-                        selected ? 'bg-[var(--accent-tint)]/60' : ''
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-3">
-                        <span className="text-sm font-semibold text-[var(--ink-primary)]">
-                          {st.room}
-                        </span>
-                        <span
-                          className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
-                            st.isFree ? 'band-full' : 'band-cancelled'
-                          }`}
-                        >
-                          {st.isFree ? 'Free' : 'Booked'}
-                        </span>
-                      </div>
+            <>
+              <GroupedSurface title={`Free · ${freeStatuses.length}`}>
+                {freeStatuses.length === 0 ? (
+                  <p className="p-4 text-xs text-[var(--ink-muted)]">No free rooms at this hour.</p>
+                ) : (
+                  <ul className="divide-y divide-[var(--border-hairline)]">
+                    {freeStatuses.map(renderRoomRow)}
+                  </ul>
+                )}
+              </GroupedSurface>
 
-                      {/* 9-hour (9–18) rounded capsule strip (hidden on non-teaching days) */}
-                      {!isNonTeachingDay && (
-                        <div
-                          aria-label={`9 AM to 6 PM availability for ${st.room}`}
-                          className="mt-2 grid grid-cols-9 gap-1"
-                        >
-                          {HOURS.map((h) => {
-                            const booked = occ.has(h);
-                            const isCurrentHour = h === selectedHour;
-                            return (
-                              <span
-                                key={h}
-                                title={`${TimeGrid.hourLabel(h)}: ${booked ? 'Booked' : 'Free'}`}
-                                className={`h-2.5 rounded-full ${
-                                  booked ? 'band-cancelled' : 'band-full'
-                                } ${
-                                  isCurrentHour
-                                    ? 'ring-2 ring-[var(--ink-primary)] ring-offset-1 ring-offset-[var(--bg-surface)]'
-                                    : ''
-                                }`}
-                              />
-                            );
-                          })}
-                        </div>
-                      )}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+              {busyStatuses.length > 0 && (
+                <GroupedSurface title={`In use · ${busyStatuses.length}`}>
+                  <ul className="divide-y divide-[var(--border-hairline)]">
+                    {busyStatuses.map(renderRoomRow)}
+                  </ul>
+                </GroupedSurface>
+              )}
+            </>
           )}
-        </GroupedSurface>
+        </div>
 
         {/* Right detail pane */}
-        <div className="space-y-4">
+        <div ref={detailRef} className="space-y-4">
           <GroupedSurface
             title={activeRoom ? `Room ${activeRoom}` : 'Room details'}
             action={
@@ -453,9 +583,11 @@ export function RoomsPage() {
               ) : (
                 <div className="space-y-2.5">
                   {roomObservations.map((obs) => {
-                    const deadline = services.communityStore?.undoDeadlineMs(obs.createdAtMs) ?? null;
+                    const deadline =
+                      services.communityStore?.undoDeadlineMs(obs.createdAtMs) ?? null;
                     const canUndo =
                       deadline !== null && anchoredNow !== null && anchoredNow < deadline;
+                    const isMine = myReportIds.has(obs.id);
                     return (
                       <ObservationCard
                         key={obs.id}
@@ -465,24 +597,85 @@ export function RoomsPage() {
                           await services.communityTransport?.verify(obs.id, verdict);
                           await refreshCommunity();
                         }}
+                        onWithdraw={
+                          isMine
+                            ? async (mode) => {
+                                await services.communityTransport?.withdrawObservation(
+                                  obs.id,
+                                  mode,
+                                );
+                                await refreshCommunity();
+                                showToast(
+                                  mode === 'undo' ? 'Report undone' : 'Report withdrawn',
+                                );
+                              }
+                            : undefined
+                        }
                       />
                     );
                   })}
-                  {roomPolls.map((poll) => (
-                    <PollCard
-                      key={poll.id}
-                      poll={poll}
-                      canUndo={false}
-                      onVote={async (idx) => {
-                        await services.communityTransport?.castVote(poll.id, idx);
-                        await refreshCommunity();
-                      }}
-                    />
-                  ))}
+                  {roomPolls.map((poll) => {
+                    const deadline =
+                      typeof poll.createdAtMs === 'number'
+                        ? (services.communityStore?.undoDeadlineMs(poll.createdAtMs) ?? null)
+                        : null;
+                    const canUndo =
+                      deadline !== null && anchoredNow !== null && anchoredNow < deadline;
+                    const isMine = myPollIds.has(poll.id);
+                    return (
+                      <PollCard
+                        key={poll.id}
+                        poll={poll}
+                        canUndo={canUndo}
+                        onVote={async (idx) => {
+                          await services.communityTransport?.castVote(poll.id, idx);
+                          await refreshCommunity();
+                        }}
+                        onWithdraw={
+                          isMine
+                            ? async (mode) => {
+                                await services.communityTransport?.withdrawPoll(poll.id, mode);
+                                await refreshCommunity();
+                                showToast(mode === 'undo' ? 'Poll undone' : 'Poll withdrawn');
+                              }
+                            : undefined
+                        }
+                      />
+                    );
+                  })}
                 </div>
               )}
             </div>
           </GroupedSurface>
+
+          {/* Full weekly schedule for the selected room */}
+          {activeRoom && weeklyRoomSchedule.length > 0 && (
+            <GroupedSurface title="Weekly schedule">
+              <div className="divide-y divide-[var(--border-hairline)]">
+                {weeklyRoomSchedule.map(({ day, bookings }) => (
+                  <div key={day.code} className="px-4 py-2.5 text-xs">
+                    <p className="font-semibold text-[var(--ink-primary)]">{day.label}</p>
+                    <ul className="mt-1 space-y-1 text-[var(--ink-muted)]">
+                      {bookings.map((b, idx) => (
+                        <li
+                          key={`${b.startHour}-${b.subject}-${idx}`}
+                          className="flex items-center justify-between gap-2"
+                        >
+                          <span className="truncate">
+                            {b.subject}
+                            {b.section ? ` · ${b.section}` : ''}
+                          </span>
+                          <span className="tabular-nums shrink-0">
+                            {TimeGrid.rangeLabel(b.startHour, b.units)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+            </GroupedSurface>
+          )}
         </div>
       </div>
 
@@ -529,23 +722,43 @@ export function RoomsPage() {
                 showToast('Report submitted');
               }}
             >
-              <select
-                value={reportKind}
-                onChange={(e) => setReportKind(e.target.value as CommunityReportKind)}
-                className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--ink-primary)]"
-              >
-                <option value={CommunityReportKind.ROOM_OCCUPIED_DESPITE_FREE}>Room occupied</option>
-                <option value={CommunityReportKind.ROOM_FREE_DESPITE_BUSY}>Room free</option>
-                <option value={CommunityReportKind.CLASS_CANCELLED}>Class cancelled</option>
-                <option value={CommunityReportKind.CLASS_ROOM_CHANGED}>Room changed</option>
-              </select>
-              <input
-                type="text"
-                value={reportNote}
-                onChange={(e) => setReportNote(e.target.value)}
-                placeholder="Optional note"
-                className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--ink-primary)]"
-              />
+              <div>
+                <label
+                  htmlFor="report-kind"
+                  className="block text-xs font-medium text-[var(--ink-muted)]"
+                >
+                  Observation
+                </label>
+                <select
+                  id="report-kind"
+                  value={reportKind}
+                  onChange={(e) => setReportKind(e.target.value as CommunityReportKind)}
+                  className="mt-1 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--ink-primary)]"
+                >
+                  <option value={CommunityReportKind.ROOM_OCCUPIED_DESPITE_FREE}>
+                    Room occupied
+                  </option>
+                  <option value={CommunityReportKind.ROOM_FREE_DESPITE_BUSY}>Room free</option>
+                  <option value={CommunityReportKind.CLASS_CANCELLED}>Class cancelled</option>
+                  <option value={CommunityReportKind.CLASS_ROOM_CHANGED}>Room changed</option>
+                </select>
+              </div>
+              <div>
+                <label
+                  htmlFor="report-note"
+                  className="block text-xs font-medium text-[var(--ink-muted)]"
+                >
+                  Note (optional)
+                </label>
+                <input
+                  id="report-note"
+                  type="text"
+                  value={reportNote}
+                  onChange={(e) => setReportNote(e.target.value)}
+                  placeholder="Optional note"
+                  className="mt-1 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--ink-primary)]"
+                />
+              </div>
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
@@ -608,28 +821,55 @@ export function RoomsPage() {
                 showToast('Poll created');
               }}
             >
-              <input
-                type="text"
-                required
-                value={pollQuestion}
-                onChange={(e) => setPollQuestion(e.target.value)}
-                placeholder="Ask a quick question…"
-                className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--ink-primary)]"
-              />
-              <input
-                type="text"
-                value={pollOpt1}
-                onChange={(e) => setPollOpt1(e.target.value)}
-                placeholder="Option 1"
-                className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--ink-primary)]"
-              />
-              <input
-                type="text"
-                value={pollOpt2}
-                onChange={(e) => setPollOpt2(e.target.value)}
-                placeholder="Option 2"
-                className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--ink-primary)]"
-              />
+              <div>
+                <label
+                  htmlFor="poll-question"
+                  className="block text-xs font-medium text-[var(--ink-muted)]"
+                >
+                  Question
+                </label>
+                <input
+                  id="poll-question"
+                  type="text"
+                  required
+                  value={pollQuestion}
+                  onChange={(e) => setPollQuestion(e.target.value)}
+                  placeholder="Ask a quick question…"
+                  className="mt-1 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--ink-primary)]"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="poll-opt1"
+                  className="block text-xs font-medium text-[var(--ink-muted)]"
+                >
+                  Option 1
+                </label>
+                <input
+                  id="poll-opt1"
+                  type="text"
+                  value={pollOpt1}
+                  onChange={(e) => setPollOpt1(e.target.value)}
+                  placeholder="Option 1"
+                  className="mt-1 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--ink-primary)]"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="poll-opt2"
+                  className="block text-xs font-medium text-[var(--ink-muted)]"
+                >
+                  Option 2
+                </label>
+                <input
+                  id="poll-opt2"
+                  type="text"
+                  value={pollOpt2}
+                  onChange={(e) => setPollOpt2(e.target.value)}
+                  placeholder="Option 2"
+                  className="mt-1 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--ink-primary)]"
+                />
+              </div>
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
@@ -668,6 +908,7 @@ export function CommunityPage() {
   } = useApp();
 
   const anchoredNow = services.communityStore?.anchoredServerNowMs() ?? null;
+  const [draining, setDraining] = useState(false);
 
   return (
     <div className="mx-auto max-w-2xl space-y-5">
@@ -681,7 +922,7 @@ export function CommunityPage() {
       </div>
 
       {/* Reputation */}
-      <GroupedSurface title="Reputation" className="p-4">
+      <GroupedSurface title="Reputation" className="space-y-3 p-4">
         <div className="flex items-center justify-between text-sm">
           <span className="text-[var(--ink-muted)]">Trust score</span>
           <span className="tabular-nums font-semibold text-[var(--ink-primary)]">
@@ -689,16 +930,52 @@ export function CommunityPage() {
           </span>
         </div>
         {reputation?.restricted && (
-          <p className="mt-2 flex items-center gap-1.5 text-xs text-[var(--error-fg)]">
+          <p className="flex items-center gap-1.5 text-xs text-[var(--error-fg)]">
             <ShieldAlert className="h-4 w-4" aria-hidden="true" />
             Reporting is temporarily restricted on this account.
           </p>
         )}
+        <div className="border-t border-[var(--border-hairline)] pt-2">
+          <InfoDisclosure
+            label="Privacy & reporting ID"
+            text="Room reports and polls are attributed only to an internal anonymous reporting ID tied to your Attendo account. Other students never see your name or GitHub profile."
+            header={
+              <span className="text-xs font-medium text-[var(--ink-muted)]">
+                Privacy &amp; reporting ID
+              </span>
+            }
+          />
+        </div>
       </GroupedSurface>
 
       {/* Queued Outbox */}
       {outbox.length > 0 && (
-        <GroupedSurface title="Queued offline">
+        <GroupedSurface
+          title="Queued offline"
+          action={
+            <button
+              type="button"
+              disabled={draining}
+              onClick={async () => {
+                setDraining(true);
+                try {
+                  await services.communityStore?.drainOutbox();
+                  await refreshCommunity();
+                  showToast('Retried queued submissions');
+                } finally {
+                  setDraining(false);
+                }
+              }}
+              className="inline-flex items-center gap-1 text-xs font-medium text-[var(--ink-primary)] disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${draining ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              Retry now
+            </button>
+          }
+        >
           <ul className="divide-y divide-[var(--border-hairline)]">
             {outbox.map((item) => (
               <li
@@ -709,9 +986,7 @@ export function CommunityPage() {
                   <p className="font-medium text-[var(--ink-primary)]">
                     {item.kind === 'report' ? 'Queued report' : 'Queued poll'} · {item.status}
                   </p>
-                  {item.lastError && (
-                    <p className="text-[var(--error-fg)]">{item.lastError}</p>
-                  )}
+                  {item.lastError && <p className="text-[var(--error-fg)]">{item.lastError}</p>}
                 </div>
                 <button
                   type="button"

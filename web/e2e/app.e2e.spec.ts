@@ -246,7 +246,7 @@ test.describe('Attendo Web E2E — Layout, A11y & Flows', () => {
 
     // (f) Rooms: 9-hour strip + info 3-swatch legend + URL filter sync
     await page.goto('/rooms?day=THU&hour=13');
-    await expect(page.getByRole('heading', { name: /Room radar/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /^Rooms$/i })).toBeVisible();
     await expect(page.getByRole('button', { name: /^Thu$/i })).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByRole('button', { name: /^1 PM$/i })).toHaveAttribute('aria-pressed', 'true');
     await page.getByRole('button', { name: /Capsule strip legend/i }).click();
@@ -294,7 +294,8 @@ test.describe('Attendo Web E2E — Layout, A11y & Flows', () => {
     await assertNoCriticalOrSeriousAxeViolations(page, '/backup (dark)');
 
     await page.goto('/account');
-    await expect(page.getByRole('heading', { name: /Account & Sync/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /^Account$/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Delete cloud attendance data/i })).toBeVisible();
     await assertNoHorizontalOverflow(page, '/account (dark)');
     await assertNoCriticalOrSeriousAxeViolations(page, '/account (dark)');
 
@@ -304,9 +305,9 @@ test.describe('Attendo Web E2E — Layout, A11y & Flows', () => {
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog', { name: /Keyboard shortcuts/i })).not.toBeVisible();
 
-    // (j) Light theme (Warm Paper) Axe + overflow audit across key routes
+    // (j) Light theme Axe + overflow audit across key routes
     await page.goto('/settings');
-    await page.getByRole('button', { name: /Switch to Warm Paper/i }).click();
+    await page.getByRole('button', { name: /^Light$/i }).click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
     await assertNoCriticalOrSeriousAxeViolations(page, '/settings (light)');
     await maybeShot(page, 'settings-light', testInfo.project.name);

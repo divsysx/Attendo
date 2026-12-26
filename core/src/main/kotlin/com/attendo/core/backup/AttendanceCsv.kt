@@ -42,7 +42,7 @@ object AttendanceCsv {
     // Column names are words the user has seen: the app says "hours planned" and "hours
     // attended" everywhere, and this file is the one export a student opens in a spreadsheet.
     const val HEADER: String = "date,day,course_code,course_name,kind,start_hour,slot," +
-        "hours_planned,hours_attended,percent,status,cancellation_reason,origin,room,note"
+        "hours_planned,hours_attended,percent,status,cancellation_reason,origin,room,note,instructor"
 
     /** `attendo-attendance-2026-08-19.csv` */
     fun suggestedFileName(on: LocalDate): String = "attendo-attendance-$on.csv"
@@ -107,6 +107,7 @@ object AttendanceCsv {
                     session.origin.name.lowercase(Locale.ROOT),
                     session.room.orEmpty(),
                     session.note.orEmpty(),
+                    course?.instructor.orEmpty(),
                 )
             }
         }

@@ -36,7 +36,7 @@ class AttendanceCsvTest {
     fun `the header names every column a reader needs`() {
         assertEquals(
             "date,day,course_code,course_name,kind,start_hour,slot," +
-                "hours_planned,hours_attended,percent,status,cancellation_reason,origin,room,note",
+                "hours_planned,hours_attended,percent,status,cancellation_reason,origin,room,note,instructor",
             AttendanceCsv.HEADER,
         )
         assertEquals(AttendanceCsv.UTF8_BOM + AttendanceCsv.HEADER, csv.trimEnd('\n').lines().first())
@@ -73,7 +73,7 @@ class AttendanceCsvTest {
     fun `a fully attended class reads as a full class`() {
         assertEquals(
             "2026-08-03,Mon,ADEC,Analog and Digital Electronic Circuits," +
-                "lecture,9,9–11 AM,2,2,100,held,,generated,F-212,",
+                "lecture,9,9–11 AM,2,2,100,held,,generated,F-212,,",
             lineFor(BackupFixtures.fullyAttended),
         )
     }
@@ -251,7 +251,7 @@ class AttendanceCsvTest {
         assertEquals(
             "2026-08-05,Wed,ADEC (P),Analog and Digital Electronic Circuits Lab," +
                 "practical,14,2–4 PM,2,,,cancelled,faculty_cancelled,generated,Lab 3," +
-                "\"Sir was away, said \"\"we'll cover it later\"\"\"",
+                "\"Sir was away, said \"\"we'll cover it later\"\"\",",
             lineFor(session),
         )
         // And a reader gets the original text back, comma, quotes and all.

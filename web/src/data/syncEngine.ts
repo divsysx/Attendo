@@ -35,6 +35,7 @@ export interface CourseWireRow {
   readonly semester_id: string | null;
   readonly name: string;
   readonly code: string;
+  readonly instructor?: string | null;
   readonly target_bp: number;
   readonly color_argb: number;
   readonly archived: boolean;
@@ -117,6 +118,7 @@ export interface AttendanceSyncTransport {
   upsertPatterns(rows: PatternWireRow[]): Promise<PushAckRow[]>;
   upsertSessions(rows: SessionWireRow[]): Promise<PushAckRow[]>;
   upsertAccount(row: AccountWireRow): Promise<{ client_updated_at: string; revision: number }>;
+  deleteMyCloudData?(): Promise<void>;
 }
 
 /**
@@ -176,6 +178,10 @@ export function createSupabaseSyncTransport(client: SupabaseClient): AttendanceS
       if (error) throw new Error(`upsert accounts failed: ${error.message}`);
       return data as { client_updated_at: string; revision: number };
     },
+    async deleteMyCloudData(): Promise<void> {
+      const { error } = await attendance().rpc('delete_my_cloud_data');
+      if (error) throw new Error(`delete_my_cloud_data failed: ${error.message}`);
+    },
   };
 }
 
@@ -196,8 +202,12 @@ export interface SyncEngine {
   syncNow(userId: string): Promise<SyncRunResult>;
   pullOnly(userId: string, scope?: PullScope): Promise<SyncRunResult>;
   pushOnlyForTest(userId: string): Promise<void>;
+  deleteMyCloudData(userId: string): Promise<SyncRunResult>;
+  resumeAfterCloudClear(userId: string): Promise<SyncRunResult>;
   pause(): void;
+  stopAndDrain(): Promise<void>;
   resume(): void;
+  onDidSync(listener: () => void): () => void;
   attachBrowserTriggers(getUserId: () => string | null): () => void;
   dispose(): void;
 }
@@ -241,6 +251,17 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     typeof BroadcastChannel !== 'undefined'
       ? new BroadcastChannel(options.channelName ?? 'attendo-sync-v1')
       : null;
+  const didSyncListeners = new Set<() => void>();
+  if (broadcast) {
+    broadcast.onmessage = (ev) => {
+      if (ev.data?.type === 'sync_completed') {
+        for (const cb of didSyncListeners) cb();
+      }
+    };
+  }
+  function notifyDidSync(): void {
+    for (const cb of didSyncListeners) cb();
+  }
 
   async function nextLocalTs(): Promise<number> {
     const state = (await db.syncState.get('singleton')) ?? defaultSyncState();
@@ -465,6 +486,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
                 semesterId: localSemId,
                 name: row.name,
                 code: row.code,
+                instructor: row.instructor ?? null,
                 targetBasisPoints: row.target_bp,
                 colorArgb: row.color_argb,
                 archived: row.archived,
@@ -476,6 +498,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
                 semesterId: localSemId,
                 name: row.name,
                 code: row.code,
+                instructor: row.instructor ?? null,
                 targetBasisPoints: row.target_bp,
                 colorArgb: row.color_argb,
                 archived: row.archived,
@@ -486,6 +509,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
                 cloudId: row.id,
                 name: row.name,
                 code: row.code,
+                instructor: row.instructor ?? null,
                 targetBasisPoints: row.target_bp,
                 colorArgb: row.color_argb,
                 archived: row.archived,
@@ -498,6 +522,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
                 cloudId: row.id,
                 name: row.name,
                 code: row.code,
+                instructor: row.instructor ?? null,
                 targetBasisPoints: row.target_bp,
                 colorArgb: row.color_argb,
                 archived: row.archived,
@@ -658,6 +683,11 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
 
     // 4. Sessions (C9 deleted-course orphan skip)
     {
+      const pendingRescheduleLinks: Array<{
+        cloudId: string;
+        movedToCloudId: string | null;
+        movedFromCloudId: string | null;
+      }> = [];
       let after = floor;
       let highestApplied: number | null = null;
       let firstDeferred: number | null = null;
@@ -733,6 +763,13 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
             } else if (placement === 'ADOPT' && slotOccupant?.id !== undefined) {
               await db.sessions.update(slotOccupant.id, basePatch);
             }
+            if (row.moved_to_session_id || row.moved_from_session_id) {
+              pendingRescheduleLinks.push({
+                cloudId: row.id,
+                movedToCloudId: row.moved_to_session_id,
+                movedFromCloudId: row.moved_from_session_id,
+              });
+            }
           }
           highestApplied = highestApplied === null ? rev : Math.max(highestApplied, rev);
           after = rev;
@@ -740,6 +777,25 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
         if (rows.length < pageLimit) {
           exhausted = true;
           break;
+        }
+      }
+      if (pendingRescheduleLinks.length > 0) {
+        const allSessions = await db.sessions.toArray();
+        const cloudToLocal = new Map<string, number>();
+        for (const s of allSessions) {
+          if (s.cloudId && s.id !== undefined) cloudToLocal.set(s.cloudId, s.id);
+        }
+        for (const link of pendingRescheduleLinks) {
+          const localId = cloudToLocal.get(link.cloudId);
+          if (localId === undefined) continue;
+          const movedTo = link.movedToCloudId ? (cloudToLocal.get(link.movedToCloudId) ?? null) : null;
+          const movedFrom = link.movedFromCloudId ? (cloudToLocal.get(link.movedFromCloudId) ?? null) : null;
+          if (movedTo !== null || movedFrom !== null) {
+            await db.sessions.update(localId, {
+              movedToSessionId: movedTo,
+              movedFromSessionId: movedFrom,
+            });
+          }
         }
       }
       progress.push({ highestApplied, firstDeferred, exhausted });
@@ -878,6 +934,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
         semester_id: c.semesterId !== null ? (semCloudMap.get(c.semesterId) ?? null) : null,
         name: c.name,
         code: c.code,
+        instructor: c.instructor ?? null,
         target_bp: c.targetBasisPoints,
         color_argb: c.colorArgb,
         archived: c.archived,
@@ -892,6 +949,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
         semester_id: null,
         name: 'deleted',
         code: 'DELETED',
+        instructor: null,
         target_bp: 7500,
         color_argb: 0,
         archived: true,
@@ -947,6 +1005,28 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
         effective_to: p.effectiveTo,
         client_updated_at: formatIsoInstant(ts),
         deleted_at: null,
+      });
+    }
+    const fallbackCourseCloudId =
+      courseCloudMap.values().next().value ??
+      pushableTombs.find((x) => x.table === 'courses')?.cloudId ??
+      null;
+    for (const t of pushableTombs.filter((x) => x.table === 'patterns')) {
+      const courseIdForTomb = t.parentCloudId ?? fallbackCourseCloudId;
+      if (!courseIdForTomb) continue;
+      patternRows.push({
+        id: t.cloudId,
+        user_id: userId,
+        course_id: courseIdForTomb,
+        day_of_week: 1,
+        start_hour: 9,
+        units: 1,
+        kind: 'LECTURE',
+        room: null,
+        effective_from: '2026-01-01',
+        effective_to: null,
+        client_updated_at: formatIsoInstant(t.clientUpdatedAt),
+        deleted_at: formatIsoInstant(t.deletedAtMs),
       });
     }
     for (const chunk of chunkArray(patternRows, chunkSize)) {
@@ -1037,6 +1117,31 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
         deleted_at: null,
       });
     }
+    for (const t of pushableTombs.filter((x) => x.table === 'sessions')) {
+      const courseIdForTomb = t.parentCloudId ?? fallbackCourseCloudId;
+      if (!courseIdForTomb) continue;
+      sessionRows.push({
+        id: t.cloudId,
+        user_id: userId,
+        course_id: courseIdForTomb,
+        pattern_id: null,
+        date: '2026-01-01',
+        start_hour: 9,
+        units_planned: 1,
+        units_mask_bits: 0,
+        status: 'CANCELLED',
+        cancellation_reason: null,
+        kind: 'LECTURE',
+        room: null,
+        note: null,
+        approved_at: null,
+        last_edited_at: null,
+        moved_to_session_id: null,
+        moved_from_session_id: null,
+        client_updated_at: formatIsoInstant(t.clientUpdatedAt),
+        deleted_at: formatIsoInstant(t.deletedAtMs),
+      });
+    }
     for (const chunk of chunkArray(sessionRows, chunkSize)) {
       const acks = await transport.upsertSessions(chunk);
       for (const ack of acks) {
@@ -1094,6 +1199,10 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     includePush: boolean,
   ): Promise<SyncRunResult> {
     if (paused) return { ok: false, reason: 'paused' };
+    const preState = await db.syncState.get('singleton');
+    if (preState?.cloudClearedPaused) {
+      return { ok: false, reason: 'cloud_cleared_paused' };
+    }
     if (inFlight) {
       queuedUserId = userId;
       queuedScope = queuedScope === 'RECONCILE' || scope === 'RECONCILE' ? 'RECONCILE' : 'INCREMENTAL';
@@ -1109,6 +1218,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
           await runPush(userId);
         }
         broadcast?.postMessage({ type: 'sync_completed', userId, at: nowMs() });
+        notifyDidSync();
         return { ok: true };
       } catch (err) {
         return { ok: false, reason: err instanceof Error ? err.message : 'sync_error' };
@@ -1146,12 +1256,90 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
       await runPush(userId);
     },
 
+    async deleteMyCloudData(userId: string): Promise<SyncRunResult> {
+      if (!transport.deleteMyCloudData) {
+        return { ok: false, reason: 'unavailable' };
+      }
+      paused = true;
+      queuedUserId = null;
+      queuedScope = null;
+      if (inFlight) {
+        try {
+          await inFlight;
+        } catch {
+          // ignore
+        }
+      }
+      try {
+        await transport.deleteMyCloudData();
+        // Keep local attendance data in IndexedDB, but clear cloud IDs, tombstones, cursor,
+        // and set `cloudClearedPaused = true` so this browser NEVER auto-re-uploads deleted data.
+        await db.transaction(
+          'rw',
+          [db.semesters, db.courses, db.patterns, db.sessions, db.syncTombstones, db.syncState],
+          async () => {
+            await db.syncTombstones.clear();
+            await db.semesters.toCollection().modify({ cloudId: null });
+            await db.courses.toCollection().modify({ cloudId: null });
+            await db.patterns.toCollection().modify({ cloudId: null });
+            await db.sessions.toCollection().modify({ cloudId: null });
+            const latest = (await db.syncState.get('singleton')) ?? defaultSyncState();
+            await db.syncState.put({
+              ...latest,
+              ownerUserId: userId,
+              ownerTerminated: false,
+              cursor: 0,
+              initialPushDone: false,
+              lastSyncedAtMs: null,
+              lastAccountPushedAt: null,
+              lastAccountRemoteAt: null,
+              cloudClearedPaused: true,
+            });
+          },
+        );
+        notifyDidSync();
+        return { ok: true };
+      } catch (err) {
+        paused = false;
+        return { ok: false, reason: err instanceof Error ? err.message : 'delete_cloud_failed' };
+      }
+    },
+
+    async resumeAfterCloudClear(userId: string): Promise<SyncRunResult> {
+      const latest = (await db.syncState.get('singleton')) ?? defaultSyncState();
+      await db.syncState.put({ ...latest, cloudClearedPaused: false });
+      paused = false;
+      return executeSingleFlight(userId, 'RECONCILE', true);
+    },
+
     pause(): void {
       paused = true;
+      queuedUserId = null;
+      queuedScope = null;
+    },
+
+    async stopAndDrain(): Promise<void> {
+      paused = true;
+      queuedUserId = null;
+      queuedScope = null;
+      if (inFlight) {
+        try {
+          await inFlight;
+        } catch {
+          // ignore
+        }
+      }
     },
 
     resume(): void {
       paused = false;
+    },
+
+    onDidSync(listener: () => void): () => void {
+      didSyncListeners.add(listener);
+      return () => {
+        didSyncListeners.delete(listener);
+      };
     },
 
     attachBrowserTriggers(getUserId: () => string | null): () => void {

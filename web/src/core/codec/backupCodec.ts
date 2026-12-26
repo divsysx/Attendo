@@ -775,6 +775,7 @@ interface WirePayload {
     colorArgb: number;
     archived: boolean;
     semesterRef: string | null;
+    instructor: string | null;
   }>;
   patterns: Array<{
     ref: string;
@@ -857,6 +858,7 @@ function decodeWirePayload(obj: ReadonlyMap<string, RawJsonValue>): WirePayload 
         colorArgb: getOptInt(m, 'colorArgb', 0, p),
         archived: getOptBool(m, 'archived', false, p),
         semesterRef: getOptString(m, 'semesterRef', p),
+        instructor: getOptString(m, 'instructor', p),
       };
     }),
     patterns: patternItems.map((item, i) => {
@@ -1076,6 +1078,7 @@ class WireReader {
       id,
       name: wire.name,
       code: wire.code,
+      instructor: wire.instructor?.trim() ? wire.instructor.trim().slice(0, 120) : null,
       targetPercent: target,
       colorArgb: wire.colorArgb,
       archived: wire.archived,
@@ -1395,6 +1398,7 @@ export const BackupCodec = {
         colorArgb: c.colorArgb,
         archived: c.archived,
         semesterRef: c.semesterId !== null ? `m${c.semesterId}` : null,
+        instructor: c.instructor ?? null,
       })),
       patterns: s.patterns.map((p) => ({
         ref: `p${p.id}`,

@@ -79,6 +79,7 @@ data class SemesterRecordDoc(
     val overallUnitsAttended: Int,
     val overallUnitsHeld: Int,
     val target: Percent,
+    val overallMeetsTarget: Boolean = overallPercent != null && overallPercent >= target,
     val section: String?,
     val batch: String?,
     val courses: List<CourseRow>,
@@ -147,6 +148,7 @@ object SemesterRecordRenderer {
             overallUnitsAttended = stats.tally.unitsAttended,
             overallUnitsHeld = stats.tally.unitsHeld,
             target = overallTarget,
+            overallMeetsTarget = stats.target.meetsTarget,
             section = section?.ifBlank { null },
             batch = batch?.ifBlank { null },
             courses = stats.perCourse

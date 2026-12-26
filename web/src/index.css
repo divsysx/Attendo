@@ -268,34 +268,3 @@ input[type="radio"] {
 .pb-safe {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
-
-/* Printable A4 Semester Record (PDF via window.print()) */
-.print-only {
-  display: none;
-}
-
-@media print {
-  @page {
-    size: A4 portrait;
-    margin: 14mm;
-  }
-
-  html,
-  body {
-    background: #ffffff !important;
-    color: #121417 !important;
-    font-size: 11pt;
-  }
-
-  .no-print {
-    display: none !important;
-  }
-
-  .print-only {
-    display: block !important;
-  }
-
-  .print-break-avoid {
-    break-inside: avoid;
-  }
-}

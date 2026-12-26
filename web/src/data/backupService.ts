@@ -16,7 +16,7 @@ import {
   formatIsoInstant,
   type BackupProblem,
 } from '../core';
-import type { AttendoDb, SyncStateRecord } from './db';
+import type { AttendoDb, SessionRecord, SyncStateRecord } from './db';
 
 export interface BackupServiceOptions {
   readonly db: AttendoDb;
@@ -27,6 +27,11 @@ export interface BackupServiceOptions {
 export interface ImportBackupOptions {
   readonly ownerUserId?: string;
   readonly maxKnownRemoteMs?: number | null;
+  /** Optional already-decoded snapshot (avoids double SHA-256 + decode on confirm). */
+  readonly predecodedSnapshot?: BackupSnapshot;
+  /** Optional hook to pause/drain sync during restore and resume afterward. */
+  readonly beforeReplace?: () => Promise<void>;
+  readonly afterReplace?: () => Promise<void> | void;
 }
 
 export type ImportBackupResult =
@@ -92,6 +97,7 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
           semesterId: c.semesterId,
           name: c.name,
           code: c.code,
+          instructor: c.instructor ?? null,
           targetPercent: Percent.ofBasisPoints(c.targetBasisPoints),
           colorArgb: c.colorArgb,
           archived: c.archived,
@@ -189,6 +195,10 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
           db.patterns.toArray(),
           db.sessions.toArray(),
         ]);
+        const oldCourseCloudMap = new Map<number, string>();
+        for (const c of oldCourses) {
+          if (c.id !== undefined && c.cloudId) oldCourseCloudMap.set(c.id, c.cloudId);
+        }
         const tombs = [
           ...oldSems
             .filter((r) => r.cloudId !== null)
@@ -216,6 +226,7 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
               userId: ownerUserId,
               deletedAtMs: ts,
               clientUpdatedAt: ts,
+              parentCloudId: oldCourseCloudMap.get(r.courseId) ?? null,
             })),
           ...oldSessions
             .filter((r) => r.cloudId !== null)
@@ -225,12 +236,14 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
               userId: ownerUserId,
               deletedAtMs: ts,
               clientUpdatedAt: ts,
+              parentCloudId: oldCourseCloudMap.get(r.courseId) ?? null,
             })),
         ];
         if (tombs.length > 0) {
           await db.syncTombstones.bulkPut(tombs);
         }
 
+        const prevSettings = await db.settings.get('singleton');
         await Promise.all([
           db.semesters.clear(),
           db.courses.clear(),
@@ -238,109 +251,141 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
           db.sessions.clear(),
         ]);
 
+        // Bulk-insert semesters
         const semIdMap = new Map<number, number>();
-        for (const s of snapshot.semesters) {
-          const newId = (await db.semesters.add({
-            cloudId: null,
-            year: s.year,
-            type: s.type,
-            startDate: s.startDate,
-            endDate: s.endDate,
-            archived: s.archived,
-            clientUpdatedAt: ts,
-          })) as number;
-          semIdMap.set(s.id, newId);
+        if (snapshot.semesters.length > 0) {
+          const semKeys = (await db.semesters.bulkAdd(
+            snapshot.semesters.map((s) => ({
+              cloudId: null,
+              year: s.year,
+              type: s.type,
+              startDate: s.startDate,
+              endDate: s.endDate,
+              archived: s.archived,
+              clientUpdatedAt: ts,
+            })),
+            { allKeys: true },
+          )) as number[];
+          snapshot.semesters.forEach((s, i) => {
+            if (semKeys[i] !== undefined) semIdMap.set(s.id, semKeys[i]);
+          });
         }
 
+        // Bulk-insert courses
         const courseIdMap = new Map<number, number>();
-        for (const c of snapshot.courses) {
-          const newId = (await db.courses.add({
-            cloudId: null,
-            semesterId: c.semesterId !== null ? (semIdMap.get(c.semesterId) ?? null) : null,
-            name: c.name,
-            code: c.code,
-            targetBasisPoints: c.targetPercent.basisPoints,
-            colorArgb: c.colorArgb,
-            archived: c.archived,
-            clientUpdatedAt: ts,
-          })) as number;
-          courseIdMap.set(c.id, newId);
+        if (snapshot.courses.length > 0) {
+          const courseKeys = (await db.courses.bulkAdd(
+            snapshot.courses.map((c) => ({
+              cloudId: null,
+              semesterId: c.semesterId !== null ? (semIdMap.get(c.semesterId) ?? null) : null,
+              name: c.name,
+              code: c.code,
+              instructor: c.instructor ?? null,
+              targetBasisPoints: c.targetPercent.basisPoints,
+              colorArgb: c.colorArgb,
+              archived: c.archived,
+              clientUpdatedAt: ts,
+            })),
+            { allKeys: true },
+          )) as number[];
+          snapshot.courses.forEach((c, i) => {
+            if (courseKeys[i] !== undefined) courseIdMap.set(c.id, courseKeys[i]);
+          });
         }
 
+        // Bulk-insert patterns
         const patternIdMap = new Map<number, number>();
-        for (const p of snapshot.patterns) {
-          const mappedCourseId = courseIdMap.get(p.courseId);
-          if (mappedCourseId === undefined) continue;
-          const newId = (await db.patterns.add({
-            cloudId: null,
-            courseId: mappedCourseId,
-            dayOfWeek: p.dayOfWeek,
-            startHour: p.startHour,
-            units: p.units,
-            kind: p.kind,
-            room: p.room,
-            effectiveFrom: p.effectiveFrom,
-            effectiveTo: p.effectiveTo,
-            clientUpdatedAt: ts,
-          })) as number;
-          patternIdMap.set(p.id, newId);
+        const validPatterns = snapshot.patterns.filter((p) => courseIdMap.has(p.courseId));
+        if (validPatterns.length > 0) {
+          const patKeys = (await db.patterns.bulkAdd(
+            validPatterns.map((p) => ({
+              cloudId: null,
+              courseId: courseIdMap.get(p.courseId)!,
+              dayOfWeek: p.dayOfWeek,
+              startHour: p.startHour,
+              units: p.units,
+              kind: p.kind,
+              room: p.room,
+              effectiveFrom: p.effectiveFrom,
+              effectiveTo: p.effectiveTo,
+              clientUpdatedAt: ts,
+            })),
+            { allKeys: true },
+          )) as number[];
+          validPatterns.forEach((p, i) => {
+            if (patKeys[i] !== undefined) patternIdMap.set(p.id, patKeys[i]);
+          });
         }
 
-        // Preserve retired/orphan patternIds as negative IDs distinct from null (ADHOC)
+        // Bulk-insert sessions (preserving retired/orphan patternIds as negative IDs)
         const orphanPatternMap = new Map<number, number>();
         let nextOrphanId = -1;
         const sessionIdMap = new Map<number, number>();
-        for (const s of snapshot.sessions) {
-          const mappedCourseId = courseIdMap.get(s.courseId);
-          if (mappedCourseId === undefined) continue;
-          let mappedPatternId: number | null = null;
-          if (s.patternId !== null) {
-            const live = patternIdMap.get(s.patternId);
-            if (live !== undefined) {
-              mappedPatternId = live;
-            } else {
-              let neg = orphanPatternMap.get(s.patternId);
-              if (neg === undefined) {
-                neg = nextOrphanId--;
-                orphanPatternMap.set(s.patternId, neg);
+        const validSessions = snapshot.sessions.filter((s) => courseIdMap.has(s.courseId));
+        if (validSessions.length > 0) {
+          const sessionRecords = validSessions.map((s) => {
+            let mappedPatternId: number | null = null;
+            if (s.patternId !== null) {
+              const live = patternIdMap.get(s.patternId);
+              if (live !== undefined) {
+                mappedPatternId = live;
+              } else {
+                let neg = orphanPatternMap.get(s.patternId);
+                if (neg === undefined) {
+                  neg = nextOrphanId--;
+                  orphanPatternMap.set(s.patternId, neg);
+                }
+                mappedPatternId = neg;
               }
-              mappedPatternId = neg;
             }
-          }
-          const newId = (await db.sessions.add({
-            cloudId: null,
-            courseId: mappedCourseId,
-            patternId: mappedPatternId,
-            date: s.date,
-            startHour: s.startHour,
-            unitsPlanned: s.unitsPlanned,
-            unitsMaskBits: s.unitsMask.clampedTo(s.unitsPlanned).bits,
-            status: s.status,
-            cancellationReason: s.cancellationReason,
-            kind: s.kind,
-            room: s.room,
-            note: s.note,
-            approvedAt: s.approvedAt,
-            lastEditedAt: s.lastEditedAt,
-            movedToSessionId: null,
-            movedFromSessionId: null,
-            clientUpdatedAt: ts,
-          })) as number;
-          sessionIdMap.set(s.id, newId);
-        }
+            return {
+              cloudId: null,
+              courseId: courseIdMap.get(s.courseId)!,
+              patternId: mappedPatternId,
+              date: s.date,
+              startHour: s.startHour,
+              unitsPlanned: s.unitsPlanned,
+              unitsMaskBits: s.unitsMask.clampedTo(s.unitsPlanned).bits,
+              status: s.status,
+              cancellationReason: s.cancellationReason,
+              kind: s.kind,
+              room: s.room,
+              note: s.note,
+              approvedAt: s.approvedAt,
+              lastEditedAt: s.lastEditedAt,
+              movedToSessionId: null as number | null,
+              movedFromSessionId: null as number | null,
+              clientUpdatedAt: ts,
+            };
+          });
+          const sesKeys = (await db.sessions.bulkAdd(sessionRecords, { allKeys: true })) as number[];
+          validSessions.forEach((s, i) => {
+            if (sesKeys[i] !== undefined) sessionIdMap.set(s.id, sesKeys[i]);
+          });
 
-        // Second pass to restore reschedule links
-        for (const s of snapshot.sessions) {
-          const newId = sessionIdMap.get(s.id);
-          if (newId === undefined) continue;
-          const movedTo = s.movedToSessionId !== null ? (sessionIdMap.get(s.movedToSessionId) ?? null) : null;
-          const movedFrom =
-            s.movedFromSessionId !== null ? (sessionIdMap.get(s.movedFromSessionId) ?? null) : null;
-          if (movedTo !== null || movedFrom !== null) {
-            await db.sessions.update(newId, {
+          // Batched second pass to restore reschedule links
+          const linkedUpdates: SessionRecord[] = [];
+          for (let i = 0; i < validSessions.length; i += 1) {
+            const s = validSessions[i]!;
+            const newId = sesKeys[i];
+            const baseRecord = sessionRecords[i];
+            if (newId === undefined || !baseRecord) continue;
+            const movedTo =
+              s.movedToSessionId !== null ? (sessionIdMap.get(s.movedToSessionId) ?? null) : null;
+            const movedFrom =
+              s.movedFromSessionId !== null
+                ? (sessionIdMap.get(s.movedFromSessionId) ?? null)
+                : null;
+            if (movedTo === null && movedFrom === null) continue;
+            linkedUpdates.push({
+              ...baseRecord,
+              id: newId,
               movedToSessionId: movedTo,
               movedFromSessionId: movedFrom,
             });
+          }
+          if (linkedUpdates.length > 0) {
+            await db.sessions.bulkPut(linkedUpdates);
           }
         }
 
@@ -360,6 +405,8 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
           joinedOn: snapshot.preferences.attendanceStart.joinedOn,
           clientUpdatedAt: ts,
           activeSemesterId: activeSem ? (semIdMap.get(activeSem.id) ?? null) : null,
+          appliedTimetableSequence: prevSettings?.appliedTimetableSequence ?? null,
+          dismissedMigrationNoticeKey: prevSettings?.dismissedMigrationNoticeKey ?? null,
         });
 
         const syncState = (await db.syncState.get('singleton')) ?? defaultSyncState();
@@ -381,33 +428,45 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
       rawJson: string,
       importOpts: ImportBackupOptions = {},
     ): Promise<ImportBackupResult> {
-      const decoded = await BackupCodec.decode(rawJson);
-      if (!decoded.ok) {
-        return { ok: false, problems: decoded.problems };
+      let snapshot = importOpts.predecodedSnapshot;
+      if (!snapshot) {
+        const decoded = await BackupCodec.decode(rawJson);
+        if (!decoded.ok) {
+          return { ok: false, problems: decoded.problems };
+        }
+        snapshot = decoded.backup.snapshot;
       }
 
-      // Save SafetySnapshot for single-step undo before mutating DB
-      const preRestoreJson = await this.exportBackupJson();
-      await db.safetySnapshot.put({
-        id: 'latest',
-        payloadJson: preRestoreJson,
-        createdAtMs: nowMs(),
-      });
+      await importOpts.beforeReplace?.();
+      try {
+        // Save SafetySnapshot for single-step undo before mutating DB (only if DB has data)
+        const existingCount = (await db.courses.count()) + (await db.sessions.count());
+        if (existingCount > 0) {
+          const preRestoreJson = await this.exportBackupJson();
+          await db.safetySnapshot.put({
+            id: 'latest',
+            payloadJson: preRestoreJson,
+            createdAtMs: nowMs(),
+          });
+        }
 
-      const syncState = await db.syncState.get('singleton');
-      const ownerUserId = importOpts.ownerUserId ?? syncState?.ownerUserId ?? '';
-      const ts = AttendanceSyncPolicy.effectiveMergeTimestamp(
-        Math.max(nowMs(), (syncState?.lastWriteMillis ?? 0) + 1),
-        importOpts.maxKnownRemoteMs ?? null,
-      );
+        const syncState = await db.syncState.get('singleton');
+        const ownerUserId = importOpts.ownerUserId ?? syncState?.ownerUserId ?? '';
+        const ts = AttendanceSyncPolicy.effectiveMergeTimestamp(
+          Math.max(nowMs(), (syncState?.lastWriteMillis ?? 0) + 1),
+          importOpts.maxKnownRemoteMs ?? null,
+        );
 
-      await replaceDbWithSnapshot(decoded.backup.snapshot, ts, ownerUserId);
+        await replaceDbWithSnapshot(snapshot, ts, ownerUserId);
+      } finally {
+        await importOpts.afterReplace?.();
+      }
       options.onSyncWake?.();
 
       return {
         ok: true,
-        coursesCount: decoded.backup.snapshot.courses.length,
-        sessionsCount: decoded.backup.snapshot.sessions.length,
+        coursesCount: snapshot.courses.length,
+        sessionsCount: snapshot.sessions.length,
       };
     },
 

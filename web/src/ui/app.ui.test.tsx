@@ -60,6 +60,11 @@ function createMockAuthStore(initial: AuthState): AuthStore & {
       state = { status: 'signed_out', userId: null };
       for (const l of listeners) l(state);
     },
+    resolveOwnerMismatchStartFresh: async () => {
+      state = { status: 'authenticated', userId: state.userId ?? 'user-1' };
+      for (const l of listeners) l(state);
+      return state;
+    },
     dispose: () => {},
   };
 }
@@ -251,6 +256,22 @@ describe('Attendo Web Stage 3 UI', () => {
       termEnd: '2026-05-15',
       holidays: [],
       workingSaturdays: [],
+      section: 'CSE-A',
+      batch: 'A1',
+      displayName: null,
+      attendanceBasis: 'UNIVERSITY',
+      joinedOn: null,
+      clientUpdatedAt: 1,
+      activeSemesterId: semId,
+    });
+    await db.settings.put({
+      id: 'singleton',
+      overallTargetBp: 7500,
+      defaultTargetBp: 7500,
+      termStart: '2026-01-05',
+      termEnd: '2026-05-15',
+      holidays: [],
+      workingSaturdays: [],
       section: null,
       batch: null,
       displayName: null,
@@ -351,7 +372,7 @@ describe('Attendo Web Stage 3 UI', () => {
     const matches = await screen.findAllByText(/5999\/8000 hours/i);
     expect(matches.length).toBeGreaterThanOrEqual(1);
     // Exact BigInt cross-multiplication: 5999/8000 is strictly below 75% -> needs 4h (6003/8004 = 75%)!
-    expect(screen.getByText(/Attend next 4h to reach 75%/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/Attend next 4h to reach 75%/i).length).toBeGreaterThanOrEqual(1);
   });
 
   it('4. DayReview handles OTHER cancel note cleared on reopen, disabled-visible Split pills, and Term ended', async () => {
@@ -361,6 +382,22 @@ describe('Attendo Web Stage 3 UI', () => {
       type: 'EVEN',
       startDate: '2026-01-05',
       endDate: '2026-05-15',
+    });
+    await db.settings.put({
+      id: 'singleton',
+      overallTargetBp: 7500,
+      defaultTargetBp: 7500,
+      termStart: '2026-01-05',
+      termEnd: '2026-05-15',
+      holidays: [],
+      workingSaturdays: [],
+      section: 'CSE-A',
+      batch: 'A1',
+      displayName: null,
+      attendanceBasis: 'UNIVERSITY',
+      joinedOn: null,
+      clientUpdatedAt: 1,
+      activeSemesterId: semId,
     });
     const courseId = await repo.createCourse({
       semesterId: semId,
@@ -435,10 +472,10 @@ describe('Attendo Web Stage 3 UI', () => {
       </MemoryRouter>,
     );
 
-    // Initially All batches selected -> needsBatchCheck alert + 2h merged clash on MONDAY 9 AM–11 AM
+    // Initially All batches selected -> needsBatchCheck alert + 2h merged clash on Mon 9 AM–11 AM
     expect(await screen.findByText(/Check your lab or tutorial batch/i)).toBeInTheDocument();
     expect(screen.getByText(/Clashes to check \(1\)/i)).toBeInTheDocument();
-    expect(screen.getByText(/MONDAY · 9.*11 AM/i)).toBeInTheDocument();
+    expect(screen.getByText(/Mon · 9.*11 AM/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Create 3 courses/i })).toBeInTheDocument();
 
     // Pick batch A1 -> needsBatchCheck alert disappears
@@ -462,6 +499,22 @@ describe('Attendo Web Stage 3 UI', () => {
       type: 'EVEN',
       startDate: '2026-01-05',
       endDate: '2026-05-15',
+    });
+    await db.settings.put({
+      id: 'singleton',
+      overallTargetBp: 7500,
+      defaultTargetBp: 7500,
+      termStart: '2026-01-05',
+      termEnd: '2026-05-15',
+      holidays: [],
+      workingSaturdays: [],
+      section: 'CSE-A',
+      batch: 'A1',
+      displayName: null,
+      attendanceBasis: 'UNIVERSITY',
+      joinedOn: null,
+      clientUpdatedAt: 1,
+      activeSemesterId: semId,
     });
     const courseId = await repo.createCourse({
       semesterId: semId,
@@ -542,7 +595,7 @@ describe('Attendo Web Stage 3 UI', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByRole('heading', { name: /Room radar/i })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /^Rooms$/i })).toBeInTheDocument();
     expect(realtimeDemandSpy).toHaveBeenCalledWith(true);
 
     unmount();
@@ -596,5 +649,111 @@ describe('Attendo Web Stage 3 UI', () => {
     await waitFor(() => {
       expect(screen.queryByRole('dialog', { name: /New semester available/i })).not.toBeInTheDocument();
     });
+  });
+
+  it('10. quarantines owner_mismatch behind gate and blocks rendering previous account data', async () => {
+    const { services, repo } = createTestServices({
+      authState: { status: 'owner_mismatch', userId: 'user-2', previousOwnerId: 'user-1' },
+    });
+    const semId = await repo.createSemester({
+      year: 2026,
+      type: 'EVEN',
+      startDate: '2026-01-05',
+      endDate: '2026-05-15',
+    });
+    await repo.createCourse({
+      semesterId: semId,
+      code: 'SECRET101',
+      name: 'Other User Course',
+      targetBasisPoints: 7500,
+      colorArgb: 0xff8e95a0,
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <AttendoApp services={services} todayOverride="2026-02-10" />
+      </MemoryRouter>,
+    );
+
+    expect(
+      await screen.findByRole('alertdialog', { name: /Different account data on this browser/i }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/SECRET101/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Export backup \(JSON\)/i })).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /Start fresh for this account/i }),
+    ).toBeInTheDocument();
+  });
+
+  it('11. renders cloud-cleared paused banner with Export, Re-upload, and Sign out actions', async () => {
+    const { services, db, repo } = createTestServices();
+    const semId = await repo.createSemester({
+      year: 2026,
+      type: 'EVEN',
+      startDate: '2026-01-05',
+      endDate: '2026-05-15',
+    });
+    await repo.createCourse({
+      semesterId: semId,
+      code: 'CS301',
+      name: 'Operating Systems',
+      targetBasisPoints: 7500,
+      colorArgb: 0xff8e95a0,
+    });
+    await db.syncState.put({
+      id: 'singleton',
+      ownerUserId: 'user-1',
+      ownerTerminated: false,
+      loggedOutEditsForUserId: null,
+      cursor: 0,
+      initialPushDone: false,
+      lastSyncedAtMs: null,
+      lastWriteMillis: 100,
+      lastAccountPushedAt: null,
+      lastAccountRemoteAt: null,
+      cloudClearedPaused: true,
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <AttendoApp services={services} todayOverride="2026-02-10" />
+      </MemoryRouter>,
+    );
+
+    expect(
+      await screen.findByText(/Cloud attendance data deleted · Sync is paused/i),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Export backup \(JSON\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Re-upload to cloud/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Sign out & clear browser/i })).toBeInTheDocument();
+  });
+
+  it('12. edits optional instructor in CourseEditorPage and displays it on CourseDetailPage', async () => {
+    const { services, repo } = createTestServices();
+    const semId = await repo.createSemester({
+      year: 2026,
+      type: 'EVEN',
+      startDate: '2026-01-05',
+      endDate: '2026-05-15',
+    });
+    const courseId = await repo.createCourse({
+      semesterId: semId,
+      code: 'CS301',
+      name: 'Operating Systems',
+      targetBasisPoints: 7500,
+      colorArgb: 0xff8e95a0,
+    });
+
+    render(
+      <MemoryRouter initialEntries={[`/courses/${courseId}/edit`]}>
+        <AttendoApp services={services} todayOverride="2026-02-10" />
+      </MemoryRouter>,
+    );
+
+    const instructorInput = await screen.findByLabelText(/Instructor \(optional\)/i);
+    fireEvent.change(instructorInput, { target: { value: 'Prof. Grace Hopper' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save changes/i }));
+
+    expect(await screen.findByText(/Instructor: Prof\. Grace Hopper/i)).toBeInTheDocument();
   });
 });

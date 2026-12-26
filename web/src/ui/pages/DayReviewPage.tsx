@@ -3,7 +3,9 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, Plus, X } from 'lucide-react';
 import {
   TimeGrid,
+  UnitMask,
   addDays,
+  dayOfWeekOf,
   type IsoDate,
   type SessionKindName,
 } from '../../core';
@@ -18,7 +20,9 @@ export function DayReviewPage() {
   const { date: paramDate } = useParams<{ date: string }>();
   const navigate = useNavigate();
   const {
+    auth,
     today,
+    calendar,
     effectiveTermEnd,
     courseModels,
     sessionModels,
@@ -38,6 +42,7 @@ export function DayReviewPage() {
   const [extraUnits, setExtraUnits] = useState(1);
   const [extraKind, setExtraKind] = useState<SessionKindName>('LECTURE');
   const [extraRoom, setExtraRoom] = useState('');
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   useEffect(() => {
     void ensureSessionsForDate(date);
@@ -48,6 +53,16 @@ export function DayReviewPage() {
       setExtraCourseId(courseModels[0].id);
     }
   }, [courseModels, extraCourseId]);
+
+  // Close Extra Class modal on Escape
+  useEffect(() => {
+    if (!addOpen) return;
+    function onEsc(e: KeyboardEvent) {
+      if (e.key === 'Escape') setAddOpen(false);
+    }
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [addOpen]);
 
   const courseById = useMemo(
     () => new Map(courseModels.map((c) => [c.id, c])),
@@ -61,6 +76,17 @@ export function DayReviewPage() {
         .sort((a, b) => a.startHour - b.startHour),
     [sessionModels, date],
   );
+
+  const nonTeachingReason = useMemo(() => {
+    if (calendar.isTeachingDay(date)) return null;
+    if (date < calendar.termStart) return 'Before term start';
+    if (date > calendar.termEnd) return 'Term ended';
+    if (calendar.holidays.has(date)) return 'Holiday';
+    const dow = dayOfWeekOf(date);
+    if (dow === 'SUNDAY') return 'Sunday · No scheduled classes';
+    if (dow === 'SATURDAY') return 'Non-working Saturday';
+    return 'Non-teaching day';
+  }, [calendar, date]);
 
   // Keyboard shortcuts: Left / Right / T
   useEffect(() => {
@@ -81,9 +107,35 @@ export function DayReviewPage() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [date, navigate, today]);
 
+  async function handleBulkDay(mode: 'present' | 'absent' | 'cancel') {
+    if (daySessions.length === 0 || isFutureDay || bulkBusy) return;
+    setBulkBusy(true);
+    try {
+      for (const s of daySessions) {
+        if (mode === 'present') {
+          await services.repo.approveSession(s.id, UnitMask.allPresent(s.unitsPlanned).bits);
+        } else if (mode === 'absent') {
+          await services.repo.markSessionAbsent(s.id);
+        } else {
+          await services.repo.cancelSession(s.id, 'FACULTY_CANCELLED', null);
+        }
+      }
+      await reload();
+      showToast(
+        mode === 'present'
+          ? 'Marked all classes present'
+          : mode === 'absent'
+            ? 'Marked all classes absent'
+            : 'Cancelled all classes for this day',
+      );
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
   return (
     <div className="mx-auto max-w-2xl space-y-4">
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-[var(--ink-primary)]">
             {formatShortDate(date)}
@@ -91,7 +143,18 @@ export function DayReviewPage() {
           <p className="tabular-nums text-xs text-[var(--ink-muted)]">{date}</p>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <input
+            type="date"
+            aria-label="Jump to date"
+            value={date}
+            onChange={(e) => {
+              if (/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)) {
+                navigate(`/day/${e.target.value}`);
+              }
+            }}
+            className="min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--ink-primary)]"
+          />
           <button
             type="button"
             aria-label="Previous day"
@@ -119,7 +182,7 @@ export function DayReviewPage() {
       </div>
 
       {/* Day summary card */}
-      <GroupedSurface className="p-4">
+      <GroupedSurface className="space-y-3 p-4">
         {isAfterTermEnd ? (
           <div className="space-y-1">
             <p className="text-sm font-semibold text-[var(--ink-primary)]">Term ended</p>
@@ -138,12 +201,17 @@ export function DayReviewPage() {
             </p>
           </div>
         ) : (
-          <div className="flex items-center justify-between gap-3">
-            <p className="tabular-nums text-xs text-[var(--ink-muted)]">
-              {daySessions.length === 0
-                ? 'No classes scheduled for this day.'
-                : `${daySessions.length} ${daySessions.length === 1 ? 'class' : 'classes'} scheduled`}
-            </p>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="tabular-nums text-xs text-[var(--ink-muted)]">
+                {daySessions.length === 0
+                  ? nonTeachingReason ?? 'No classes scheduled for this day.'
+                  : `${daySessions.length} ${daySessions.length === 1 ? 'class' : 'classes'} scheduled`}
+              </p>
+              {nonTeachingReason && daySessions.length > 0 && (
+                <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">{nonTeachingReason}</p>
+              )}
+            </div>
             {courseModels.length > 0 && (
               <button
                 type="button"
@@ -156,6 +224,35 @@ export function DayReviewPage() {
             )}
           </div>
         )}
+
+        {!isFutureDay && !isAfterTermEnd && daySessions.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-hairline)] pt-3">
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => void handleBulkDay('present')}
+              className="min-h-[36px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-surface-interactive)] disabled:opacity-50"
+            >
+              Mark all present
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => void handleBulkDay('absent')}
+              className="min-h-[36px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-surface-interactive)] disabled:opacity-50"
+            >
+              Miss all
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => void handleBulkDay('cancel')}
+              className="min-h-[36px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-surface-interactive)] disabled:opacity-50"
+            >
+              Cancel day
+            </button>
+          </div>
+        )}
       </GroupedSurface>
 
       {/* Session cards */}
@@ -165,6 +262,7 @@ export function DayReviewPage() {
             key={session.id}
             session={session}
             course={courseById.get(session.courseId)}
+            disabled={isFutureDay}
             onCourseClick={() => navigate(`/courses/${session.courseId}`)}
             onApprove={async (maskBits) => {
               await services.repo.approveSession(session.id, maskBits);
@@ -182,10 +280,19 @@ export function DayReviewPage() {
               showToast('Session cancelled');
             }}
             onReopen={async () => {
-              await services.repo.reopenSession(session.id);
+              await services.repo.reopenSession(session.id, auth.userId ?? undefined);
               await reload();
               showToast('Session reopened');
             }}
+            onDelete={
+              session.patternId === null
+                ? async () => {
+                    await services.repo.deleteSession(session.id, auth.userId ?? undefined);
+                    await reload();
+                    showToast('Extra class removed');
+                  }
+                : undefined
+            }
           />
         ))}
       </div>
@@ -232,8 +339,14 @@ export function DayReviewPage() {
               }}
             >
               <div>
-                <label className="block text-xs font-medium text-[var(--ink-muted)]">Course</label>
+                <label
+                  htmlFor="extra-course"
+                  className="block text-xs font-medium text-[var(--ink-muted)]"
+                >
+                  Course
+                </label>
                 <select
+                  id="extra-course"
                   value={extraCourseId}
                   onChange={(e) => setExtraCourseId(Number(e.target.value))}
                   className="mt-1 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--ink-primary)]"
@@ -248,10 +361,14 @@ export function DayReviewPage() {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-[var(--ink-muted)]">
+                  <label
+                    htmlFor="extra-start-hour"
+                    className="block text-xs font-medium text-[var(--ink-muted)]"
+                  >
                     Start hour
                   </label>
                   <select
+                    id="extra-start-hour"
                     value={extraStartHour}
                     onChange={(e) => {
                       const h = Number(e.target.value);
@@ -269,10 +386,14 @@ export function DayReviewPage() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-[var(--ink-muted)]">
+                  <label
+                    htmlFor="extra-units"
+                    className="block text-xs font-medium text-[var(--ink-muted)]"
+                  >
                     Hours
                   </label>
                   <select
+                    id="extra-units"
                     value={extraUnits}
                     onChange={(e) => setExtraUnits(Number(e.target.value))}
                     className="mt-1 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--ink-primary)]"
@@ -290,8 +411,14 @@ export function DayReviewPage() {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-[var(--ink-muted)]">Kind</label>
+                  <label
+                    htmlFor="extra-kind"
+                    className="block text-xs font-medium text-[var(--ink-muted)]"
+                  >
+                    Kind
+                  </label>
                   <select
+                    id="extra-kind"
                     value={extraKind}
                     onChange={(e) => setExtraKind(e.target.value as SessionKindName)}
                     className="mt-1 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--ink-primary)]"
@@ -302,8 +429,14 @@ export function DayReviewPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-[var(--ink-muted)]">Room</label>
+                  <label
+                    htmlFor="extra-room"
+                    className="block text-xs font-medium text-[var(--ink-muted)]"
+                  >
+                    Room
+                  </label>
                   <input
+                    id="extra-room"
                     type="text"
                     value={extraRoom}
                     onChange={(e) => setExtraRoom(e.target.value)}

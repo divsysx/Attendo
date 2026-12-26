@@ -6,14 +6,26 @@ import {
   RoomAvailability,
   SectionSeeder,
   TimeGrid,
+  type DayOfWeek,
 } from '../../core';
 import { useApp } from '../AppContext';
 import { GroupedSurface } from '../components/Primitives';
+
+const SHORT_DAY: Record<DayOfWeek, string> = {
+  MONDAY: 'Mon',
+  TUESDAY: 'Tue',
+  WEDNESDAY: 'Wed',
+  THURSDAY: 'Thu',
+  FRIDAY: 'Fri',
+  SATURDAY: 'Sat',
+  SUNDAY: 'Sun',
+};
 
 export function SeedPage() {
   const {
     effectiveTimetable,
     activeSemester,
+    courseModels,
     settings,
     services,
     reload,
@@ -37,6 +49,11 @@ export function SeedPage() {
   const [excludedCodes, setExcludedCodes] = useState<ReadonlySet<string>>(() => new Set());
   const [creating, setCreating] = useState(false);
 
+  const existingCodes = useMemo(
+    () => new Set(courseModels.map((c) => c.code.trim().toLowerCase())),
+    [courseModels],
+  );
+
   const termStart =
     activeSemester?.startDate ?? effectiveTimetable?.termHint?.startDate ?? settings.termStart;
 
@@ -54,10 +71,14 @@ export function SeedPage() {
     );
   }, [effectiveTimetable, effectiveSection, termStart, batch, settings.defaultTargetBp]);
 
-  const selectedProposals = useMemo(() => {
+  const selectableProposals = useMemo(() => {
     if (!plan) return [];
-    return plan.proposals.filter((p) => !excludedCodes.has(p.course.code));
-  }, [plan, excludedCodes]);
+    return plan.proposals.filter((p) => !existingCodes.has(p.course.code.trim().toLowerCase()));
+  }, [plan, existingCodes]);
+
+  const selectedProposals = useMemo(() => {
+    return selectableProposals.filter((p) => !excludedCodes.has(p.course.code));
+  }, [selectableProposals, excludedCodes]);
 
   // Live selection-aware range-merged clashes
   const liveClashes = useMemo(
@@ -245,7 +266,7 @@ export function SeedPage() {
               >
                 <div>
                   <p className="font-semibold text-[var(--band-absent-text)]">
-                    {clash.dayOfWeek} · {TimeGrid.rangeLabel(clash.startHour, clash.units)}
+                    {SHORT_DAY[clash.dayOfWeek]} · {TimeGrid.rangeLabel(clash.startHour, clash.units)}
                   </p>
                   <p className="mt-0.5 text-[var(--ink-muted)]">
                     {clash.subjects.join(' vs ')}
@@ -261,33 +282,75 @@ export function SeedPage() {
       )}
 
       {/* Proposed courses list */}
-      <GroupedSurface title="Courses in this section">
+      <GroupedSurface
+        title="Courses in this section"
+        action={
+          selectableProposals.length > 0 && (
+            <div className="flex items-center gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setExcludedCodes(new Set())}
+                className="font-medium text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+              >
+                All
+              </button>
+              <span className="text-[var(--border-strong)]">·</span>
+              <button
+                type="button"
+                onClick={() =>
+                  setExcludedCodes(new Set(selectableProposals.map((p) => p.course.code)))
+                }
+                className="font-medium text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+              >
+                None
+              </button>
+            </div>
+          )
+        }
+      >
         <ul className="divide-y divide-[var(--border-hairline)]">
           {(plan?.proposals ?? []).map((proposal) => {
-            const checked = !excludedCodes.has(proposal.course.code);
+            const alreadyTracked = existingCodes.has(proposal.course.code.trim().toLowerCase());
+            const checked = !alreadyTracked && !excludedCodes.has(proposal.course.code);
             return (
               <li key={proposal.course.code}>
-                <label className="flex min-h-[56px] cursor-pointer items-center justify-between gap-3 px-4 py-3 hover:bg-[var(--bg-surface-interactive)]">
+                <label
+                  className={`flex min-h-[56px] items-center justify-between gap-3 px-4 py-3 ${
+                    alreadyTracked
+                      ? 'cursor-default opacity-60'
+                      : 'cursor-pointer hover:bg-[var(--bg-surface-interactive)]'
+                  }`}
+                >
                   <div className="flex items-start gap-3 min-w-0">
                     <span
                       className={`mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border ${
-                        checked
+                        checked || alreadyTracked
                           ? 'border-transparent bg-[var(--accent-primary)] text-[var(--accent-on-primary)]'
                           : 'border-[var(--border-strong)] bg-transparent'
                       }`}
                     >
-                      {checked && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
+                      {(checked || alreadyTracked) && (
+                        <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
                     </span>
                     <input
                       type="checkbox"
+                      disabled={alreadyTracked}
                       checked={checked}
                       onChange={() => toggleProposal(proposal.course.code)}
                       className="sr-only"
                     />
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-medium text-[var(--ink-primary)]">
-                        {proposal.course.code} · {proposal.course.name}
-                      </p>
+                      <div className="flex items-center gap-2">
+                        <p className="truncate text-sm font-medium text-[var(--ink-primary)]">
+                          {proposal.course.code} · {proposal.course.name}
+                        </p>
+                        {alreadyTracked && (
+                          <span className="rounded bg-[var(--bg-surface-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ink-muted)]">
+                            Already added
+                          </span>
+                        )}
+                      </div>
                       <p className="truncate text-xs text-[var(--ink-muted)]">
                         {proposal.scheduleLabel}
                       </p>

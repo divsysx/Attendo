@@ -17,6 +17,7 @@ import com.attendo.data.account.HandoffNotice
 import com.attendo.data.account.HandoffOutcome
 import com.attendo.data.account.SignOutcome
 import com.attendo.data.sync.AttendanceSyncEngine
+import com.attendo.data.sync.DeleteCloudDataResult
 import com.attendo.data.sync.SyncPassResult
 import com.attendo.ui.container
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -100,6 +101,10 @@ class AccountViewModel(
     private val syncing = MutableStateFlow(false)
 
     private val syncResult = MutableStateFlow<AccountSyncResult?>(null)
+
+    private val clearingCloud = MutableStateFlow(false)
+
+    private val cloudClearResult = MutableStateFlow<CloudClearResult?>(null)
 
     init {
         // The browser round-trip ends without a second press: the callback either
@@ -216,9 +221,10 @@ class AccountViewModel(
         // were signed out. See AccountManager.accountRemoved.
         manager?.accountRemoved ?: MutableStateFlow(false),
         flowsCombined,
-        syncing,
-        syncResult,
-    ) { account, accountRemoved, details, syncingNow, syncResultNow ->
+        combine(syncing, syncResult, clearingCloud, cloudClearResult) { s, sr, cc, ccr ->
+            Quad(s, sr, cc, ccr)
+        },
+    ) { account, accountRemoved, details, syncQuad ->
         AccountUiState(
             available = manager != null,
             account = account,
@@ -234,8 +240,10 @@ class AccountViewModel(
             signingOut = details.signingOut,
             message = details.message,
             transitionPrompt = details.prompt,
-            syncing = syncingNow,
-            syncResult = syncResultNow,
+            syncing = syncQuad.first,
+            syncResult = syncQuad.second,
+            clearingCloud = syncQuad.third,
+            cloudClearResult = syncQuad.fourth,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), AccountUiState())
 
@@ -345,6 +353,43 @@ class AccountViewModel(
                 syncResult.value = AccountSyncResult.Unreachable
             } finally {
                 syncing.value = false
+            }
+        }
+    }
+
+    fun deleteCloudData() {
+        val account = manager ?: return
+        val engine = syncEngine ?: run {
+            cloudClearResult.value = CloudClearResult.Unavailable
+            return
+        }
+        if (clearingCloud.value || syncing.value || signingOut.value || linking.value || signingIn.value) return
+        viewModelScope.launch {
+            clearingCloud.value = true
+            cloudClearResult.value = null
+            try {
+                when (engine.deleteMyCloudData()) {
+                    DeleteCloudDataResult.Cleared -> {
+                        // Disconnect this phone from cloud sync so local attendance stays intact
+                        // without immediately re-uploading the just-deleted data.
+                        account.signOut()
+                        cloudClearResult.value = CloudClearResult.Cleared
+                    }
+                    DeleteCloudDataResult.Unreachable -> {
+                        cloudClearResult.value = CloudClearResult.Unreachable
+                    }
+                    DeleteCloudDataResult.Refused -> {
+                        cloudClearResult.value = CloudClearResult.Refused
+                    }
+                    DeleteCloudDataResult.NotLinked -> {
+                        cloudClearResult.value = CloudClearResult.Unavailable
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "operation: AccountViewModel.deleteCloudData() catch", e)
+                cloudClearResult.value = CloudClearResult.Unreachable
+            } finally {
+                clearingCloud.value = false
             }
         }
     }
@@ -567,7 +612,21 @@ data class AccountUiState(
      * [message], which answers sign-in / sign-out.
      */
     val syncResult: AccountSyncResult? = null,
+    /** True while Delete cloud attendance data is in flight. */
+    val clearingCloud: Boolean = false,
+    /** Result of the last Delete cloud attendance data action. */
+    val cloudClearResult: CloudClearResult? = null,
 )
+
+private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
+/** The outcome of explicitly erasing server-side attendance data. */
+sealed interface CloudClearResult {
+    data object Cleared : CloudClearResult
+    data object Unreachable : CloudClearResult
+    data object Refused : CloudClearResult
+    data object Unavailable : CloudClearResult
+}
 
 /** The one-line answers a Sync now press can get. Not an [AccountMessage]. */
 sealed interface AccountSyncResult {

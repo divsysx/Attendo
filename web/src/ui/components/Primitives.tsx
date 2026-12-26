@@ -353,6 +353,8 @@ export function SessionCard({
   onCancel,
   onReopen,
   onCourseClick,
+  onDelete,
+  disabled = false,
 }: {
   session: ClassSession;
   course: Course | undefined;
@@ -361,6 +363,8 @@ export function SessionCard({
   onCancel: (reason: CancellationReason, note: string | null) => Promise<void> | void;
   onReopen: () => Promise<void> | void;
   onCourseClick?: () => void;
+  onDelete?: () => Promise<void> | void;
+  disabled?: boolean;
 }) {
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState<CancellationReason>(
@@ -369,6 +373,18 @@ export function SessionCard({
   const [cancelNote, setCancelNote] = useState(
     session.cancellationReason === 'OTHER' ? (session.note ?? '') : '',
   );
+
+  useEffect(() => {
+    if (!cancelModalOpen) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setCancelModalOpen(false);
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [cancelModalOpen]);
 
   const isCancelled = session.status === 'CANCELLED';
   const isHeld = session.status === 'HELD';
@@ -446,9 +462,10 @@ export function SessionCard({
       >
         <button
           type="button"
+          disabled={disabled}
           onClick={() => void onApprove(fullMask)}
           aria-pressed={isFullPresent}
-          className={`min-h-[44px] rounded-md px-2 text-xs font-medium transition-colors ${
+          className={`min-h-[44px] rounded-md px-2 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
             isFullPresent
               ? 'band-full font-semibold'
               : 'text-[var(--ink-primary)] hover:bg-[var(--bg-surface-interactive)]'
@@ -458,9 +475,10 @@ export function SessionCard({
         </button>
         <button
           type="button"
+          disabled={disabled}
           onClick={() => void onAbsent()}
           aria-pressed={isFullAbsent}
-          className={`min-h-[44px] rounded-md px-2 text-xs font-medium transition-colors ${
+          className={`min-h-[44px] rounded-md px-2 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
             isFullAbsent
               ? 'band-absent font-semibold'
               : 'text-[var(--ink-primary)] hover:bg-[var(--bg-surface-interactive)]'
@@ -470,13 +488,14 @@ export function SessionCard({
         </button>
         <button
           type="button"
+          disabled={disabled}
           onClick={() => {
             setCancelReason(session.cancellationReason ?? 'FACULTY_CANCELLED');
             setCancelNote(session.cancellationReason === 'OTHER' ? (session.note ?? '') : '');
             setCancelModalOpen(true);
           }}
           aria-pressed={isCancelled}
-          className={`min-h-[44px] rounded-md px-2 text-xs font-medium transition-colors ${
+          className={`min-h-[44px] rounded-md px-2 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
             isCancelled
               ? 'band-cancelled font-semibold'
               : 'text-[var(--ink-primary)] hover:bg-[var(--bg-surface-interactive)]'
@@ -486,7 +505,7 @@ export function SessionCard({
         </button>
       </div>
 
-      {/* Inline Split hour pills (disabled-visible when cancelled) */}
+      {/* Inline Split hour pills (disabled-visible when cancelled or future) */}
       {session.unitsPlanned > 1 && (
         <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
           <span className="text-xs text-[var(--ink-muted)]">Split:</span>
@@ -497,7 +516,7 @@ export function SessionCard({
               <button
                 key={idx}
                 type="button"
-                disabled={isCancelled}
+                disabled={isCancelled || disabled}
                 aria-pressed={present}
                 aria-label={`${hourLabel}, Hour ${idx + 1}`}
                 onClick={() => {
@@ -516,7 +535,7 @@ export function SessionCard({
               </button>
             );
           })}
-          {isCancelled && (
+          {isCancelled && !disabled && (
             <button
               type="button"
               onClick={() => void onReopen()}
@@ -528,15 +547,26 @@ export function SessionCard({
         </div>
       )}
 
-      {session.unitsPlanned === 1 && isCancelled && (
-        <div className="mt-2 flex justify-end">
-          <button
-            type="button"
-            onClick={() => void onReopen()}
-            className="text-xs font-medium text-[var(--ink-primary)] underline underline-offset-2"
-          >
-            Reopen session
-          </button>
+      {((session.unitsPlanned === 1 && isCancelled && !disabled) || (onDelete && session.patternId === null)) && (
+        <div className="mt-2 flex items-center justify-end gap-3">
+          {onDelete && session.patternId === null && (
+            <button
+              type="button"
+              onClick={() => void onDelete()}
+              className="text-xs font-medium text-[var(--error-fg)] underline underline-offset-2"
+            >
+              Delete extra class
+            </button>
+          )}
+          {session.unitsPlanned === 1 && isCancelled && !disabled && (
+            <button
+              type="button"
+              onClick={() => void onReopen()}
+              className="text-xs font-medium text-[var(--ink-primary)] underline underline-offset-2"
+            >
+              Reopen session
+            </button>
+          )}
         </div>
       )}
 
@@ -854,70 +884,71 @@ export function KeyboardShortcutsModal({
 }
 
 /**
- * Printable A4 Semester Record (PDF via browser print).
+ * Exact 1:1 SVG recreation of Android's adaptive launcher icon (`#7A2E3B` burgundy background +
+ * white checklist strokes & checkmark from `ic_launcher_foreground.xml`).
  */
-export function PrintableSemesterRecord() {
-  const { activeSemester, courseModels, sessionModels, settings, window: attendanceWindow } =
-    useApp();
-
-  const overallTally = AttendanceEngine.tallyOf(attendanceWindow.filter(sessionModels));
-  const overallTarget = Percent.ofBasisPoints(settings.overallTargetBp);
-  const overallPct = overallTally.percent;
-
+export function AttendoMark({ size = 28, className = '' }: { size?: number; className?: string }) {
   return (
-    <div className="print-only">
-      <h1 className="text-xl font-bold">
-        Attendo — Semester Attendance Record
-        {activeSemester ? ` (${activeSemester.type} ${activeSemester.year})` : ''}
-      </h1>
-      <p className="mt-1 text-sm">
-        Term: {activeSemester?.startDate ?? settings.termStart} to{' '}
-        {activeSemester?.endDate ?? settings.termEnd} · Overall target: {overallTarget.format(2)}%
-      </p>
-      <p className="tabular-nums mt-2 text-sm font-semibold">
-        Overall: {overallTally.unitsAttended}/{overallTally.unitsHeld} hours (
-        {overallPct ? `${overallPct.format(2)}%` : '—'})
-      </p>
-
-      <table className="mt-4 w-full border-collapse text-left text-xs">
-        <thead>
-          <tr className="border-b border-black">
-            <th className="py-1.5">Code</th>
-            <th className="py-1.5">Course</th>
-            <th className="py-1.5 text-right">Attended</th>
-            <th className="py-1.5 text-right">Conducted</th>
-            <th className="py-1.5 text-right">Target</th>
-            <th className="py-1.5 text-right">Percent</th>
-          </tr>
-        </thead>
-        <tbody>
-          {courseModels.map((course) => {
-            const t = AttendanceEngine.tallyOf(
-              attendanceWindow.filter(sessionModels.filter((s) => s.courseId === course.id)),
-            );
-            const pct = t.percent ? `${t.percent.format(2)}%` : '—';
-            return (
-              <tr key={course.id} className="print-break-avoid border-b border-gray-300">
-                <td className="py-1.5 font-medium">{course.code}</td>
-                <td className="py-1.5">{course.name}</td>
-                <td className="tabular-nums py-1.5 text-right">{t.unitsAttended}h</td>
-                <td className="tabular-nums py-1.5 text-right">{t.unitsHeld}h</td>
-                <td className="tabular-nums py-1.5 text-right">{course.targetPercent.format(2)}%</td>
-                <td className="tabular-nums py-1.5 text-right font-semibold">{pct}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 108 108"
+      width={size}
+      height={size}
+      className={className}
+      aria-hidden="true"
+    >
+      <rect width="108" height="108" rx="22" fill="#7A2E3B" />
+      <path
+        d="M32 44 h20"
+        fill="none"
+        stroke="#FFFFFF"
+        strokeWidth="5"
+        strokeOpacity="0.55"
+        strokeLinecap="round"
+      />
+      <path
+        d="M32 56 h14"
+        fill="none"
+        stroke="#FFFFFF"
+        strokeWidth="5"
+        strokeOpacity="0.55"
+        strokeLinecap="round"
+      />
+      <path
+        d="M32 68 h10"
+        fill="none"
+        stroke="#FFFFFF"
+        strokeWidth="5"
+        strokeOpacity="0.55"
+        strokeLinecap="round"
+      />
+      <path
+        d="M46 62 l12 12 l22 -30"
+        fill="none"
+        stroke="#FFFFFF"
+        strokeWidth="9"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
   );
+}
+
+export function downloadBinaryFile(filename: string, bytes: Uint8Array, mimeType: string): void {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const blob = new Blob([copy], { type: mimeType });
+  downloadBlobFile(filename, blob, mimeType);
 }
 
 export function downloadTextFile(filename: string, content: string, mimeType: string): void {
   const blob = new Blob([content], { type: mimeType });
+  downloadBlobFile(filename, blob, mimeType);
+}
 
+function downloadBlobFile(filename: string, blob: Blob, mimeType: string): void {
   // On iOS Safari, prefer Web Share API (`navigator.share({ files })`) when supported
-  // so users can save `.json` backups and `.csv` exports straight to Files / iCloud Drive.
+  // so users can save `.pdf`, `.json`, and `.csv` exports straight to Files / iCloud Drive.
   if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
     const ua = navigator.userAgent || '';
     const isIos =
@@ -929,7 +960,9 @@ export function downloadTextFile(filename: string, content: string, mimeType: st
         canShare?: (data: ShareData) => boolean;
       };
       if (!nav.canShare || nav.canShare({ files: [file] })) {
-        void navigator.share({ files: [file], title: filename }).catch(() => {
+        void navigator.share({ files: [file], title: filename }).catch((err: unknown) => {
+          // Do not trigger a duplicate fallback download if the user dismissed the iOS share sheet.
+          if (err instanceof DOMException && err.name === 'AbortError') return;
           triggerAnchorDownload(blob, filename);
         });
         return;
@@ -948,7 +981,8 @@ function triggerAnchorDownload(blob: Blob, filename: string): void {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  // Defer revocation so Safari/WebKit does not abort the download before reading the blob.
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 export function formatShortDate(iso: IsoDate): string {

@@ -1,26 +1,42 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   ChevronRight,
+  CloudOff,
+  Coffee,
   Download,
+  ExternalLink,
   LogOut,
-  Moon,
   RefreshCw,
   RotateCcw,
-  Sun,
+  Star,
   Trash2,
 } from 'lucide-react';
-import { BackupCodec, type AttendanceBasisName, type IsoDate } from '../../core';
-import { useApp } from '../AppContext';
+import {
+  AttendanceCsv,
+  AttendanceEngine,
+  BackupCodec,
+  addDays,
+  dayOfWeekOf,
+  type AttendanceBasisName,
+  type BackupSnapshot,
+  type IsoDate,
+} from '../../core';
+import { useApp, type ThemeMode } from '../AppContext';
 import {
   GroupedSurface,
   InfoDisclosure,
   PercentPicker,
   downloadTextFile,
+  formatShortDate,
 } from '../components/Primitives';
 
 export function SettingsPage() {
   const {
+    today,
+    settings,
+    calendar,
+    effectiveTimetable,
     theme,
     setTheme,
     showDetailedExplanations,
@@ -28,7 +44,27 @@ export function SettingsPage() {
     pendingRollover,
     rolloverDeferred,
     openRolloverGate,
+    updateSettings,
+    checkTimetableUpdate,
+    showToast,
   } = useApp();
+
+  const [nameDraft, setNameDraft] = useState(settings.displayName ?? '');
+  const [checkingTimetable, setCheckingTimetable] = useState(false);
+
+  useEffect(() => {
+    setNameDraft(settings.displayName ?? '');
+  }, [settings.displayName]);
+
+  const termStats = useMemo(() => {
+    const allDays = calendar.teachingDaysBetween(calendar.termStart, calendar.termEnd);
+    const elapsedEnd = today < calendar.termEnd ? today : calendar.termEnd;
+    const elapsedDays =
+      elapsedEnd >= calendar.termStart
+        ? calendar.teachingDaysBetween(calendar.termStart, elapsedEnd).length
+        : 0;
+    return { total: allDays.length, elapsed: elapsedDays };
+  }, [calendar, today]);
 
   return (
     <div className="mx-auto max-w-2xl space-y-5">
@@ -55,15 +91,178 @@ export function SettingsPage() {
         </GroupedSurface>
       )}
 
+      {/* Profile & Term */}
+      <GroupedSurface title="Profile & Term" className="divide-y divide-[var(--border-hairline)]">
+        <div className="space-y-2 px-4 py-3.5">
+          <label
+            htmlFor="settings-display-name"
+            className="block text-sm font-medium text-[var(--ink-primary)]"
+          >
+            Your name
+          </label>
+          <div className="flex gap-2">
+            <input
+              id="settings-display-name"
+              type="text"
+              maxLength={24}
+              value={nameDraft}
+              onChange={(e) => setNameDraft(e.target.value)}
+              onBlur={() => {
+                const trimmed = nameDraft.trim() || null;
+                if (trimmed !== (settings.displayName ?? null)) {
+                  void updateSettings({ displayName: trimmed });
+                  showToast('Name updated');
+                }
+              }}
+              placeholder="Optional (shown on dashboard and PDF)"
+              className="min-h-[40px] flex-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-sm text-[var(--ink-primary)]"
+            />
+          </div>
+        </div>
+
+        <div className="space-y-3 px-4 py-3.5">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="settings-term-start"
+                className="block text-xs font-medium text-[var(--ink-muted)]"
+              >
+                Term start
+              </label>
+              <input
+                id="settings-term-start"
+                type="date"
+                value={settings.termStart}
+                onChange={(e) => {
+                  const val = e.target.value as IsoDate;
+                  if (/^\d{4}-\d{2}-\d{2}$/.test(val) && val <= settings.termEnd) {
+                    void updateSettings({ termStart: val });
+                    showToast('Term start updated');
+                  }
+                }}
+                className="mt-1 min-h-[40px] w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 text-sm text-[var(--ink-primary)]"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="settings-term-end"
+                className="block text-xs font-medium text-[var(--ink-muted)]"
+              >
+                Term end
+              </label>
+              <input
+                id="settings-term-end"
+                type="date"
+                value={settings.termEnd}
+                onChange={(e) => {
+                  const val = e.target.value as IsoDate;
+                  if (/^\d{4}-\d{2}-\d{2}$/.test(val) && val >= settings.termStart) {
+                    void updateSettings({ termEnd: val });
+                    showToast('Term end updated');
+                  }
+                }}
+                className="mt-1 min-h-[40px] w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 text-sm text-[var(--ink-primary)]"
+              />
+            </div>
+          </div>
+          <p className="tabular-nums text-xs text-[var(--ink-muted)]">
+            {termStats.total} teaching days · {termStats.elapsed} elapsed
+          </p>
+        </div>
+
+        <div className="space-y-2.5 px-4 py-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-sm font-medium text-[var(--ink-primary)]">Your section</p>
+              <p className="text-xs text-[var(--ink-muted)]">
+                {settings.section
+                  ? `${settings.section}${settings.batch ? ` · Batch ${settings.batch}` : ''}`
+                  : 'Not set'}
+                {effectiveTimetable?.revision ? ` · Timetable ${effectiveTimetable.revision}` : ''}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                to="/seed"
+                className="inline-flex min-h-[36px] items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--ink-primary)]"
+              >
+                Add from timetable
+              </Link>
+              {settings.section && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await updateSettings({ section: null, batch: null });
+                    showToast('Section cleared');
+                  }}
+                  className="min-h-[36px] rounded-lg border border-[var(--border-hairline)] px-3 text-xs text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={checkingTimetable}
+            onClick={async () => {
+              setCheckingTimetable(true);
+              try {
+                const res = await checkTimetableUpdate();
+                showToast(
+                  res.updated
+                    ? `Updated to timetable ${res.revision ?? ''}`.trim()
+                    : 'Timetable is up to date',
+                );
+              } finally {
+                setCheckingTimetable(false);
+              }
+            }}
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--ink-primary)] disabled:opacity-50"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${checkingTimetable ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            />
+            {checkingTimetable ? 'Checking…' : 'Check for timetable update'}
+          </button>
+        </div>
+      </GroupedSurface>
+
       {/* Navigation rows */}
-      <GroupedSurface title="Attendance & Calendar">
+      <GroupedSurface title="Attendance & Data">
         <ul className="divide-y divide-[var(--border-hairline)]">
           {[
-            { to: '/targets', title: 'Attendance targets', sub: 'Overall target, default course target, and start basis' },
-            { to: '/holidays', title: 'Holidays', sub: 'Dates excluded from scheduled attendance' },
-            { to: '/working-saturdays', title: 'Working Saturdays', sub: 'Saturdays that follow a weekday schedule' },
-            { to: '/backup', title: 'Backup & Export', sub: 'Export PDF, CSV, or verified JSON backups' },
-            { to: '/account', title: 'Account & Sync', sub: 'GitHub sign-in status, sync, and sign out' },
+            {
+              to: '/targets',
+              title: 'Attendance targets',
+              sub: 'Overall target, default course target, and start basis',
+            },
+            {
+              to: '/holidays',
+              title: 'Holidays',
+              sub: 'Dates excluded from scheduled attendance',
+            },
+            {
+              to: '/working-saturdays',
+              title: 'Working Saturdays',
+              sub: 'Saturdays that follow a weekday schedule',
+            },
+            {
+              to: '/backup',
+              title: 'Data & backup',
+              sub: 'Export PDF, CSV, or verified JSON backups',
+            },
+            {
+              to: '/account',
+              title: 'Account',
+              sub: 'Sign-in and sync',
+            },
+            {
+              to: '/community',
+              title: 'My reports and polls',
+              sub: 'Queued reports, active submissions, and reputation',
+            },
           ].map((item) => (
             <li key={item.to}>
               <Link
@@ -82,29 +281,37 @@ export function SettingsPage() {
       </GroupedSurface>
 
       {/* Appearance & Explanations */}
-      <GroupedSurface title="Preferences" className="divide-y divide-[var(--border-hairline)]">
-        <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+      <GroupedSurface title="Appearance" className="divide-y divide-[var(--border-hairline)]">
+        <div className="space-y-2.5 px-4 py-3.5">
           <div>
             <p className="text-sm font-medium text-[var(--ink-primary)]">Theme</p>
             <p className="text-xs text-[var(--ink-muted)]">
-              {theme === 'dark' ? 'Obsidian Ink (dark)' : 'Warm Paper (light)'}
+              Choose how Attendo looks on this browser.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-            className="inline-flex min-h-[40px] shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--ink-primary)]"
-          >
-            {theme === 'dark' ? (
-              <>
-                <Sun className="h-3.5 w-3.5" aria-hidden="true" /> Switch to Warm Paper
-              </>
-            ) : (
-              <>
-                <Moon className="h-3.5 w-3.5" aria-hidden="true" /> Switch to Obsidian Ink
-              </>
-            )}
-          </button>
+          <div className="grid grid-cols-3 gap-2" role="group" aria-label="Theme">
+            {(
+              [
+                ['system', 'System default'],
+                ['light', 'Light'],
+                ['dark', 'Dark'],
+              ] as Array<[ThemeMode, string]>
+            ).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                aria-pressed={theme === mode}
+                onClick={() => setTheme(mode)}
+                className={`min-h-[40px] rounded-lg border px-3 text-xs font-medium ${
+                  theme === mode
+                    ? 'border-transparent bg-[var(--accent-primary)] text-[var(--accent-on-primary)]'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--ink-primary)]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="px-4 py-3.5">
@@ -133,12 +340,70 @@ export function SettingsPage() {
           />
         </div>
       </GroupedSurface>
+
+      {/* Help & About */}
+      <GroupedSurface title="About" className="divide-y divide-[var(--border-hairline)]">
+        <div className="px-4 py-3.5">
+          <InfoDisclosure
+            label="How attendance is calculated"
+            text="Attendance is counted strictly in class hours (1-hour lectures, 2- or 3-hour labs). Cancelled classes and unreviewed future classes are excluded. Threshold comparisons use exact integer arithmetic so 74.99% never rounds up to 75%."
+            header={
+              <span className="text-sm font-medium text-[var(--ink-primary)]">
+                How attendance is calculated
+              </span>
+            }
+          />
+        </div>
+
+        <a
+          href="https://github.com/divsysx/Attendo/issues"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex min-h-[52px] items-center justify-between gap-3 px-4 py-3 text-sm text-[var(--ink-primary)] hover:bg-[var(--bg-surface-interactive)]"
+        >
+          <span>Report a bug or suggest an improvement</span>
+          <ExternalLink className="h-4 w-4 text-[var(--ink-muted)]" aria-hidden="true" />
+        </a>
+
+        <a
+          href="https://github.com/divsysx/Attendo"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex min-h-[52px] items-center justify-between gap-3 px-4 py-3 text-sm text-[var(--ink-primary)] hover:bg-[var(--bg-surface-interactive)]"
+        >
+          <span className="inline-flex items-center gap-2">
+            <Star className="h-4 w-4 text-[var(--ink-muted)]" aria-hidden="true" />
+            Star Attendo on GitHub
+          </span>
+          <span className="text-xs text-[var(--ink-muted)]">v1.3</span>
+        </a>
+
+        <a
+          href="https://buymeacoffee.com/divsysx"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex min-h-[52px] items-center justify-between gap-3 px-4 py-3 text-sm text-[var(--ink-primary)] hover:bg-[var(--bg-surface-interactive)]"
+        >
+          <span className="inline-flex items-center gap-2">
+            <Coffee className="h-4 w-4 text-[var(--ink-muted)]" aria-hidden="true" />
+            Buy me a coffee
+          </span>
+          <ExternalLink className="h-4 w-4 text-[var(--ink-muted)]" aria-hidden="true" />
+        </a>
+      </GroupedSurface>
     </div>
   );
 }
 
 export function TargetsPage() {
-  const { settings, updateSettings, showToast } = useApp();
+  const {
+    settings,
+    courseModels,
+    updateSettings,
+    applyDefaultTargetToActiveCourses,
+    showToast,
+  } = useApp();
+  const [confirmApply, setConfirmApply] = useState(false);
 
   return (
     <div className="mx-auto max-w-2xl space-y-5">
@@ -154,22 +419,33 @@ export function TargetsPage() {
           onChangeBp={(bp) => void updateSettings({ overallTargetBp: bp })}
         />
 
-        <div className="border-t border-[var(--border-hairline)] pt-5">
+        <div className="space-y-3 border-t border-[var(--border-hairline)] pt-5">
           <PercentPicker
             id="default-course-target"
             label="Default course target"
             valueBp={settings.defaultTargetBp}
             onChangeBp={(bp) => void updateSettings({ defaultTargetBp: bp })}
           />
+          {courseModels.length > 0 && (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setConfirmApply(true)}
+                className="min-h-[38px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-surface-interactive)]"
+              >
+                Apply to active courses ({courseModels.length})
+              </button>
+            </div>
+          )}
         </div>
 
-        <div className="border-t border-[var(--border-hairline)] pt-5 space-y-3">
+        <div className="space-y-3 border-t border-[var(--border-hairline)] pt-5">
           <InfoDisclosure
-            label="Attendance start basis"
-            text="University term counts every class from term start. Joined late excludes classes before your join date."
+            label="Attendance counted from"
+            text="University term counts every class from term start. Joined late excludes classes before your joining date."
             header={
               <p className="text-sm font-medium text-[var(--ink-primary)]">
-                Attendance start basis
+                Attendance counted from
               </p>
             }
           />
@@ -201,24 +477,74 @@ export function TargetsPage() {
           </div>
 
           {settings.attendanceBasis === 'PERSONAL' && (
-            <div>
+            <div className="space-y-2">
               <label
                 htmlFor="joined-on-date"
                 className="block text-xs font-medium text-[var(--ink-muted)]"
               >
-                Joined on date
+                Your joining date
               </label>
               <input
                 id="joined-on-date"
                 type="date"
-                value={settings.joinedOn ?? settings.termStart}
-                onChange={(e) => void updateSettings({ joinedOn: e.target.value as IsoDate })}
+                min={settings.termStart}
+                max={settings.termEnd}
+                value={settings.joinedOn ?? ''}
+                onChange={(e) =>
+                  void updateSettings({
+                    joinedOn: e.target.value ? (e.target.value as IsoDate) : null,
+                  })
+                }
                 className="mt-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--ink-primary)]"
               />
+              {!settings.joinedOn && (
+                <p role="alert" className="text-xs text-[var(--band-awaiting-text)]">
+                  Pick your joining date between {formatShortDate(settings.termStart)} and{' '}
+                  {formatShortDate(settings.termEnd)} so earlier classes are excluded.
+                </p>
+              )}
             </div>
           )}
         </div>
       </GroupedSurface>
+
+      {confirmApply && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Apply default target to active courses"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+        >
+          <div className="w-full max-w-sm rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 shadow-xl">
+            <h2 className="text-base font-semibold text-[var(--ink-primary)]">
+              Apply to all active courses?
+            </h2>
+            <p className="mt-1.5 text-sm text-[var(--ink-muted)]">
+              This updates the target for all {courseModels.length} active courses in this semester.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmApply(false)}
+                className="min-h-[44px] rounded-lg border border-[var(--border-hairline)] px-4 text-sm text-[var(--ink-primary)]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const count = await applyDefaultTargetToActiveCourses(settings.defaultTargetBp);
+                  setConfirmApply(false);
+                  showToast(`Updated target on ${count} courses`);
+                }}
+                className="min-h-[44px] rounded-lg bg-[var(--accent-primary)] px-4 text-sm font-semibold text-[var(--accent-on-primary)]"
+              >
+                Apply
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -228,12 +554,31 @@ export function DateListSettingsPage({
 }: {
   mode: 'holidays' | 'working-saturdays';
 }) {
-  const { settings, updateSettings, showToast } = useApp();
+  const { settings, calendar, effectiveTimetable, updateSettings, showToast } = useApp();
   const [dateInput, setDateInput] = useState('');
 
   const isHolidays = mode === 'holidays';
   const title = isHolidays ? 'Holidays' : 'Working Saturdays';
   const dates = isHolidays ? settings.holidays : settings.workingSaturdays;
+
+  const termSaturdays = useMemo(() => {
+    if (isHolidays) return [];
+    const list: IsoDate[] = [];
+    let cur = calendar.termStart;
+    let guard = 0;
+    while (cur <= calendar.termEnd && guard < 400) {
+      if (dayOfWeekOf(cur) === 'SATURDAY') {
+        list.push(cur);
+      }
+      cur = addDays(cur, 1);
+      guard += 1;
+    }
+    return list;
+  }, [isHolidays, calendar.termStart, calendar.termEnd]);
+
+  const isRecurringSaturdaySection = Boolean(
+    settings.section && effectiveTimetable?.recurringSaturdaySections?.has(settings.section),
+  );
 
   async function addDate(e: React.FormEvent) {
     e.preventDefault();
@@ -241,105 +586,245 @@ export function DateListSettingsPage({
     const next = Array.from(new Set([...dates, dateInput])).sort();
     await updateSettings(isHolidays ? { holidays: next } : { workingSaturdays: next });
     setDateInput('');
-    showToast(`Added ${dateInput}`);
+    showToast(`Added ${formatShortDate(dateInput)}`);
+  }
+
+  async function toggleSaturday(sat: IsoDate) {
+    const exists = dates.includes(sat);
+    const next = exists ? dates.filter((d) => d !== sat) : [...dates, sat].sort();
+    await updateSettings({ workingSaturdays: next });
+    showToast(
+      exists
+        ? `Removed ${formatShortDate(sat)}`
+        : `Marked ${formatShortDate(sat)} as working Saturday`,
+    );
   }
 
   async function removeDate(d: IsoDate) {
     const next = dates.filter((x) => x !== d);
     await updateSettings(isHolidays ? { holidays: next } : { workingSaturdays: next });
-    showToast(`Removed ${d}`);
+    showToast(`Removed ${formatShortDate(d)}`);
   }
 
   return (
     <div className="mx-auto max-w-2xl space-y-5">
       <h1 className="text-xl font-semibold tracking-tight text-[var(--ink-primary)]">{title}</h1>
 
-      <GroupedSurface className="p-4">
-        <form onSubmit={(e) => void addDate(e)} className="flex flex-wrap gap-2">
-          <input
-            type="date"
-            aria-label={`Add ${title.toLowerCase()} date`}
-            value={dateInput}
-            onChange={(e) => setDateInput(e.target.value)}
-            className="min-h-[44px] flex-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-sm text-[var(--ink-primary)]"
-          />
-          <button
-            type="submit"
-            className="min-h-[44px] rounded-lg bg-[var(--accent-primary)] px-4 text-sm font-semibold text-[var(--accent-on-primary)]"
-          >
-            Add date
-          </button>
-        </form>
-      </GroupedSurface>
+      {isHolidays ? (
+        <>
+          <GroupedSurface className="p-4">
+            <form onSubmit={(e) => void addDate(e)} className="flex flex-wrap gap-2">
+              <input
+                type="date"
+                min={calendar.termStart}
+                max={calendar.termEnd}
+                aria-label="Add holiday date"
+                value={dateInput}
+                onChange={(e) => setDateInput(e.target.value)}
+                className="min-h-[44px] flex-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-sm text-[var(--ink-primary)]"
+              />
+              <button
+                type="submit"
+                className="min-h-[44px] rounded-lg bg-[var(--accent-primary)] px-4 text-sm font-semibold text-[var(--accent-on-primary)]"
+              >
+                Add date
+              </button>
+            </form>
+          </GroupedSurface>
 
-      <GroupedSurface>
-        {dates.length === 0 ? (
-          <p className="p-4 text-xs text-[var(--ink-muted)]">No dates configured.</p>
-        ) : (
-          <ul className="divide-y divide-[var(--border-hairline)]">
-            {dates.map((d) => (
-              <li key={d} className="flex items-center justify-between px-4 py-3 text-sm">
-                <span className="tabular-nums text-[var(--ink-primary)]">{d}</span>
-                <button
-                  type="button"
-                  aria-label={`Remove ${d}`}
-                  onClick={() => void removeDate(d)}
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-md text-[var(--ink-muted)] hover:text-[var(--error-fg)]"
-                >
-                  <Trash2 className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </GroupedSurface>
+          <GroupedSurface>
+            {dates.length === 0 ? (
+              <p className="p-4 text-xs text-[var(--ink-muted)]">No holidays configured.</p>
+            ) : (
+              <ul className="divide-y divide-[var(--border-hairline)]">
+                {dates.map((d) => (
+                  <li key={d} className="flex items-center justify-between px-4 py-3 text-sm">
+                    <div>
+                      <p className="font-medium text-[var(--ink-primary)]">{formatShortDate(d)}</p>
+                      <p className="tabular-nums text-xs text-[var(--ink-muted)]">{d}</p>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${d}`}
+                      onClick={() => void removeDate(d)}
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-md text-[var(--ink-muted)] hover:text-[var(--error-fg)]"
+                    >
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </GroupedSurface>
+        </>
+      ) : (
+        <GroupedSurface className="space-y-4 p-4">
+          {isRecurringSaturdaySection && (
+            <p className="rounded-lg bg-[var(--bg-surface-subtle)] px-3 py-2 text-xs text-[var(--ink-muted)]">
+              Your section ({settings.section}) already has regular Saturday classes in the
+              timetable.
+            </p>
+          )}
+          <p className="text-xs text-[var(--ink-muted)]">
+            Tap any Saturday in this term ({formatShortDate(calendar.termStart)} –{' '}
+            {formatShortDate(calendar.termEnd)}) to mark it as a working Saturday.
+          </p>
+          {termSaturdays.length === 0 ? (
+            <p className="text-xs text-[var(--ink-muted)]">No Saturdays in current term range.</p>
+          ) : (
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Term Saturdays">
+              {termSaturdays.map((sat) => {
+                const active = dates.includes(sat);
+                return (
+                  <button
+                    key={sat}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => void toggleSaturday(sat)}
+                    className={`tabular-nums min-h-[40px] rounded-lg border px-3 text-xs font-medium ${
+                      active
+                        ? 'border-transparent bg-[var(--accent-primary)] text-[var(--accent-on-primary)]'
+                        : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--ink-primary)]'
+                    }`}
+                  >
+                    {formatShortDate(sat)}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </GroupedSurface>
+      )}
     </div>
   );
 }
 
 export function BackupPage() {
-  const { services, auth, reload, showToast, triggerPrintSemesterRecord } = useApp();
+  const {
+    services,
+    auth,
+    today,
+    allCourseModels,
+    sessionModels,
+    window: attendanceWindow,
+    reload,
+    showToast,
+    exportSemesterRecordPdf,
+    clearAllLocalData,
+  } = useApp();
+
   const [rawJson, setRawJson] = useState<string | null>(null);
+  const [decodedSnapshot, setDecodedSnapshot] = useState<BackupSnapshot | null>(null);
   const [preview, setPreview] = useState<{
     courseCount: number;
     sessionCount: number;
     patternCount: number;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [restoring, setRestoring] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const [hasSafetySnapshot, setHasSafetySnapshot] = useState(false);
+  const [confirmClearLocal, setConfirmClearLocal] = useState(false);
+
+  useEffect(() => {
+    void services.db.safetySnapshot.count().then((n) => setHasSafetySnapshot(n > 0));
+  }, [services.db, sessionModels.length]);
+
+  const summary = useMemo(() => {
+    const tally = AttendanceEngine.tallyOf(attendanceWindow.filter(sessionModels));
+    const dates = sessionModels.map((s) => s.date).sort();
+    return {
+      courses: allCourseModels.length,
+      sessions: sessionModels.length,
+      pct: tally.percent ? `${tally.percent.format(2)}%` : '—',
+      range:
+        dates.length > 0
+          ? `${formatShortDate(dates[0]!)} – ${formatShortDate(dates[dates.length - 1]!)}`
+          : 'No sessions yet',
+    };
+  }, [allCourseModels.length, attendanceWindow, sessionModels]);
 
   async function onFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     setError(null);
-    const text = await file.text();
-    const res = await BackupCodec.decode(text);
-    if (!res.ok) {
+    try {
+      const text = await file.text();
+      const res = await BackupCodec.decode(text);
+      if (!res.ok) {
+        setPreview(null);
+        setRawJson(null);
+        setDecodedSnapshot(null);
+        setError(res.problems.map((p) => p.message).join(' '));
+        return;
+      }
+      setRawJson(text);
+      setDecodedSnapshot(res.backup.snapshot);
+      setPreview({
+        courseCount: res.backup.snapshot.courses.length,
+        sessionCount: res.backup.snapshot.sessions.length,
+        patternCount: res.backup.snapshot.patterns.length,
+      });
+    } catch (err) {
       setPreview(null);
       setRawJson(null);
-      setError(res.problems.map((p) => p.message).join(' '));
-      return;
+      setDecodedSnapshot(null);
+      setError(err instanceof Error ? err.message : 'Could not read backup file.');
     }
-    setRawJson(text);
-    setPreview({
-      courseCount: res.backup.snapshot.courses.length,
-      sessionCount: res.backup.snapshot.sessions.length,
-      patternCount: res.backup.snapshot.patterns.length,
-    });
   }
 
   return (
     <div className="mx-auto max-w-2xl space-y-5">
       <h1 className="text-xl font-semibold tracking-tight text-[var(--ink-primary)]">
-        Backup &amp; Export
+        Data &amp; backup
       </h1>
+
+      {/* On this browser summary */}
+      <GroupedSurface title="On this browser" className="p-4">
+        <dl className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
+          <div>
+            <dt className="text-[var(--ink-muted)]">Courses</dt>
+            <dd className="tabular-nums mt-0.5 text-sm font-semibold text-[var(--ink-primary)]">
+              {summary.courses}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-[var(--ink-muted)]">Classes</dt>
+            <dd className="tabular-nums mt-0.5 text-sm font-semibold text-[var(--ink-primary)]">
+              {summary.sessions}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-[var(--ink-muted)]">Overall</dt>
+            <dd className="tabular-nums mt-0.5 text-sm font-semibold text-[var(--ink-primary)]">
+              {summary.pct}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-[var(--ink-muted)]">History</dt>
+            <dd className="mt-0.5 text-xs font-medium text-[var(--ink-primary)]">
+              {summary.range}
+            </dd>
+          </div>
+        </dl>
+      </GroupedSurface>
 
       <GroupedSurface title="Export" className="space-y-2.5 p-4">
         <button
           type="button"
-          onClick={() => triggerPrintSemesterRecord()}
-          className="flex min-h-[44px] w-full items-center justify-between rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-4 text-sm font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-surface-interactive)]"
+          disabled={exportingPdf}
+          onClick={async () => {
+            setExportingPdf(true);
+            try {
+              await exportSemesterRecordPdf();
+            } finally {
+              setExportingPdf(false);
+            }
+          }}
+          className="flex min-h-[44px] w-full items-center justify-between rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-4 text-sm font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-surface-interactive)] disabled:opacity-60"
         >
-          <span>Export semester record (PDF)</span>
+          <span>{exportingPdf ? 'Generating PDF…' : 'Export semester record (PDF)'}</span>
           <Download className="h-4 w-4 text-[var(--ink-muted)]" aria-hidden="true" />
         </button>
 
@@ -348,7 +833,11 @@ export function BackupPage() {
           onClick={async () => {
             // Full-install CSV on Backup screen (no semesterId filter)
             const csv = await services.backupService.exportCsv();
-            downloadTextFile('attendo-attendance.csv', csv, 'text/csv;charset=utf-8');
+            downloadTextFile(
+              AttendanceCsv.suggestedFileName(today),
+              csv,
+              'text/csv;charset=utf-8',
+            );
             showToast('Attendance CSV exported');
           }}
           className="flex min-h-[44px] w-full items-center justify-between rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-4 text-sm font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-surface-interactive)]"
@@ -361,7 +850,11 @@ export function BackupPage() {
           type="button"
           onClick={async () => {
             const json = await services.backupService.exportBackupJson();
-            downloadTextFile('attendo-backup.json', json, 'application/json;charset=utf-8');
+            downloadTextFile(
+              BackupCodec.suggestedFileName(today),
+              json,
+              'application/json;charset=utf-8',
+            );
             showToast('Full backup JSON exported');
           }}
           className="flex min-h-[44px] w-full items-center justify-between rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-4 text-sm font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-surface-interactive)]"
@@ -397,61 +890,210 @@ export function BackupPage() {
             </p>
             <button
               type="button"
+              disabled={restoring}
               onClick={async () => {
-                const res = await services.backupService.importBackupJson(rawJson, {
-                  ownerUserId: auth.userId ?? undefined,
-                });
-                if (res.ok) {
-                  await reload();
-                  setPreview(null);
-                  setRawJson(null);
-                  showToast(`Restored ${res.coursesCount} courses`);
-                } else {
-                  setError(res.problems.map((p) => p.message).join(' '));
+                setRestoring(true);
+                setError(null);
+                try {
+                  const res = await services.backupService.importBackupJson(rawJson, {
+                    ownerUserId: auth.userId ?? undefined,
+                    predecodedSnapshot: decodedSnapshot ?? undefined,
+                    beforeReplace: async () => {
+                      await services.syncEngine?.stopAndDrain();
+                    },
+                    afterReplace: () => {
+                      services.syncEngine?.resume();
+                    },
+                  });
+                  if (res.ok) {
+                    await reload();
+                    setPreview(null);
+                    setRawJson(null);
+                    setDecodedSnapshot(null);
+                    setHasSafetySnapshot(
+                      (await services.db.safetySnapshot.count()) > 0,
+                    );
+                    showToast(`Restored ${res.coursesCount} courses`);
+                  } else {
+                    setError(res.problems.map((p) => p.message).join(' '));
+                  }
+                } catch (err) {
+                  services.syncEngine?.resume();
+                  setError(
+                    err instanceof Error ? err.message : 'Restore failed. Please try again.',
+                  );
+                } finally {
+                  setRestoring(false);
                 }
               }}
-              className="mt-3 min-h-[40px] rounded-lg bg-[var(--accent-primary)] px-4 text-xs font-semibold text-[var(--accent-on-primary)]"
+              className="mt-3 min-h-[40px] rounded-lg bg-[var(--accent-primary)] px-4 text-xs font-semibold text-[var(--accent-on-primary)] disabled:opacity-60"
             >
-              Confirm restore
+              {restoring ? 'Restoring…' : 'Confirm restore'}
             </button>
           </div>
         )}
 
-        <div className="border-t border-[var(--border-hairline)] pt-3">
-          <button
-            type="button"
-            onClick={async () => {
-              const ok = await services.backupService.undoLastRestore(auth.userId ?? undefined);
-              if (ok) {
-                await reload();
-                showToast('Restored previous snapshot');
-              } else {
-                showToast('No previous restore snapshot available');
-              }
-            }}
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-[var(--border-hairline)] px-3 text-xs font-medium text-[var(--ink-primary)]"
-          >
-            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-            Undo last restore
-          </button>
-        </div>
+        {hasSafetySnapshot && (
+          <div className="border-t border-[var(--border-hairline)] pt-3">
+            <button
+              type="button"
+              onClick={async () => {
+                const ok = await services.backupService.undoLastRestore(auth.userId ?? undefined);
+                if (ok) {
+                  await reload();
+                  setHasSafetySnapshot((await services.db.safetySnapshot.count()) > 0);
+                  showToast('Restored previous snapshot');
+                }
+              }}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-[var(--border-hairline)] px-3 text-xs font-medium text-[var(--ink-primary)]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              Undo last restore
+            </button>
+          </div>
+        )}
       </GroupedSurface>
+
+      {/* Local-only destructive reset */}
+      <GroupedSurface title="Clear local data" className="space-y-2.5 p-4">
+        <p className="text-xs leading-relaxed text-[var(--ink-muted)]">
+          Removes all courses, sessions, and settings stored in this browser only. Your cloud
+          account is not erased (use Settings → Account to delete cloud attendance data).
+        </p>
+        <button
+          type="button"
+          onClick={() => setConfirmClearLocal(true)}
+          className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-[var(--border-hairline)] px-4 text-sm font-medium text-[var(--error-fg)] hover:bg-[var(--error-container)]"
+        >
+          <Trash2 className="h-4 w-4" aria-hidden="true" />
+          Clear all Attendo data
+        </button>
+      </GroupedSurface>
+
+      {confirmClearLocal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirm clear local data"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+        >
+          <div className="w-full max-w-sm rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 shadow-xl">
+            <h2 className="text-base font-semibold text-[var(--ink-primary)]">
+              Clear all Attendo data on this browser?
+            </h2>
+            <p className="mt-1.5 text-sm text-[var(--ink-muted)]">
+              Export a JSON backup first if you want to keep a copy. This clears local browser
+              storage immediately.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmClearLocal(false)}
+                className="min-h-[44px] rounded-lg border border-[var(--border-hairline)] px-4 text-sm text-[var(--ink-primary)]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  setConfirmClearLocal(false);
+                  await clearAllLocalData();
+                }}
+                className="min-h-[44px] rounded-lg bg-[var(--error-container)] px-4 text-sm font-semibold text-[var(--error-on-container)]"
+              >
+                Clear local data
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
 export function AccountPage() {
-  const { auth, syncStatus, lastSyncedAtMs, syncNow, services } = useApp();
+  const {
+    auth,
+    today,
+    syncStatus,
+    lastSyncedAtMs,
+    cloudClearedPaused,
+    syncNow,
+    deleteCloudAttendanceData,
+    resumeSyncAfterCloudClear,
+    services,
+    showToast,
+  } = useApp();
   const navigate = useNavigate();
+
   const [confirmSignOut, setConfirmSignOut] = useState(false);
+  const [cloudClearStep, setCloudClearStep] = useState<0 | 1 | 2>(0);
+  const [cloudClearBusy, setCloudClearBusy] = useState(false);
+  const [cloudClearError, setCloudClearError] = useState<string | null>(null);
+  const [syncMessage, setSyncMessage] = useState<string | null>(null);
 
   const maskedId = auth.userId ? `${auth.userId.slice(0, 8)}…` : 'Not signed in';
 
   return (
     <div className="mx-auto max-w-2xl space-y-5">
-      <h1 className="text-xl font-semibold tracking-tight text-[var(--ink-primary)]">
-        Account &amp; Sync
-      </h1>
+      <div>
+        <h1 className="text-xl font-semibold tracking-tight text-[var(--ink-primary)]">Account</h1>
+        <p className="mt-1 text-xs leading-relaxed text-[var(--ink-muted)]">
+          An account backs up your attendance and syncs it across Android and Web. Your GitHub
+          username, email, avatar, and profile are never stored or displayed.
+        </p>
+      </div>
+
+      {cloudClearedPaused && (
+        <GroupedSurface className="space-y-3 p-4">
+          <div className="flex items-start gap-2.5">
+            <CloudOff className="mt-0.5 h-4 w-4 shrink-0 text-[var(--ink-primary)]" aria-hidden="true" />
+            <div>
+              <p className="text-sm font-semibold text-[var(--ink-primary)]">
+                Cloud attendance data deleted · Sync is paused
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-[var(--ink-muted)]">
+                Your attendance rows were erased from the cloud. Your local copy is still on this
+                browser and will not re-upload automatically.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={async () => {
+                const json = await services.backupService.exportBackupJson();
+                downloadTextFile(
+                  BackupCodec.suggestedFileName(today),
+                  json,
+                  'application/json;charset=utf-8',
+                );
+                showToast('Backup exported');
+              }}
+              className="min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--ink-primary)]"
+            >
+              Export backup (JSON)
+            </button>
+            <button
+              type="button"
+              onClick={() => void resumeSyncAfterCloudClear()}
+              className="min-h-[40px] rounded-lg bg-[var(--accent-primary)] px-3 text-xs font-semibold text-[var(--accent-on-primary)]"
+            >
+              Re-upload to cloud
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                await services.authStore.signOut();
+                navigate('/login', { replace: true });
+              }}
+              className="min-h-[40px] rounded-lg border border-[var(--border-hairline)] px-3 text-xs font-medium text-[var(--error-fg)]"
+            >
+              Sign out &amp; clear browser
+            </button>
+          </div>
+        </GroupedSurface>
+      )}
 
       <GroupedSurface className="divide-y divide-[var(--border-hairline)]">
         <div className="flex items-center justify-between px-4 py-3.5 text-sm">
@@ -464,26 +1106,65 @@ export function AccountPage() {
           <span className="band-full rounded-md px-2 py-0.5 text-xs font-medium">Linked</span>
         </div>
 
-        <div className="flex items-center justify-between px-4 py-3.5 text-sm">
+        <div className="flex items-center justify-between gap-3 px-4 py-3.5 text-sm">
           <div>
             <p className="font-medium text-[var(--ink-primary)]">Cloud sync</p>
             <p className="text-xs text-[var(--ink-muted)]">
-              {lastSyncedAtMs
-                ? `Last synced ${new Date(lastSyncedAtMs).toLocaleTimeString()}`
-                : 'Automatic sync enabled'}
+              {cloudClearedPaused
+                ? 'Paused after deleting cloud attendance data'
+                : lastSyncedAtMs
+                  ? `Last synced ${new Date(lastSyncedAtMs).toLocaleTimeString()}`
+                  : 'Automatic sync enabled'}
             </p>
+            {syncMessage && (
+              <p className="mt-1 text-xs text-[var(--ink-muted)]">{syncMessage}</p>
+            )}
           </div>
           <button
             type="button"
-            disabled={syncStatus === 'syncing'}
-            onClick={() => void syncNow()}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--ink-primary)] disabled:opacity-50"
+            disabled={syncStatus === 'syncing' || cloudClearedPaused}
+            onClick={async () => {
+              setSyncMessage(null);
+              await syncNow();
+              setSyncMessage('Sync check finished.');
+            }}
+            className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--ink-primary)] disabled:opacity-50"
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`}
               aria-hidden="true"
             />
             Sync now
+          </button>
+        </div>
+
+        {/* Delete cloud attendance data (server-side only, distinct from local clear) */}
+        <div className="space-y-2.5 px-4 py-4">
+          <div>
+            <p className="text-sm font-medium text-[var(--ink-primary)]">
+              Delete cloud attendance data
+            </p>
+            <p className="mt-0.5 text-xs leading-relaxed text-[var(--ink-muted)]">
+              Permanently erases your semesters, courses, weekly slots, sessions, and synced
+              settings from the Attendo cloud server. Your local data stays on this browser with
+              sync paused until you choose what to do next.
+            </p>
+          </div>
+          {cloudClearError && (
+            <p role="alert" className="text-xs text-[var(--error-fg)]">
+              {cloudClearError}
+            </p>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setCloudClearError(null);
+              setCloudClearStep(1);
+            }}
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-[var(--border-hairline)] px-4 text-sm font-medium text-[var(--error-fg)] hover:bg-[var(--error-container)]"
+          >
+            <Trash2 className="h-4 w-4" aria-hidden="true" />
+            Delete cloud attendance data
           </button>
         </div>
 
@@ -498,6 +1179,93 @@ export function AccountPage() {
           </button>
         </div>
       </GroupedSurface>
+
+      {/* Double-confirmed Delete cloud attendance data dialog */}
+      {cloudClearStep > 0 && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-label="Delete cloud attendance data"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"
+        >
+          <div className="w-full max-w-md rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 shadow-xl">
+            {cloudClearStep === 1 ? (
+              <>
+                <h2 className="text-base font-semibold text-[var(--ink-primary)]">
+                  Delete all cloud attendance data?
+                </h2>
+                <p className="mt-2 text-sm leading-relaxed text-[var(--ink-muted)]">
+                  This erases all of your synced semesters, courses, weekly slots, sessions, and
+                  account settings from the server.
+                </p>
+                <p className="mt-2 text-xs leading-relaxed text-[var(--ink-muted)]">
+                  Your local copy stays on this browser with sync paused so it will not re-upload
+                  automatically.
+                </p>
+                <div className="mt-5 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCloudClearStep(0)}
+                    className="min-h-[44px] rounded-lg border border-[var(--border-hairline)] px-4 text-sm text-[var(--ink-primary)]"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCloudClearStep(2)}
+                    className="min-h-[44px] rounded-lg bg-[var(--error-container)] px-4 text-sm font-semibold text-[var(--error-on-container)]"
+                  >
+                    Continue
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <h2 className="text-base font-semibold text-[var(--ink-primary)]">
+                  Confirm permanent cloud erasure
+                </h2>
+                <p className="mt-2 text-sm leading-relaxed text-[var(--ink-muted)]">
+                  This cannot be undone on the server. Other signed-in devices will no longer pull
+                  your deleted cloud data.
+                </p>
+                <div className="mt-5 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={cloudClearBusy}
+                    onClick={() => setCloudClearStep(0)}
+                    className="min-h-[44px] rounded-lg border border-[var(--border-hairline)] px-4 text-sm text-[var(--ink-primary)]"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={cloudClearBusy}
+                    onClick={async () => {
+                      setCloudClearBusy(true);
+                      setCloudClearError(null);
+                      try {
+                        const res = await deleteCloudAttendanceData();
+                        if (res.ok) {
+                          setCloudClearStep(0);
+                          showToast('Cloud attendance data deleted. Sync is paused.');
+                        } else {
+                          setCloudClearError(res.reason ?? 'Could not delete cloud data.');
+                          setCloudClearStep(0);
+                        }
+                      } finally {
+                        setCloudClearBusy(false);
+                      }
+                    }}
+                    className="min-h-[44px] rounded-lg bg-[var(--error-container)] px-4 text-sm font-semibold text-[var(--error-on-container)] disabled:opacity-60"
+                  >
+                    {cloudClearBusy ? 'Deleting…' : 'Delete cloud data'}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
 
       {confirmSignOut && (
         <div

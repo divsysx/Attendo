@@ -186,6 +186,7 @@ fun AccountSettingsScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     var confirmSignIn by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
+    var confirmClearCloudStep by remember { mutableStateOf(0) }
     val listState = rememberLazyListState()
     val scrolled by remember { derivedStateOf { listState.canScrollBackward } }
 
@@ -216,6 +217,7 @@ fun AccountSettingsScreen(
                 onRequestSignIn = { confirmSignIn = true },
                 onSignOut = { confirmSignOut = true },
                 onSyncNow = viewModel::syncNow,
+                onRequestClearCloud = { confirmClearCloudStep = 1 },
             )
         }
     }
@@ -269,6 +271,60 @@ fun AccountSettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { confirmSignOut = false }) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (confirmClearCloudStep == 1) {
+        AlertDialog(
+            onDismissRequest = { confirmClearCloudStep = 0 },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("Delete cloud attendance data?") },
+            text = {
+                Text(
+                    "This permanently erases your synced semesters, courses, timetable, " +
+                        "class records and synced settings from Attendo's servers.\n\n" +
+                        "Your local attendance on this phone is NOT deleted. This phone will " +
+                        "sign out and disconnect cloud sync so the deleted data is not " +
+                        "re-uploaded automatically.\n\n" +
+                        "This is separate from Clear all Attendo data in Data & backup.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { confirmClearCloudStep = 2 }) {
+                    Text("Continue", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearCloudStep = 0 }) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (confirmClearCloudStep == 2) {
+        AlertDialog(
+            onDismissRequest = { confirmClearCloudStep = 0 },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("Confirm permanent cloud erase") },
+            text = {
+                Text(
+                    "Your cloud attendance copy will be permanently deleted from Attendo's " +
+                        "servers and cannot be undone. Local data on this phone stays untouched.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClearCloudStep = 0
+                    viewModel.deleteCloudData()
+                }) {
+                    Text("Delete cloud data", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearCloudStep = 0 }) { Text("Cancel") }
             },
         )
     }
@@ -353,6 +409,7 @@ private fun AccountContent(
     onRequestSignIn: () -> Unit,
     onSignOut: () -> Unit,
     onSyncNow: () -> Unit,
+    onRequestClearCloud: () -> Unit,
 ) {
     LazyColumn(
         state = listState,
@@ -422,13 +479,24 @@ private fun AccountContent(
 
                     when {
                         state.account is AccountState.Linked -> {
-                            if (state.signingOut) {
+                            if (state.signingOut || state.clearingCloud) {
                                 CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
                             } else {
-                                AttendoSecondaryButton(
-                                    onClick = onSignOut,
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) { Text("Sign out") }
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    AttendoSecondaryButton(
+                                        onClick = onSignOut,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) { Text("Sign out") }
+                                    TextButton(
+                                        onClick = onRequestClearCloud,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text(
+                                            "Delete cloud attendance data",
+                                            color = MaterialTheme.colorScheme.error,
+                                        )
+                                    }
+                                }
                             }
                         }
                         // One spinner for either handoff in flight: both end in the browser,
@@ -487,6 +555,29 @@ private fun AccountContent(
                         text = accountMessageLabel(message),
                         style = MaterialTheme.typography.bodyMedium,
                     )
+                }
+            }
+        }
+
+        state.cloudClearResult?.let { result ->
+            item {
+                val isError = result != CloudClearResult.Cleared
+                val text = when (result) {
+                    CloudClearResult.Cleared ->
+                        "Cloud attendance data was erased. Your local attendance on this phone was kept and cloud sync was disconnected."
+                    CloudClearResult.Unreachable ->
+                        "Couldn't reach Attendo's servers. Your cloud data was not deleted."
+                    CloudClearResult.Refused ->
+                        "Cloud deletion was refused. Sign in with a linked GitHub account and try again."
+                    CloudClearResult.Unavailable ->
+                        "Cloud deletion is unavailable right now."
+                }
+                TonalAlertBanner(
+                    accentColor = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    containerColor = if (isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
+                ) {
+                    Text(text = text, style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }

@@ -8,6 +8,7 @@ import {
   Course,
   Percent,
   Semester,
+  SemesterRecordRenderer,
   SessionGenerator,
   SessionPattern,
   formatIsoDate,
@@ -32,6 +33,7 @@ import {
   createSupabaseSyncTransport,
   createSyncEngine,
   createTimetableStore,
+  wipePrivateTables,
   type AttendanceRepo,
   type AttendoDb,
   type AuthState,
@@ -49,8 +51,9 @@ import {
   type SyncEngine,
   type TimetableStore,
 } from '../data';
+import { downloadBinaryFile } from './components/Primitives';
 
-export type ThemeMode = 'dark' | 'light';
+export type ThemeMode = 'system' | 'dark' | 'light';
 export type SyncUiState = 'idle' | 'syncing' | 'offline' | 'paused';
 
 export interface UndoToastState {
@@ -88,7 +91,9 @@ export interface AppContextValue {
   readonly activeSemester: SemesterRecord | null;
   readonly activeSemesterModel: Semester | null;
   readonly courses: CourseRecord[];
+  readonly allCourses: CourseRecord[];
   readonly courseModels: Course[];
+  readonly allCourseModels: Course[];
   readonly patterns: PatternRecord[];
   readonly patternModels: SessionPattern[];
   readonly sessions: SessionRecord[];
@@ -113,7 +118,12 @@ export interface AppContextValue {
   readonly syncStatus: SyncUiState;
   readonly pendingChanges: number;
   readonly lastSyncedAtMs: number | null;
+  readonly cloudClearedPaused: boolean;
   readonly syncNow: () => Promise<void>;
+  readonly deleteCloudAttendanceData: () => Promise<{ ok: boolean; reason?: string }>;
+  readonly resumeSyncAfterCloudClear: () => Promise<void>;
+  readonly clearAllLocalData: () => Promise<void>;
+  readonly checkTimetableUpdate: () => Promise<{ updated: boolean; revision: string | null }>;
   readonly otaNotice: OtaNoticeState | null;
   readonly dismissOtaNotice: () => Promise<void>;
   readonly pendingRollover: RolloverDecision | null;
@@ -143,8 +153,10 @@ export interface AppContextValue {
   readonly updateSettings: (patch: Partial<SettingsRecord>) => Promise<void>;
   readonly updateCourse: (
     courseId: number,
-    patch: Partial<Pick<CourseRecord, 'name' | 'code' | 'targetBasisPoints' | 'archived'>>,
+    patch: Partial<Pick<CourseRecord, 'name' | 'code' | 'instructor' | 'targetBasisPoints' | 'archived'>>,
   ) => Promise<void>;
+  readonly deleteCourse: (courseId: number) => Promise<void>;
+  readonly applyDefaultTargetToActiveCourses: (targetBp: number) => Promise<number>;
   readonly retirePattern: (patternId: number, effectiveTo: IsoDate) => Promise<void>;
   readonly addPattern: (input: {
     courseId: number;
@@ -156,7 +168,8 @@ export interface AppContextValue {
     effectiveFrom: IsoDate;
   }) => Promise<number>;
   readonly ensureSessionsForDate: (date: IsoDate) => Promise<void>;
-  readonly triggerPrintSemesterRecord: () => void;
+  readonly triggerPrintSemesterRecord: () => Promise<void>;
+  readonly exportSemesterRecordPdf: () => Promise<void>;
 }
 
 const DEFAULT_SETTINGS: SettingsRecord = {
@@ -220,18 +233,20 @@ export function createDefaultAppServices(): AppServices {
     });
   }
 
-  // Test/preview Supabase auth shim: if `VITE_SUPABASE_URL` is configured, real Supabase handles PKCE;
-  // otherwise allow E2E tests running against `vite preview` to inject a session via window hook
-  // without ever weakening production auth when Supabase env vars are configured.
+  // Test/preview Supabase auth shim: allow E2E tests running against `vite preview` to inject a
+  // mock auth client on localhost/127.0.0.1 via window hook without ever weakening production auth.
+  const isLocalhost =
+    typeof window !== 'undefined' &&
+    (window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost');
   const e2eSupabase =
-    !supabase && typeof window !== 'undefined'
+    isLocalhost && typeof window !== 'undefined'
       ? (window as unknown as { __ATTENDO_E2E_SUPABASE__?: unknown }).__ATTENDO_E2E_SUPABASE__
       : null;
 
   const authStore: AuthStore = createAuthStore({
     supabase:
-      (supabase ??
-      e2eSupabase ??
+      (e2eSupabase ??
+      supabase ??
       ({
         auth: {
           async getSession() {
@@ -260,8 +275,10 @@ export function createDefaultAppServices(): AppServices {
         },
       } as never)) as never,
     db,
-    onBeforeSignOut: () => {
-      syncEngine?.pause();
+    onBeforeSignOut: async () => {
+      if (syncEngine) {
+        await syncEngine.stopAndDrain();
+      }
     },
     onSignedIn: (userId) => {
       syncEngine?.resume();
@@ -340,6 +357,7 @@ export function AppProvider({
   );
   const [pendingChanges, setPendingChanges] = useState(0);
   const [lastSyncedAtMs, setLastSyncedAtMs] = useState<number | null>(null);
+  const [cloudClearedPaused, setCloudClearedPaused] = useState(false);
 
   const [otaNotice, setOtaNotice] = useState<OtaNoticeState | null>(null);
   const [pendingRollover, setPendingRollover] = useState<RolloverDecision | null>(
@@ -349,7 +367,8 @@ export function AppProvider({
 
   const [theme, setThemeState] = useState<ThemeMode>(() => {
     const saved = readLocalStorage('attendo.theme');
-    return saved === 'light' ? 'light' : 'dark';
+    if (saved === 'light' || saved === 'dark' || saved === 'system') return saved;
+    return 'dark';
   });
   const [showDetailedExplanations, setShowDetailedState] = useState<boolean>(() => {
     return readLocalStorage('attendo.showDetailedExplanations') === 'true';
@@ -369,14 +388,28 @@ export function AppProvider({
   );
 
   useEffect(() => {
-    if (typeof document !== 'undefined') {
-      document.documentElement.dataset.theme = theme;
+    const applyTheme = () => {
+      if (typeof document === 'undefined') return;
+      const prefersLight =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-color-scheme: light)').matches;
+      const resolved: 'dark' | 'light' =
+        theme === 'system' ? (prefersLight ? 'light' : 'dark') : theme;
+      document.documentElement.dataset.theme = resolved;
       const meta = document.querySelector('meta[name="theme-color"]');
       if (meta) {
-        meta.setAttribute('content', theme === 'dark' ? '#0B0D10' : '#F7F6F2');
+        meta.setAttribute('content', resolved === 'dark' ? '#0B0D10' : '#F7F6F2');
       }
-    }
+    };
+    applyTheme();
     writeLocalStorage('attendo.theme', theme);
+    if (theme === 'system' && typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      const mq = window.matchMedia('(prefers-color-scheme: light)');
+      mq.addEventListener?.('change', applyTheme);
+      return () => mq.removeEventListener?.('change', applyTheme);
+    }
+    return undefined;
   }, [theme]);
 
   const setTheme = useCallback((mode: ThemeMode) => {
@@ -412,16 +445,41 @@ export function AppProvider({
   );
 
   const reload = useCallback(async () => {
-    const [semRows, courseRows, patternRows, sessionRows, settingsRow, syncRow, outboxRows] =
-      await Promise.all([
-        services.db.semesters.toArray(),
-        services.db.courses.toArray(),
-        services.db.patterns.toArray(),
-        services.db.sessions.toArray(),
-        services.db.settings.get('singleton'),
-        services.db.syncState.get('singleton'),
-        services.db.communityOutbox.toArray(),
-      ]);
+    const currentAuth = services.authStore.getState();
+    // Never render another account's rows when signed out or quarantined in owner_mismatch.
+    if (currentAuth.status === 'signed_out' || currentAuth.status === 'owner_mismatch') {
+      setSemesters([]);
+      setCourses([]);
+      setPatterns([]);
+      setSessions([]);
+      setSettings(DEFAULT_SETTINGS);
+      setOutbox([]);
+      setPendingChanges(0);
+      setLastSyncedAtMs(null);
+      setCloudClearedPaused(false);
+      setLoadingData(false);
+      return;
+    }
+
+    const [
+      semRows,
+      courseRows,
+      patternRows,
+      sessionRows,
+      settingsRow,
+      syncRow,
+      outboxRows,
+      tombstoneCount,
+    ] = await Promise.all([
+      services.db.semesters.toArray(),
+      services.db.courses.toArray(),
+      services.db.patterns.toArray(),
+      services.db.sessions.toArray(),
+      services.db.settings.get('singleton'),
+      services.db.syncState.get('singleton'),
+      services.db.communityOutbox.toArray(),
+      services.db.syncTombstones.count(),
+    ]);
 
     setSemesters(semRows);
     setCourses(courseRows);
@@ -430,16 +488,19 @@ export function AppProvider({
     setSettings(settingsRow ?? DEFAULT_SETTINGS);
     setOutbox(outboxRows);
     setLastSyncedAtMs(syncRow?.lastSyncedAtMs ?? null);
+    setCloudClearedPaused(Boolean(syncRow?.cloudClearedPaused));
 
-    const cursor = syncRow?.cursor ?? 0;
-    const dirtyCount =
-      semRows.filter((r) => (r.clientUpdatedAt ?? 0) > cursor).length +
-      courseRows.filter((r) => (r.clientUpdatedAt ?? 0) > cursor).length +
-      patternRows.filter((r) => (r.clientUpdatedAt ?? 0) > cursor).length +
-      sessionRows.filter((r) => (r.clientUpdatedAt ?? 0) > cursor).length;
-    setPendingChanges(dirtyCount);
+    // Compare millisecond timestamps against lastSyncedAtMs (NOT Postgres revision cursor!)
+    const lastSyncMs = syncRow?.lastSyncedAtMs ?? 0;
+    const unsyncedCount =
+      semRows.filter((r) => !r.cloudId || (r.clientUpdatedAt ?? 0) > lastSyncMs).length +
+      courseRows.filter((r) => !r.cloudId || (r.clientUpdatedAt ?? 0) > lastSyncMs).length +
+      patternRows.filter((r) => !r.cloudId || (r.clientUpdatedAt ?? 0) > lastSyncMs).length +
+      sessionRows.filter((r) => !r.cloudId || (r.clientUpdatedAt ?? 0) > lastSyncMs).length +
+      tombstoneCount;
+    setPendingChanges(syncRow?.cloudClearedPaused ? 0 : unsyncedCount);
     setLoadingData(false);
-  }, [services.db]);
+  }, [services.authStore, services.db]);
 
   const refreshCommunity = useCallback(async () => {
     if (!services.communityStore) return;
@@ -484,12 +545,23 @@ export function AppProvider({
     }
   }, [auth.userId, reload, services.syncEngine]);
 
-  // Bootstrap auth, data, and timetable
+  const syncNowRef = useRef(syncNow);
+  syncNowRef.current = syncNow;
+
+  // Bootstrap auth, data, timetable, and background sync listeners ONCE (never re-run on syncNow change)
   useEffect(() => {
     const unsub = services.authStore.subscribe((next) => {
       setAuth(next);
+      void reload();
     });
     setAuth(services.authStore.getState());
+
+    const unsubDidSync = services.syncEngine?.onDidSync(() => {
+      void reload();
+    });
+    const detachTriggers = services.syncEngine?.attachBrowserTriggers(
+      () => services.authStore.getState().userId,
+    );
 
     void (async () => {
       await services.authStore.bootstrap();
@@ -538,7 +610,7 @@ export function AppProvider({
 
     const handleOnline = () => {
       setSyncStatus('idle');
-      void syncNow();
+      void syncNowRef.current();
     };
     const handleOffline = () => {
       setSyncStatus('offline');
@@ -553,12 +625,14 @@ export function AppProvider({
 
     return () => {
       unsub();
+      unsubDidSync?.();
+      detachTriggers?.();
       if (typeof window !== 'undefined') {
         window.removeEventListener('online', handleOnline);
         window.removeEventListener('offline', handleOffline);
       }
     };
-  }, [initialRolloverDecision, reload, services, syncNow]);
+  }, [initialRolloverDecision, reload, services]);
 
   // Derived domain models
   const activeSemester = useMemo(() => {
@@ -589,6 +663,24 @@ export function AppProvider({
     );
   }, [courses, activeSemester]);
 
+  const allCourseModels = useMemo(
+    () =>
+      courses.map(
+        (c) =>
+          new Course({
+            id: c.id ?? 0,
+            semesterId: c.semesterId,
+            name: c.name,
+            code: c.code,
+            instructor: c.instructor ?? null,
+            targetPercent: Percent.ofBasisPoints(c.targetBasisPoints),
+            colorArgb: c.colorArgb,
+            archived: c.archived,
+          }),
+      ),
+    [courses],
+  );
+
   const courseModels = useMemo(
     () =>
       activeCourses.map(
@@ -598,6 +690,7 @@ export function AppProvider({
             semesterId: c.semesterId,
             name: c.name,
             code: c.code,
+            instructor: c.instructor ?? null,
             targetPercent: Percent.ofBasisPoints(c.targetBasisPoints),
             colorArgb: c.colorArgb,
             archived: c.archived,
@@ -746,6 +839,13 @@ export function AppProvider({
     showToast(`Started ${nextSem.type} ${nextSem.year}`);
   }, [activeSemester, pendingRollover, reload, services, showToast]);
 
+  const wakeSync = useCallback(() => {
+    const uid = services.authStore.getState().userId;
+    if (uid && services.syncEngine) {
+      void services.syncEngine.sync(uid);
+    }
+  }, [services]);
+
   const updateSettings = useCallback(
     async (patch: Partial<SettingsRecord>) => {
       const existing = (await services.db.settings.get('singleton')) ?? DEFAULT_SETTINGS;
@@ -757,20 +857,109 @@ export function AppProvider({
         clientUpdatedAt: ts,
       });
       await reload();
+      wakeSync();
     },
-    [reload, services],
+    [reload, services, wakeSync],
   );
 
   const updateCourse = useCallback(
     async (
       courseId: number,
-      patch: Partial<Pick<CourseRecord, 'name' | 'code' | 'targetBasisPoints' | 'archived'>>,
+      patch: Partial<Pick<CourseRecord, 'name' | 'code' | 'instructor' | 'targetBasisPoints' | 'archived'>>,
     ) => {
       const ts = await services.repo.nextWriteMillis();
-      await services.db.courses.update(courseId, { ...patch, clientUpdatedAt: ts });
+      const normalizedPatch =
+        patch.instructor !== undefined
+          ? {
+              ...patch,
+              instructor: patch.instructor?.trim() ? patch.instructor.trim().slice(0, 120) : null,
+            }
+          : patch;
+      await services.db.courses.update(courseId, { ...normalizedPatch, clientUpdatedAt: ts });
       await reload();
+      wakeSync();
     },
-    [reload, services],
+    [reload, services, wakeSync],
+  );
+
+  const deleteCourse = useCallback(
+    async (courseId: number) => {
+      const ownerId = services.authStore.getState().userId ?? '';
+      const ts = await services.repo.nextWriteMillis();
+      await services.db.transaction(
+        'rw',
+        [services.db.courses, services.db.patterns, services.db.sessions, services.db.syncTombstones],
+        async () => {
+          const course = await services.db.courses.get(courseId);
+          const pats = await services.db.patterns.where('courseId').equals(courseId).toArray();
+          const sess = await services.db.sessions.where('courseId').equals(courseId).toArray();
+          const tombs = [
+            ...(course?.cloudId
+              ? [
+                  {
+                    cloudId: course.cloudId,
+                    table: 'courses' as const,
+                    userId: ownerId,
+                    deletedAtMs: ts,
+                    clientUpdatedAt: ts,
+                  },
+                ]
+              : []),
+            ...pats
+              .filter((p) => p.cloudId)
+              .map((p) => ({
+                cloudId: p.cloudId!,
+                table: 'patterns' as const,
+                userId: ownerId,
+                deletedAtMs: ts,
+                clientUpdatedAt: ts,
+                parentCloudId: course?.cloudId ?? null,
+              })),
+            ...sess
+              .filter((s) => s.cloudId)
+              .map((s) => ({
+                cloudId: s.cloudId!,
+                table: 'sessions' as const,
+                userId: ownerId,
+                deletedAtMs: ts,
+                clientUpdatedAt: ts,
+                parentCloudId: course?.cloudId ?? null,
+              })),
+          ];
+          if (tombs.length > 0) {
+            await services.db.syncTombstones.bulkPut(tombs);
+          }
+          await services.db.sessions.where('courseId').equals(courseId).delete();
+          await services.db.patterns.where('courseId').equals(courseId).delete();
+          await services.db.courses.delete(courseId);
+        },
+      );
+      await reload();
+      wakeSync();
+    },
+    [reload, services, wakeSync],
+  );
+
+  const applyDefaultTargetToActiveCourses = useCallback(
+    async (targetBp: number): Promise<number> => {
+      const ts = await services.repo.nextWriteMillis();
+      let count = 0;
+      await services.db.transaction('rw', [services.db.courses], async () => {
+        for (const c of activeCourses) {
+          if (c.id !== undefined) {
+            await services.db.courses.update(c.id, {
+              targetBasisPoints: targetBp,
+              clientUpdatedAt: ts,
+            });
+            count += 1;
+          }
+        }
+      });
+      await reload();
+      wakeSync();
+      return count;
+    },
+    [activeCourses, reload, services, wakeSync],
   );
 
   const retirePattern = useCallback(
@@ -778,8 +967,9 @@ export function AppProvider({
       const ts = await services.repo.nextWriteMillis();
       await services.db.patterns.update(patternId, { effectiveTo, clientUpdatedAt: ts });
       await reload();
+      wakeSync();
     },
-    [reload, services],
+    [reload, services, wakeSync],
   );
 
   const addPattern = useCallback(
@@ -833,8 +1023,9 @@ export function AppProvider({
         });
       }
       await reload();
+      wakeSync();
     },
-    [calendar, patternModels, reload, services, sessionModels],
+    [calendar, patternModels, reload, services, sessionModels, wakeSync],
   );
 
   const cancelOutboxItem = useCallback(
@@ -846,11 +1037,99 @@ export function AppProvider({
     [reload, services.db, showToast],
   );
 
-  const triggerPrintSemesterRecord = useCallback(() => {
-    if (typeof window !== 'undefined' && typeof window.print === 'function') {
-      window.print();
+  const deleteCloudAttendanceData = useCallback(async (): Promise<{
+    ok: boolean;
+    reason?: string;
+  }> => {
+    const uid = services.authStore.getState().userId;
+    if (!uid || !services.syncEngine) {
+      return { ok: false, reason: 'Cloud sync is not available in this session.' };
     }
-  }, []);
+    const res = await services.syncEngine.deleteMyCloudData(uid);
+    if (res.ok) {
+      setSyncStatus('paused');
+      await reload();
+    }
+    return res;
+  }, [reload, services]);
+
+  const resumeSyncAfterCloudClear = useCallback(async () => {
+    const uid = services.authStore.getState().userId;
+    if (!uid || !services.syncEngine) return;
+    setSyncStatus('syncing');
+    const res = await services.syncEngine.resumeAfterCloudClear(uid);
+    await reload();
+    setSyncStatus(res.ok ? 'idle' : 'paused');
+    if (res.ok) {
+      showToast('Local attendance uploaded to cloud');
+    }
+  }, [reload, services, showToast]);
+
+  const clearAllLocalData = useCallback(async () => {
+    if (services.syncEngine) {
+      await services.syncEngine.stopAndDrain();
+    }
+    await wipePrivateTables(services.db);
+    const uid = services.authStore.getState().userId;
+    if (uid) {
+      await services.db.syncState.put({
+        id: 'singleton',
+        ownerUserId: uid,
+        ownerTerminated: false,
+        loggedOutEditsForUserId: null,
+        cursor: 0,
+        initialPushDone: false,
+        lastSyncedAtMs: null,
+        lastWriteMillis: 0,
+        lastAccountPushedAt: null,
+        lastAccountRemoteAt: null,
+        cloudClearedPaused: false,
+      });
+    }
+    await reload();
+    showToast('All local Attendo data cleared');
+  }, [reload, services, showToast]);
+
+  const checkTimetableUpdate = useCallback(async () => {
+    const prevSeq = timetable?.sequence ?? 0;
+    const loaded = await services.timetableStore.load();
+    setTimetable(loaded);
+    return {
+      updated: Boolean(loaded && loaded.sequence > prevSeq),
+      revision: loaded?.revision ?? null,
+    };
+  }, [services.timetableStore, timetable?.sequence]);
+
+  const exportSemesterRecordPdf = useCallback(async () => {
+    const sem =
+      activeSemesterModel ??
+      new Semester({
+        id: 0,
+        year: Number(today.slice(0, 4)) || 2026,
+        type: Number(today.slice(5, 7)) >= 7 ? 'ODD' : 'EVEN',
+        startDate: settings.termStart,
+        endDate: settings.termEnd,
+      });
+    const doc = SemesterRecordRenderer.render({
+      semester: sem,
+      courses: allCourseModels,
+      sessions: sessionModels,
+      overallTarget: Percent.ofBasisPoints(settings.overallTargetBp),
+      start: new AttendanceStart(settings.attendanceBasis, settings.joinedOn),
+      today,
+      displayName: settings.displayName,
+      section: settings.section,
+      batch: settings.batch,
+      exportedOn: today,
+    });
+    const { renderSemesterRecordPdf } = await import('../data/semesterRecordPdf');
+    const bytes = await renderSemesterRecordPdf(doc);
+    const filename = SemesterRecordRenderer.suggestedFileName(sem, today);
+    downloadBinaryFile(filename, bytes, SemesterRecordRenderer.MIME_TYPE);
+    showToast(`Downloaded ${filename}`);
+  }, [activeSemesterModel, allCourseModels, sessionModels, settings, showToast, today]);
+
+  const triggerPrintSemesterRecord = exportSemesterRecordPdf;
 
   const value: AppContextValue = {
     services,
@@ -863,7 +1142,9 @@ export function AppProvider({
     activeSemester,
     activeSemesterModel,
     courses: activeCourses,
+    allCourses: courses,
     courseModels,
+    allCourseModels,
     patterns,
     patternModels,
     sessions,
@@ -884,7 +1165,12 @@ export function AppProvider({
     syncStatus,
     pendingChanges,
     lastSyncedAtMs,
+    cloudClearedPaused,
     syncNow,
+    deleteCloudAttendanceData,
+    resumeSyncAfterCloudClear,
+    clearAllLocalData,
+    checkTimetableUpdate,
     otaNotice,
     dismissOtaNotice,
     pendingRollover,
@@ -909,10 +1195,13 @@ export function AppProvider({
     cancelOutboxItem,
     updateSettings,
     updateCourse,
+    deleteCourse,
+    applyDefaultTargetToActiveCourses,
     retirePattern,
     addPattern,
     ensureSessionsForDate,
     triggerPrintSemesterRecord,
+    exportSemesterRecordPdf,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

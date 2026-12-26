@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
+  AlertTriangle,
   BookOpen,
   CalendarDays,
   CheckCircle2,
@@ -12,11 +13,12 @@ import {
   Settings,
   X,
 } from 'lucide-react';
+import { AttendanceCsv, BackupCodec } from '../../core';
 import { useApp } from '../AppContext';
 import { isIosSafariNonStandalone, usePwaUpdate } from '../pwa';
 import {
+  AttendoMark,
   KeyboardShortcutsModal,
-  PrintableSemesterRecord,
   downloadTextFile,
 } from './Primitives';
 
@@ -25,7 +27,7 @@ const DESKTOP_NAV = [
   { to: '/timetable', label: 'Timetable', icon: CalendarDays, end: false },
   { to: '/rooms', label: 'Rooms', icon: Compass, end: false },
   { to: '/courses', label: 'Courses', icon: BookOpen, end: false },
-  { to: '/backup', label: 'Backup', icon: Download, end: false },
+  { to: '/backup', label: 'Data & backup', icon: Download, end: false },
   { to: '/settings', label: 'Settings', icon: Settings, end: false },
 ] as const;
 
@@ -37,7 +39,21 @@ const MOBILE_NAV = [
 ] as const;
 
 function TopSyncIndicator() {
-  const { syncStatus, pendingChanges, syncNow } = useApp();
+  const { syncStatus, pendingChanges, cloudClearedPaused, syncNow } = useApp();
+  const navigate = useNavigate();
+
+  if (cloudClearedPaused) {
+    return (
+      <button
+        type="button"
+        onClick={() => navigate('/account')}
+        className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-hairline)] px-2.5 py-1 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-surface-interactive)]"
+      >
+        <CloudOff className="h-3.5 w-3.5" aria-hidden="true" />
+        Cloud cleared · Sync paused
+      </button>
+    );
+  }
 
   if (syncStatus === 'idle' && pendingChanges === 0) {
     // Quiet when synced — silent by design
@@ -92,19 +108,190 @@ function TopSyncIndicator() {
   );
 }
 
+function CloudClearedBanner() {
+  const {
+    cloudClearedPaused,
+    today,
+    services,
+    resumeSyncAfterCloudClear,
+    showToast,
+  } = useApp();
+  const navigate = useNavigate();
+  const [busy, setBusy] = useState<'upload' | 'signout' | null>(null);
+
+  if (!cloudClearedPaused) return null;
+
+  return (
+    <div
+      role="status"
+      className="border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3 text-xs lg:px-6"
+    >
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
+        <div className="flex items-start gap-2.5">
+          <CloudOff className="mt-0.5 h-4 w-4 shrink-0 text-[var(--ink-primary)]" aria-hidden="true" />
+          <div>
+            <p className="font-semibold text-[var(--ink-primary)]">
+              Cloud attendance data deleted · Sync is paused
+            </p>
+            <p className="mt-0.5 text-[var(--ink-muted)]">
+              Your local data is still on this browser and will not re-upload automatically.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={async () => {
+              const json = await services.backupService.exportBackupJson();
+              downloadTextFile(
+                BackupCodec.suggestedFileName(today),
+                json,
+                'application/json;charset=utf-8',
+              );
+              showToast('Backup exported');
+            }}
+            className="min-h-[36px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-surface-interactive)]"
+          >
+            Export backup (JSON)
+          </button>
+
+          <button
+            type="button"
+            disabled={busy !== null}
+            onClick={async () => {
+              setBusy('upload');
+              try {
+                await resumeSyncAfterCloudClear();
+              } finally {
+                setBusy(null);
+              }
+            }}
+            className="min-h-[36px] rounded-lg bg-[var(--accent-primary)] px-3 text-xs font-semibold text-[var(--accent-on-primary)] disabled:opacity-60"
+          >
+            {busy === 'upload' ? 'Uploading…' : 'Re-upload to cloud'}
+          </button>
+
+          <button
+            type="button"
+            disabled={busy !== null}
+            onClick={async () => {
+              setBusy('signout');
+              try {
+                await services.authStore.signOut();
+                navigate('/login', { replace: true });
+              } finally {
+                setBusy(null);
+              }
+            }}
+            className="min-h-[36px] rounded-lg border border-[var(--border-hairline)] px-3 text-xs font-medium text-[var(--error-fg)] hover:bg-[var(--error-container)] disabled:opacity-60"
+          >
+            Sign out &amp; clear browser
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function OwnerMismatchGate() {
+  const { auth, today, services, showToast } = useApp();
+  const navigate = useNavigate();
+  const [busy, setBusy] = useState(false);
+
+  if (auth.status !== 'owner_mismatch') return null;
+
+  return (
+    <main className="pt-safe pb-safe flex min-h-dvh-safe items-center justify-center bg-[var(--bg-canvas)] p-4">
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-label="Different account data on this browser"
+        className="w-full max-w-md rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 shadow-2xl"
+      >
+        <div className="flex items-center gap-2.5">
+          <AlertTriangle className="h-5 w-5 shrink-0 text-[var(--band-awaiting-text)]" aria-hidden="true" />
+          <h1 className="text-lg font-semibold text-[var(--ink-primary)]">
+            Local data belongs to another account
+          </h1>
+        </div>
+        <p className="mt-2.5 text-sm leading-relaxed text-[var(--ink-muted)]">
+          This browser still holds attendance data from a previous or removed account. Cloud sync
+          is paused so it is never merged or uploaded into your current account.
+        </p>
+
+        <div className="mt-5 space-y-2.5">
+          <button
+            type="button"
+            onClick={async () => {
+              const json = await services.backupService.exportBackupJson();
+              downloadTextFile(
+                BackupCodec.suggestedFileName(today),
+                json,
+                'application/json;charset=utf-8',
+              );
+              showToast('Exported previous local data as JSON backup');
+            }}
+            className="flex min-h-[44px] w-full items-center justify-between rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-4 text-sm font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-surface-interactive)]"
+          >
+            <span>Export backup (JSON)</span>
+            <Download className="h-4 w-4 text-[var(--ink-muted)]" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await services.authStore.resolveOwnerMismatchStartFresh();
+              } finally {
+                setBusy(false);
+              }
+            }}
+            className="min-h-[44px] w-full rounded-lg bg-[var(--accent-primary)] px-4 text-sm font-semibold text-[var(--accent-on-primary)] disabled:opacity-60"
+          >
+            {busy ? 'Clearing browser data…' : 'Start fresh for this account'}
+          </button>
+
+          <button
+            type="button"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await services.authStore.signOut();
+                navigate('/login', { replace: true });
+              } finally {
+                setBusy(false);
+              }
+            }}
+            className="min-h-[44px] w-full rounded-lg border border-[var(--border-hairline)] px-4 text-sm font-medium text-[var(--ink-muted)] hover:text-[var(--ink-primary)] disabled:opacity-60"
+          >
+            Sign out
+          </button>
+        </div>
+      </div>
+    </main>
+  );
+}
+
 function RolloverGateOverlay() {
   const {
     rolloverGateOpen,
     pendingRollover,
+    today,
     activeSemester,
     window: attendanceWindow,
     services,
     deferRollover,
     startNewSemester,
-    triggerPrintSemesterRecord,
+    exportSemesterRecordPdf,
     showToast,
   } = useApp();
   const navigate = useNavigate();
+  const [confirmStart, setConfirmStart] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
 
   if (!rolloverGateOpen || !pendingRollover || pendingRollover.kind !== 'RolloverRequired') {
     return null;
@@ -133,10 +320,18 @@ function RolloverGateOverlay() {
         <div className="mt-5 space-y-2">
           <button
             type="button"
-            onClick={() => triggerPrintSemesterRecord()}
-            className="flex min-h-[44px] w-full items-center justify-between rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-4 text-sm font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-surface-interactive)]"
+            disabled={exportingPdf}
+            onClick={async () => {
+              setExportingPdf(true);
+              try {
+                await exportSemesterRecordPdf();
+              } finally {
+                setExportingPdf(false);
+              }
+            }}
+            className="flex min-h-[44px] w-full items-center justify-between rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-4 text-sm font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-surface-interactive)] disabled:opacity-60"
           >
-            <span>Export semester record (PDF)</span>
+            <span>{exportingPdf ? 'Generating PDF…' : 'Export semester record (PDF)'}</span>
             <Download className="h-4 w-4 text-[var(--ink-muted)]" aria-hidden="true" />
           </button>
 
@@ -148,7 +343,7 @@ function RolloverGateOverlay() {
                 window: attendanceWindow,
               });
               downloadTextFile(
-                `attendo-${activeSemester?.year ?? 'term'}-${activeSemester?.type ?? 'semester'}.csv`,
+                AttendanceCsv.suggestedFileName(today),
                 csv,
                 'text/csv;charset=utf-8',
               );
@@ -164,7 +359,11 @@ function RolloverGateOverlay() {
             type="button"
             onClick={async () => {
               const json = await services.backupService.exportBackupJson();
-              downloadTextFile('attendo-backup.json', json, 'application/json;charset=utf-8');
+              downloadTextFile(
+                BackupCodec.suggestedFileName(today),
+                json,
+                'application/json;charset=utf-8',
+              );
               showToast('Full backup JSON exported');
             }}
             className="flex min-h-[44px] w-full items-center justify-between rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-4 text-sm font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-surface-interactive)]"
@@ -174,32 +373,60 @@ function RolloverGateOverlay() {
           </button>
         </div>
 
-        <div className="mt-6 flex flex-col gap-2 sm:flex-row-reverse">
-          <button
-            type="button"
-            onClick={async () => {
-              await startNewSemester();
-              navigate('/seed');
-            }}
-            className="min-h-[44px] flex-1 rounded-lg bg-[var(--accent-primary)] px-4 text-sm font-semibold text-[var(--accent-on-primary)]"
-          >
-            Start new semester
-          </button>
-          <button
-            type="button"
-            onClick={() => deferRollover()}
-            className="min-h-[44px] flex-1 rounded-lg border border-[var(--border-hairline)] px-4 text-sm font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-surface-interactive)]"
-          >
-            Remind me later
-          </button>
-        </div>
+        {confirmStart ? (
+          <div className="mt-5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5 text-xs">
+            <p className="font-semibold text-[var(--ink-primary)]">
+              Archive current semester and start {nextTerm}?
+            </p>
+            <p className="mt-1 text-[var(--ink-muted)]">
+              Your current courses will be archived and you&apos;ll pick your new section next.
+            </p>
+            <div className="mt-3 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmStart(false)}
+                className="min-h-[38px] rounded-lg border border-[var(--border-hairline)] px-3 text-xs font-medium text-[var(--ink-primary)]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  setConfirmStart(false);
+                  await startNewSemester();
+                  navigate('/seed');
+                }}
+                className="min-h-[38px] rounded-lg bg-[var(--accent-primary)] px-3 text-xs font-semibold text-[var(--accent-on-primary)]"
+              >
+                Confirm &amp; start
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="mt-6 flex flex-col gap-2 sm:flex-row-reverse">
+            <button
+              type="button"
+              onClick={() => setConfirmStart(true)}
+              className="min-h-[44px] flex-1 rounded-lg bg-[var(--accent-primary)] px-4 text-sm font-semibold text-[var(--accent-on-primary)]"
+            >
+              Start new semester
+            </button>
+            <button
+              type="button"
+              onClick={() => deferRollover()}
+              className="min-h-[44px] flex-1 rounded-lg border border-[var(--border-hairline)] px-4 text-sm font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-surface-interactive)]"
+            >
+              Remind me later
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
 }
 
 function RemovedAccountNotice() {
-  const { auth, services } = useApp();
+  const { auth, today, services, showToast } = useApp();
   const navigate = useNavigate();
 
   if (auth.status !== 'account_gone') return null;
@@ -216,10 +443,25 @@ function RemovedAccountNotice() {
           This account is no longer active
         </h2>
         <p className="mt-2 text-sm leading-relaxed text-[var(--ink-muted)]">
-          Your cloud session was revoked or the account was deleted on another device. Local private
-          data has been paused to protect your privacy.
+          Your cloud account was removed or revoked. Sync has been stopped. You can export a local
+          backup before clearing this browser and signing in again.
         </p>
-        <div className="mt-5 flex justify-end">
+        <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:justify-end">
+          <button
+            type="button"
+            onClick={async () => {
+              const json = await services.backupService.exportBackupJson();
+              downloadTextFile(
+                BackupCodec.suggestedFileName(today),
+                json,
+                'application/json;charset=utf-8',
+              );
+              showToast('Backup exported');
+            }}
+            className="min-h-[44px] rounded-lg border border-[var(--border-hairline)] px-4 text-sm font-medium text-[var(--ink-primary)]"
+          >
+            Export backup (JSON)
+          </button>
           <button
             type="button"
             onClick={async () => {
@@ -237,7 +479,7 @@ function RemovedAccountNotice() {
 }
 
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const { undoToast, clearToast, shortcutsOpen, setShortcutsOpen, activeSemester } = useApp();
+  const { auth, undoToast, clearToast, shortcutsOpen, setShortcutsOpen, activeSemester } = useApp();
   const { updateReady, reloadApp } = usePwaUpdate();
   const [iosTipDismissed, setIosTipDismissed] = useState<boolean>(() => {
     try {
@@ -267,22 +509,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [setShortcutsOpen, shortcutsOpen]);
 
+  // Strict quarantine gate: never render another account's workspace behind the dialog.
+  if (auth.status === 'owner_mismatch') {
+    return <OwnerMismatchGate />;
+  }
+
   return (
     <div className="min-h-dvh-safe bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
-      <a href="#main-content" className="skip-link no-print">
+      <a href="#main-content" className="skip-link">
         Skip to main content
       </a>
 
-      <div className="no-print flex min-h-dvh-safe">
+      <div className="flex min-h-dvh-safe">
         {/* Persistent 224px Desktop left rail (>= 1024px) */}
         <aside
           aria-label="Primary navigation"
           className="hidden lg:flex lg:w-[224px] lg:shrink-0 lg:flex-col lg:border-r lg:border-[var(--border-hairline)] lg:bg-[var(--bg-surface)]"
         >
           <div className="flex h-14 items-center justify-between border-b border-[var(--border-hairline)] px-4">
-            <span className="text-base font-semibold tracking-tight text-[var(--ink-primary)]">
-              Attendo
-            </span>
+            <div className="flex items-center gap-2.5">
+              <AttendoMark size={24} />
+              <span className="text-base font-semibold tracking-tight text-[var(--ink-primary)]">
+                Attendo
+              </span>
+            </div>
             {activeSemester && (
               <span className="tabular-nums rounded-md bg-[var(--bg-surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink-muted)]">
                 {activeSemester.type} {activeSemester.year}
@@ -329,6 +579,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="flex min-w-0 flex-1 flex-col">
           <header className="pt-safe sticky top-0 z-20 flex min-h-14 items-center justify-between border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/95 px-4 backdrop-blur lg:px-6">
             <div className="flex items-center gap-2 lg:hidden">
+              <AttendoMark size={24} />
               <span className="text-base font-semibold tracking-tight text-[var(--ink-primary)]">
                 Attendo
               </span>
@@ -336,6 +587,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="hidden lg:block" />
             <TopSyncIndicator />
           </header>
+
+          <CloudClearedBanner />
 
           {showIosTip && (
             <div
@@ -375,7 +628,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Mobile bottom nav (< 768px / < lg) */}
       <nav
         aria-label="Mobile navigation"
-        className="no-print pb-safe fixed right-0 bottom-0 left-0 z-30 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)]/95 backdrop-blur lg:hidden"
+        className="pb-safe fixed right-0 bottom-0 left-0 z-30 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)]/95 backdrop-blur lg:hidden"
       >
         <div className="grid grid-cols-4">
           {MOBILE_NAV.map(({ to, label, icon: Icon, end }) => (
@@ -401,7 +654,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div
           role="status"
           aria-live="polite"
-          className="no-print fixed left-4 bottom-20 z-50 flex items-center gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs text-[var(--ink-primary)] shadow-xl lg:bottom-6"
+          className="fixed left-4 bottom-20 z-50 flex items-center gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs text-[var(--ink-primary)] shadow-xl lg:bottom-6"
         >
           <span>Update ready</span>
           <button
@@ -419,7 +672,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div
           role="status"
           aria-live="polite"
-          className="no-print fixed right-4 bottom-20 z-50 flex items-center gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3 text-sm text-[var(--ink-primary)] shadow-xl lg:bottom-6"
+          className="fixed right-4 bottom-20 z-50 flex items-center gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3 text-sm text-[var(--ink-primary)] shadow-xl lg:bottom-6"
         >
           <span>{undoToast.message}</span>
           {undoToast.undo && (
@@ -440,7 +693,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <KeyboardShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       <RolloverGateOverlay />
       <RemovedAccountNotice />
-      <PrintableSemesterRecord />
     </div>
   );
 }

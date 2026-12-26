@@ -37,6 +37,7 @@ export interface CreateCourseInput {
   readonly semesterId: number | null;
   readonly name: string;
   readonly code: string;
+  readonly instructor?: string | null;
   readonly targetBasisPoints: number;
   readonly colorArgb: number;
   readonly archived?: boolean;
@@ -260,6 +261,7 @@ export function createAttendanceRepo(
           semesterId: input.semesterId,
           name: input.name,
           code: input.code,
+          instructor: input.instructor?.trim() ? input.instructor.trim().slice(0, 120) : null,
           targetBasisPoints: input.targetBasisPoints,
           colorArgb: input.colorArgb,
           archived: input.archived ?? false,

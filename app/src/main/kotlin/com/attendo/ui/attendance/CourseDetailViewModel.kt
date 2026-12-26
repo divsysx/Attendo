@@ -11,6 +11,7 @@ import com.attendo.core.engine.CalendarBuilder
 import com.attendo.core.engine.CourseHistory
 import com.attendo.core.engine.CourseStats
 import com.attendo.core.engine.HistoryMonth
+import com.attendo.core.engine.InstructorResolver
 import com.attendo.core.engine.MonthGrid
 import com.attendo.core.engine.RoomAvailability
 import com.attendo.core.engine.TermTargetAdvice
@@ -138,7 +139,12 @@ class CourseDetailViewModel(
         // classes still need marking, and a future one they tried a what-if on is not among
         // them. Every figure on the screen is otherwise unchanged by it.
         val stats = AttendanceEngine.courseStats(course, sessions, window, today)
-        val recurringOverride = loadedTimetable.recurringSaturdaySections
+        val effectiveTimetable = if (semester != null && timetables != null) {
+            timetables.effectiveForSemester(loadedTimetable, semester)
+        } else {
+            loadedTimetable
+        }
+        val recurringOverride = effectiveTimetable.recurringSaturdaySections
         val effectiveCalendar = appSettings.effectiveCalendar(recurringOverride)
         val recurringSaturdays = RecurringSaturdays.appliesTo(appSettings.section, recurringOverride)
         val termEnd = AttendanceEngine.effectiveTermEnd(effectiveCalendar, semester)
@@ -158,10 +164,11 @@ class CourseDetailViewModel(
             termEnded = today.isAfter(termEnd),
         )
         val instructors = resolveInstructors(
-            courseCode = course.code,
+            course = course,
+            patterns = patterns,
             section = appSettings.section,
             batch = appSettings.batch,
-            timetable = loadedTimetable,
+            timetable = effectiveTimetable,
         )
 
         CourseDetailUiState(
@@ -224,74 +231,39 @@ class CourseDetailViewModel(
          * [SectionSeeder]). Returns an empty list for manual/custom courses with no timetable match.
          */
         internal fun resolveInstructors(
-            courseCode: String,
+            course: Course,
+            patterns: List<SessionPattern>,
             section: String?,
             batch: String?,
             timetable: Timetable,
         ): List<String> {
+            val manual = course.instructor?.trim()?.takeIf { it.isNotEmpty() }
+            if (manual != null) return listOf(manual)
             if (!timetable.isLoaded || timetable.bookings.isEmpty()) return emptyList()
-            val trimmedCode = courseCode.trim()
-            if (trimmedCode.isEmpty()) return emptyList()
-
-            val targetPart = when {
-                trimmedCode.endsWith(" Lab", ignoreCase = true) -> CoursePart.LAB
-                trimmedCode.endsWith(" Tutorial", ignoreCase = true) -> CoursePart.TUTORIAL
-                else -> CoursePart.THEORY
-            }
-            val bareCode = when (targetPart) {
-                CoursePart.LAB -> trimmedCode.dropLast(" Lab".length).trim()
-                CoursePart.TUTORIAL -> trimmedCode.dropLast(" Tutorial".length).trim()
-                CoursePart.THEORY -> trimmedCode
-            }
-
-            val trimmedSection = section?.trim()?.takeIf { it.isNotEmpty() } ?: return emptyList()
-            val sectionBookings = RoomAvailability.forSection(timetable.bookings, trimmedSection)
-            if (sectionBookings.isEmpty()) return emptyList()
-
-            val subjectMatches = sectionBookings.filter { booking ->
-                val bookingBase = SectionSeeder.baseCode(
-                    subject = booking.subject,
-                    subjects = timetable.subjects,
-                    stemExceptions = timetable.stemExceptions,
-                )
-                bookingBase.equals(bareCode, ignoreCase = true) && partOf(booking) == targetPart
-            }
-            if (subjectMatches.isEmpty()) return emptyList()
-
-            val batchFiltered = filterForBatch(subjectMatches, batch?.trim()?.takeIf { it.isNotEmpty() })
-            val expanded = LinkedHashSet<String>()
-            for (booking in batchFiltered) {
-                val rawFaculty = booking.faculty?.trim()?.takeIf { it.isNotEmpty() } ?: continue
-                timetable.faculty.namesOf(rawFaculty)
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() }
-                    .forEach { expanded += it }
-            }
-            return expanded.toList()
+            return InstructorResolver.resolve(
+                course = course,
+                patterns = patterns,
+                section = section,
+                batch = batch,
+                bookings = timetable.bookings,
+                subjects = timetable.subjects,
+                faculty = timetable.faculty,
+                stemExceptions = timetable.stemExceptions,
+            )
         }
 
-        private enum class CoursePart { THEORY, LAB, TUTORIAL }
-
-        private fun partOf(booking: com.attendo.core.model.RoomBooking): CoursePart = when {
-            booking.kind == SessionKind.PRACTICAL -> CoursePart.LAB
-            booking.kind == SessionKind.TUTORIAL -> CoursePart.TUTORIAL
-            TUTORIAL_TAG.containsMatchIn(booking.subject) -> CoursePart.TUTORIAL
-            else -> CoursePart.THEORY
-        }
-
-        private fun filterForBatch(
-            rows: List<com.attendo.core.model.RoomBooking>,
+        internal fun resolveInstructors(
+            courseCode: String,
+            section: String?,
             batch: String?,
-        ): List<com.attendo.core.model.RoomBooking> {
-            if (batch == null) return rows
-            val labels = rows.mapNotNull { it.batch }.distinct()
-            if (labels.isEmpty()) return rows
-            return if (labels.any { it.equals(batch, ignoreCase = true) }) {
-                rows.filter { it.batch == null || it.batch.equals(batch, ignoreCase = true) }
-            } else {
-                rows
-            }
-        }
+            timetable: Timetable,
+        ): List<String> = resolveInstructors(
+            course = Course(name = courseCode.ifBlank { "Course" }, code = courseCode.ifBlank { "Course" }),
+            patterns = emptyList(),
+            section = section,
+            batch = batch,
+            timetable = timetable,
+        )
 
         fun factory(courseId: Long): ViewModelProvider.Factory = viewModelFactory {
             initializer {

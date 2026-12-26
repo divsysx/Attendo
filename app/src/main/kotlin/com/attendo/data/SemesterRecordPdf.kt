@@ -168,7 +168,7 @@ private class PdfPageWriter(private val document: PdfDocument) : AutoCloseable {
         val text = percent.displayPercent()
         val p = when {
             percent == null -> mutedBig
-            percent >= doc.target -> goodBig
+            doc.overallMeetsTarget -> goodBig
             else -> badBig
         }
         val lh = p.lineHeight()
@@ -201,7 +201,7 @@ private class PdfPageWriter(private val document: PdfDocument) : AutoCloseable {
     }
 
     private fun courseHeader() {
-        ensureSpace(COURSE_HEADER + 4f)
+        ensureSpace(COURSE_HEADER + 4f + COURSE_ROW)
         val baseline = y + (COURSE_HEADER - muted.lineHeight()) / 2f - muted.ascent()
         canvas.drawText("Code", COL_CODE, baseline, muted)
         canvas.drawText("Course", COL_NAME, baseline, muted)

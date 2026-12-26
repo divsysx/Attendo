@@ -32,7 +32,7 @@ export const AttendanceCsv = {
   UTF8_BOM: '\uFEFF',
   HEADER:
     'date,day,course_code,course_name,kind,start_hour,slot,' +
-    'hours_planned,hours_attended,percent,status,cancellation_reason,origin,room,note',
+    'hours_planned,hours_attended,percent,status,cancellation_reason,origin,room,note,instructor',
 
   suggestedFileName(on: IsoDate): string {
     return `attendo-attendance-${on}.csv`;
@@ -88,6 +88,7 @@ export const AttendanceCsv = {
         session.origin.toLowerCase(),
         session.room ?? '',
         session.note ?? '',
+        course?.instructor ?? '',
       ];
       out += `${fields.map(escapeField).join(',')}\n`;
     }

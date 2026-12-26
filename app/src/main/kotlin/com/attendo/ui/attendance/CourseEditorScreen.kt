@@ -90,6 +90,7 @@ fun CourseEditorScreen(
     // the composing region.
     var code by rememberEditableText(state.code, state.loaded)
     var name by rememberEditableText(state.name, state.loaded)
+    var instructor by rememberEditableText(state.instructor, state.loaded)
 
     // The write is the screen's whole purpose, so it leaves the moment the write lands.
     LaunchedEffect(state.saved) {
@@ -146,6 +147,18 @@ fun CourseEditorScreen(
                         },
                         label = { Text("Name") },
                         placeholder = { Text("Data Structures") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    OutlinedTextField(
+                        value = instructor,
+                        onValueChange = { edit ->
+                            instructor = edit
+                            viewModel.setInstructor(edit.text)
+                        },
+                        label = { Text("Instructor (optional)") },
+                        placeholder = { Text("Leave blank to use timetable") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )

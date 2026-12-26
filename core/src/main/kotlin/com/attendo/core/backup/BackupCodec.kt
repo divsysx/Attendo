@@ -141,6 +141,7 @@ object BackupCodec {
                 colorArgb = course.colorArgb,
                 archived = course.archived,
                 semesterRef = course.semesterId?.let(::semesterRef),
+                instructor = course.instructor?.trim()?.ifEmpty { null }?.take(120),
             )
         },
         patterns = s.patterns.map { pattern ->
@@ -496,6 +497,7 @@ private class WireReader {
             colorArgb = wire.colorArgb,
             archived = wire.archived,
             semesterId = semesterId,
+            instructor = wire.instructor?.trim()?.ifEmpty { null }?.take(120),
         )
     }
 
