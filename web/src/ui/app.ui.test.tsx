@@ -728,7 +728,7 @@ describe('Attendo Web Stage 3 UI', () => {
     expect(screen.getByRole('button', { name: /Sign out & clear browser/i })).toBeInTheDocument();
   });
 
-  it('12. edits optional instructor in CourseEditorPage and displays it on CourseDetailPage', async () => {
+  it('12. picks directory instructor and supports manual fallback in CourseEditorPage', async () => {
     const { services, repo } = createTestServices();
     const semId = await repo.createSemester({
       year: 2026,
@@ -750,10 +750,23 @@ describe('Attendo Web Stage 3 UI', () => {
       </MemoryRouter>,
     );
 
-    const instructorInput = await screen.findByLabelText(/Instructor \(optional\)/i);
-    fireEvent.change(instructorInput, { target: { value: 'Prof. Grace Hopper' } });
-    fireEvent.click(screen.getByRole('button', { name: /Save changes/i }));
+    // Step 1: open faculty picker and pick an existing professor by code search
+    const instructorTrigger = await screen.findByLabelText(/Instructor \(optional\)/i);
+    fireEvent.click(instructorTrigger);
+    const searchInput = await screen.findByLabelText(/Search faculty/i);
+    fireEvent.change(searchInput, { target: { value: 'dr_a' } });
+    fireEvent.click(await screen.findByRole('button', { name: /Dr\. Ada/i }));
+    expect(instructorTrigger).toHaveTextContent(/Dr\. Ada/i);
 
+    // Step 2: reopen picker, switch to "Not in the list? Add manually", enter custom name
+    fireEvent.click(instructorTrigger);
+    fireEvent.click(await screen.findByRole('button', { name: /Not in the list\? Add manually/i }));
+    const manualInput = await screen.findByLabelText(/Instructor name/i);
+    fireEvent.change(manualInput, { target: { value: 'Prof. Grace Hopper' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Save$/i }));
+    expect(instructorTrigger).toHaveTextContent(/Prof\. Grace Hopper/i);
+
+    fireEvent.click(screen.getByRole('button', { name: /Save changes/i }));
     expect(await screen.findByText(/Instructor: Prof\. Grace Hopper/i)).toBeInTheDocument();
   });
 });

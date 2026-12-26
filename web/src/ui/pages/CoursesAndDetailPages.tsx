@@ -22,6 +22,8 @@ import {
   formatAdviceLine,
   formatShortDate,
 } from '../components/Primitives';
+import { InstructorPickerField } from './InstructorPickerField';
+import { facultyOptionsFrom, normalizeManualInstructor } from './facultyPickerHelper';
 
 const SHORT_DAY: Record<DayOfWeek, string> = {
   MONDAY: 'Mon',
@@ -54,6 +56,7 @@ export function CoursesPage() {
     calendar,
     window: attendanceWindow,
     effectiveTermEnd,
+    effectiveTimetable,
     services,
     reload,
     updateCourse,
@@ -61,6 +64,11 @@ export function CoursesPage() {
     showToast,
   } = useApp();
   const navigate = useNavigate();
+
+  const facultyOptions = useMemo(
+    () => facultyOptionsFrom(effectiveTimetable?.faculty),
+    [effectiveTimetable],
+  );
 
   const [newOpen, setNewOpen] = useState(false);
   const [code, setCode] = useState('');
@@ -306,7 +314,7 @@ export function CoursesPage() {
                   semesterId: activeSemester?.id ?? null,
                   code: code.trim(),
                   name: name.trim(),
-                  instructor: instructor.trim() ? instructor.trim().slice(0, 120) : null,
+                  instructor: normalizeManualInstructor(instructor),
                   targetBasisPoints: targetBp,
                   colorArgb: 0xff8e95a0,
                 });
@@ -352,23 +360,12 @@ export function CoursesPage() {
                   className="mt-1 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--ink-primary)]"
                 />
               </div>
-              <div>
-                <label
-                  htmlFor="new-course-instructor"
-                  className="block text-xs font-medium text-[var(--ink-muted)]"
-                >
-                  Instructor (optional)
-                </label>
-                <input
-                  id="new-course-instructor"
-                  type="text"
-                  maxLength={120}
-                  value={instructor}
-                  onChange={(e) => setInstructor(e.target.value)}
-                  placeholder="e.g. Dr. R. Sharma"
-                  className="mt-1 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--ink-primary)]"
-                />
-              </div>
+              <InstructorPickerField
+                id="new-course-instructor"
+                value={instructor}
+                onChange={setInstructor}
+                facultyOptions={facultyOptions}
+              />
               <PercentPicker
                 id="new-course-target"
                 label="Target"
@@ -401,7 +398,12 @@ export function CoursesPage() {
 export function CourseEditorPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { allCourseModels, updateCourse, deleteCourse, showToast } = useApp();
+  const { allCourseModels, effectiveTimetable, updateCourse, deleteCourse, showToast } = useApp();
+
+  const facultyOptions = useMemo(
+    () => facultyOptionsFrom(effectiveTimetable?.faculty),
+    [effectiveTimetable],
+  );
 
   const courseId = Number(id);
   const course = allCourseModels.find((c) => c.id === courseId) ?? null;
@@ -456,7 +458,7 @@ export function CourseEditorPage() {
             await updateCourse(course.id, {
               code: code.trim(),
               name: name.trim(),
-              instructor: instructor.trim() ? instructor.trim().slice(0, 120) : null,
+              instructor: normalizeManualInstructor(instructor),
               targetBasisPoints: targetBp,
               archived,
             });
@@ -498,23 +500,12 @@ export function CourseEditorPage() {
             />
           </div>
 
-          <div>
-            <label
-              htmlFor="edit-course-instructor"
-              className="block text-xs font-medium text-[var(--ink-muted)]"
-            >
-              Instructor (optional)
-            </label>
-            <input
-              id="edit-course-instructor"
-              type="text"
-              maxLength={120}
-              value={instructor}
-              onChange={(e) => setInstructor(e.target.value)}
-              placeholder="Leave blank to use timetable instructor"
-              className="mt-1 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--ink-primary)]"
-            />
-          </div>
+          <InstructorPickerField
+            id="edit-course-instructor"
+            value={instructor}
+            onChange={setInstructor}
+            facultyOptions={facultyOptions}
+          />
 
           <PercentPicker
             id="edit-course-target"

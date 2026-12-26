@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 13+ themed (monochrome) adaptive icon layer.
+  Matches ic_launcher_foreground geometry 1:1 with clean negative-space separation.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <path
+        android:pathData="M30,41 H56"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeAlpha="0.48"
+        android:strokeWidth="5.5"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M30,54 H45"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeAlpha="0.48"
+        android:strokeWidth="5.5"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M30,67 H41"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeAlpha="0.48"
+        android:strokeWidth="5.5"
+        android:strokeLineCap="round" />
+
+    <path
+        android:pathData="M54,60 L62,68 L78,43"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

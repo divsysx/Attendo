@@ -884,8 +884,8 @@ export function KeyboardShortcutsModal({
 }
 
 /**
- * Exact 1:1 SVG recreation of Android's adaptive launcher icon (`#7A2E3B` burgundy background +
- * white checklist strokes & checkmark from `ic_launcher_foreground.xml`).
+ * Exact 1:1 SVG recreation of Android's Obsidian Ink (`#0B0D10`) adaptive launcher icon
+ * (3 rounded ledger lines + bold rounded checkmark from `ic_launcher_foreground.xml`).
  */
 export function AttendoMark({ size = 28, className = '' }: { size?: number; className?: string }) {
   return (
@@ -897,36 +897,42 @@ export function AttendoMark({ size = 28, className = '' }: { size?: number; clas
       className={className}
       aria-hidden="true"
     >
-      <rect width="108" height="108" rx="22" fill="#7A2E3B" />
+      <rect
+        x="1"
+        y="1"
+        width="106"
+        height="106"
+        rx="23"
+        fill="#0B0D10"
+        stroke="rgba(255,255,255,0.14)"
+        strokeWidth="2"
+      />
       <path
-        d="M32 44 h20"
+        d="M30 41 H56"
         fill="none"
-        stroke="#FFFFFF"
-        strokeWidth="5"
-        strokeOpacity="0.55"
+        stroke="#8E95A0"
+        strokeWidth="5.5"
         strokeLinecap="round"
       />
       <path
-        d="M32 56 h14"
+        d="M30 54 H45"
         fill="none"
-        stroke="#FFFFFF"
-        strokeWidth="5"
-        strokeOpacity="0.55"
+        stroke="#8E95A0"
+        strokeWidth="5.5"
         strokeLinecap="round"
       />
       <path
-        d="M32 68 h10"
+        d="M30 67 H41"
         fill="none"
-        stroke="#FFFFFF"
-        strokeWidth="5"
-        strokeOpacity="0.55"
+        stroke="#8E95A0"
+        strokeWidth="5.5"
         strokeLinecap="round"
       />
       <path
-        d="M46 62 l12 12 l22 -30"
+        d="M54 60 L62 68 L78 43"
         fill="none"
         stroke="#FFFFFF"
-        strokeWidth="9"
+        strokeWidth="8"
         strokeLinecap="round"
         strokeLinejoin="round"
       />

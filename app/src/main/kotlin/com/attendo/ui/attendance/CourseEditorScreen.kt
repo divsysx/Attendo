@@ -1,5 +1,13 @@
 package com.attendo.ui.attendance
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -10,23 +18,36 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -37,6 +58,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -57,6 +80,7 @@ import com.attendo.ui.hours
 import com.attendo.ui.label
 import com.attendo.ui.shortLabel
 import com.attendo.ui.theme.CodeRailStyle
+import com.attendo.ui.theme.LocalReducedMotion
 import java.time.DayOfWeek
 
 /** Sunday never teaches, so it is never offered. */
@@ -79,6 +103,7 @@ fun CourseEditorScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf<SlotDraft?>(null) }
     var addingSlot by remember { mutableStateOf(false) }
+    var pickingInstructor by remember { mutableStateOf(false) }
     val scrollState = rememberScrollState()
     val scrolled by remember { derivedStateOf { scrollState.value > 0 } }
 
@@ -90,7 +115,6 @@ fun CourseEditorScreen(
     // the composing region.
     var code by rememberEditableText(state.code, state.loaded)
     var name by rememberEditableText(state.name, state.loaded)
-    var instructor by rememberEditableText(state.instructor, state.loaded)
 
     // The write is the screen's whole purpose, so it leaves the moment the write lands.
     LaunchedEffect(state.saved) {
@@ -151,16 +175,9 @@ fun CourseEditorScreen(
                         modifier = Modifier.fillMaxWidth(),
                     )
 
-                    OutlinedTextField(
-                        value = instructor,
-                        onValueChange = { edit ->
-                            instructor = edit
-                            viewModel.setInstructor(edit.text)
-                        },
-                        label = { Text("Instructor (optional)") },
-                        placeholder = { Text("Leave blank to use timetable") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                    InstructorSelectorRow(
+                        instructor = state.instructor,
+                        onClick = { pickingInstructor = true },
                     )
                 }
             }
@@ -290,6 +307,353 @@ fun CourseEditorScreen(
             },
             onDismiss = { editing = null },
         )
+    }
+
+    if (pickingInstructor) {
+        FacultyPickerSheet(
+            currentInstructor = state.instructor,
+            facultyOptions = state.facultyOptions,
+            onSelect = { selected ->
+                viewModel.setInstructor(selected)
+                pickingInstructor = false
+            },
+            onDismiss = { pickingInstructor = false },
+        )
+    }
+}
+
+@Composable
+private fun InstructorSelectorRow(
+    instructor: String,
+    onClick: () -> Unit,
+) {
+    val hasInstructor = instructor.isNotBlank()
+    Surface(
+        shape = RoundedCornerShape(4.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .semantics {
+                contentDescription = if (hasInstructor) {
+                    "Instructor (optional): $instructor. Double tap to change."
+                } else {
+                    "Instructor (optional): Use timetable. Double tap to choose."
+                }
+            }
+            .clickable(role = Role.Button, onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Instructor (optional)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = if (hasInstructor) instructor else "Use timetable (optional)",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (hasInstructor) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FacultyPickerSheet(
+    currentInstructor: String,
+    facultyOptions: List<Pair<String, String>>,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val reducedMotion = LocalReducedMotion.current
+    var manualMode by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var manualText by remember(currentInstructor, facultyOptions) {
+        mutableStateOf(
+            if (FacultyPickerHelper.isCustomInstructor(currentInstructor, facultyOptions)) {
+                currentInstructor.take(FacultyPickerHelper.MAX_LENGTH)
+            } else {
+                ""
+            },
+        )
+    }
+
+    val filtered = remember(facultyOptions, query) {
+        FacultyPickerHelper.filter(facultyOptions, query)
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        AnimatedContent(
+            targetState = manualMode,
+            transitionSpec = {
+                if (reducedMotion) {
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else {
+                    fadeIn(tween(150)) togetherWith fadeOut(tween(120))
+                }
+            },
+            label = "FacultyPickerStep",
+        ) { isManual ->
+            if (!isManual) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .imePadding()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "Choose instructor",
+                            style = MaterialTheme.typography.titleLarge,
+                        )
+                        if (currentInstructor.isNotBlank()) {
+                            TextButton(onClick = { onSelect("") }) {
+                                Text("Clear instructor")
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        label = { Text("Search faculty") },
+                        placeholder = { Text("Name or code (e.g. DRB)") },
+                        leadingIcon = {
+                            Icon(Icons.Filled.Search, contentDescription = null)
+                        },
+                        trailingIcon = if (query.isNotEmpty()) {
+                            {
+                                IconButton(onClick = { query = "" }) {
+                                    Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                                }
+                            }
+                        } else {
+                            null
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    if (filtered.isEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = if (facultyOptions.isEmpty()) {
+                                    "No faculty directory loaded for this semester."
+                                } else {
+                                    "No matching instructor in the directory."
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            AttendoPrimaryButton(
+                                onClick = {
+                                    if (manualText.isBlank() && query.isNotBlank()) {
+                                        manualText = query.trim().take(FacultyPickerHelper.MAX_LENGTH)
+                                    }
+                                    manualMode = true
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Not in the list? Add manually")
+                            }
+                        }
+                    } else {
+                        GroupedTonalCard(modifier = Modifier.fillMaxWidth()) {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 320.dp),
+                            ) {
+                                itemsIndexed(
+                                    items = filtered,
+                                    key = { _, (code, name) -> "$code:$name" },
+                                ) { index, (code, fullName) ->
+                                    if (index > 0) InternalRowDivider()
+                                    val selected = currentInstructor.equals(fullName, ignoreCase = true)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .clickable(role = Role.Button) { onSelect(fullName) }
+                                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        Text(
+                                            text = fullName,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        if (code.isNotBlank()) {
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                            ) {
+                                                Text(
+                                                    text = code,
+                                                    style = CodeRailStyle,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(
+                                                        horizontal = 8.dp,
+                                                        vertical = 3.dp,
+                                                    ),
+                                                )
+                                            }
+                                        }
+                                        if (selected) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Check,
+                                                contentDescription = "Selected",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        GroupedTonalCard(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clickable(role = Role.Button) {
+                                        if (manualText.isBlank() && query.isNotBlank()) {
+                                            manualText = query.trim().take(FacultyPickerHelper.MAX_LENGTH)
+                                        }
+                                        manualMode = true
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Add,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    text = "Not in the list? Add manually",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .navigationBarsPadding()
+                        .imePadding()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        TextButton(
+                            onClick = { manualMode = false },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.widthIn(min = 6.dp))
+                            Text("Back to list")
+                        }
+                    }
+
+                    Text(
+                        text = "Add instructor manually",
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+
+                    OutlinedTextField(
+                        value = manualText,
+                        onValueChange = {
+                            manualText = it.take(FacultyPickerHelper.MAX_LENGTH)
+                        },
+                        label = { Text("Instructor name") },
+                        placeholder = { Text("e.g. Prof. R. Sharma") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Words,
+                        ),
+                        supportingText = {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text("Leave blank to use timetable.")
+                                Text(
+                                    text = "${manualText.length} / ${FacultyPickerHelper.MAX_LENGTH}",
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    AttendoPrimaryButton(
+                        onClick = {
+                            val normalized = FacultyPickerHelper
+                                .normalizeManualInstructor(manualText)
+                                .orEmpty()
+                            onSelect(normalized)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Save")
+                    }
+                }
+            }
+        }
     }
 }
 

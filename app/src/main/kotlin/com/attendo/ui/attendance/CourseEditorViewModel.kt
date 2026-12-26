@@ -20,11 +20,13 @@ import com.attendo.data.TimetableRepository
 import com.attendo.ui.Routes
 import com.attendo.ui.container
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -77,6 +79,7 @@ data class CourseEditorUiState(
     val name: String = "",
     val code: String = "",
     val instructor: String = "",
+    val facultyOptions: List<Pair<String, String>> = emptyList(),
     val target: Percent = Percent.DEFAULT_TARGET,
     val archived: Boolean = false,
     val slots: List<SlotDraft> = emptyList(),
@@ -143,7 +146,22 @@ class CourseEditorViewModel(
         }
     }
 
-    val state: StateFlow<CourseEditorUiState> = combine(
+    private val facultyOptionsFlow: Flow<List<Pair<String, String>>> =
+        if (timetables == null) {
+            flowOf(emptyList())
+        } else {
+            combine(
+                timetables.timetable,
+                semesters?.semesters ?: flowOf(emptyList()),
+            ) { loadedTimetable, allSemesters ->
+                val active = allSemesters.firstOrNull { !it.archived }
+                    ?: allSemesters.firstOrNull()
+                val effective = timetables.effectiveForSemester(loadedTimetable, active)
+                FacultyPickerHelper.optionsFrom(effective.faculty)
+            }
+        }
+
+    private val baseState = combine(
         edits,
         pending,
         loaded,
@@ -166,6 +184,13 @@ class CourseEditorViewModel(
             slots = slots.sortedWith(compareBy({ it.dayOfWeek }, { it.startHour })),
             saved = isSaved,
         )
+    }
+
+    val state: StateFlow<CourseEditorUiState> = combine(
+        baseState,
+        facultyOptionsFlow,
+    ) { ui, facultyOptions ->
+        ui.copy(facultyOptions = facultyOptions)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), CourseEditorUiState())
 
     // ---- the course itself --------------------------------------------------
@@ -174,7 +199,9 @@ class CourseEditorViewModel(
 
     fun setCode(value: String) = edits.update { it.copy(code = value) }
 
-    fun setInstructor(value: String) = edits.update { it.copy(instructor = value.take(120)) }
+    fun setInstructor(value: String) = edits.update {
+        it.copy(instructor = FacultyPickerHelper.normalizeManualInstructor(value).orEmpty())
+    }
 
     fun setTarget(value: Percent) = edits.update { it.copy(target = value) }
 
