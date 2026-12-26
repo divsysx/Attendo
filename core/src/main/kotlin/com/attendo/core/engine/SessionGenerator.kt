@@ -76,10 +76,12 @@ object SessionGenerator {
         val end = minOf(to, calendar.termEnd)
         if (end.isBefore(start)) return emptyList()
 
-        val occupied: Set<Pair<Long, LocalDate>> = existing.asSequence()
+        val existingList = existing as? List<ClassSession> ?: existing.toList()
+        val occupied: Set<Pair<Long, LocalDate>> = existingList.asSequence()
             .mapNotNull { session -> session.patternId?.let { it to session.date } }
             .toSet()
 
+        val patternsById = patterns.associateBy { it.id }
         val patternsByDay = patterns.groupBy { it.dayOfWeek }
         val drafts = mutableListOf<Draft>()
 
@@ -87,6 +89,7 @@ object SessionGenerator {
             for (pattern in patternsByDay[date.dayOfWeek].orEmpty()) {
                 if (!pattern.isEffectiveOn(date)) continue
                 if ((pattern.id to date) in occupied) continue
+                if (repeatsARetiredClass(pattern, date, existingList, patternsById)) continue
                 drafts += Draft(
                     courseId = pattern.courseId,
                     patternId = pattern.id,
@@ -100,6 +103,26 @@ object SessionGenerator {
         }
 
         return drafts.sortedWith(compareBy({ it.date }, { it.startHour }))
+    }
+
+    /**
+     * True when generating a draft for [pattern] on [date] would duplicate a class the student
+     * has already reviewed under a retired pattern (e.g. a retroactive mid-semester cutover
+     * whose old slot closed before [date] and whose replacement opened after that close).
+     */
+    private fun repeatsARetiredClass(
+        pattern: SessionPattern,
+        date: LocalDate,
+        existing: List<ClassSession>,
+        patternsById: Map<Long, SessionPattern>,
+    ): Boolean {
+        val opensAt = pattern.effectiveFrom
+        return existing.any { session ->
+            if (session.courseId != pattern.courseId || session.date != date) return@any false
+            if (session.status == SessionStatus.SCHEDULED) return@any false
+            val closed = session.patternId?.let { patternsById[it] }?.effectiveTo ?: return@any false
+            date > closed && opensAt > closed
+        }
     }
 
     /**

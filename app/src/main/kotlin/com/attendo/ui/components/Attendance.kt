@@ -500,8 +500,8 @@ fun MarkSwatch(
     modifier: Modifier = Modifier,
     size: Dp = 10.dp,
 ) {
-    val outline = MaterialTheme.colorScheme.outline
     val outlineVariant = MaterialTheme.colorScheme.outlineVariant
+    val notCountedStroke = bands.onNotCounted.copy(alpha = 0.85f)
     val cancelledStroke = bands.onCancelled.copy(alpha = 0.45f)
     Box(
         modifier = modifier
@@ -523,10 +523,13 @@ fun MarkSwatch(
                     )
 
                     DayMark.NOT_COUNTED -> drawCircle(
-                        color = outline,
+                        color = notCountedStroke,
                         style = Stroke(
-                            width = 1.dp.toPx(),
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(3f, 2f), 0f),
+                            width = 1.25.dp.toPx(),
+                            pathEffect = PathEffect.dashPathEffect(
+                                floatArrayOf(2.dp.toPx(), 1.5.dp.toPx()),
+                                0f,
+                            ),
                         ),
                     )
 
@@ -650,7 +653,7 @@ private fun DayCell(
         bands.contentFor(mark)
     }
     val cancelledHairline = bands.onCancelled.copy(alpha = 0.25f)
-    val notCountedBorder = MaterialTheme.colorScheme.outline
+    val notCountedBorder = bands.onNotCounted.copy(alpha = 0.85f)
     val markLabel = when (mark) {
         DayMark.FULL -> "Full attendance"
         DayMark.PARTIAL -> "Partial attendance"
@@ -687,7 +690,7 @@ private fun DayCell(
                     }
 
                     DayMark.NOT_COUNTED -> {
-                        val strokePx = 1.dp.toPx()
+                        val strokePx = 1.5.dp.toPx()
                         val radius = 6.dp.toPx()
                         drawRoundRect(
                             color = notCountedBorder,
@@ -697,7 +700,7 @@ private fun DayCell(
                             style = Stroke(
                                 width = strokePx,
                                 pathEffect = PathEffect.dashPathEffect(
-                                    floatArrayOf(4.dp.toPx(), 3.dp.toPx()),
+                                    floatArrayOf(3.5.dp.toPx(), 2.5.dp.toPx()),
                                     0f,
                                 ),
                             ),

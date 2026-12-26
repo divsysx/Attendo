@@ -208,7 +208,7 @@ textarea,
 .band-not-counted {
   background-color: var(--band-not-counted-bg);
   color: var(--band-not-counted-fg);
-  border: 1px dashed var(--border-strong);
+  border: 1.5px dashed var(--band-not-counted-fg);
 }
 
 .band-no-class {

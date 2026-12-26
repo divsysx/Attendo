@@ -641,7 +641,7 @@ class BundledTimetableTest {
                 "2nd Yr ECE-A" to emptyList<String>(),
                 "2nd Yr ECE-B" to emptyList<String>(),
                 "2nd Yr CSE-A" to emptyList<String>(),
-                "2nd Yr CSE-B" to listOf("Thu ${TimeGrid.slotLabel(15)}: FIT INDIA vs FSS"),
+                "2nd Yr CSE-B" to listOf("Thu ${TimeGrid.slotLabel(15)}: FIT INDIA vs FSS Tutorial"),
             ),
             overlaps,
         )

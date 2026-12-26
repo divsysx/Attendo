@@ -50,6 +50,53 @@ describe('SessionGenerator & SessionOps', () => {
     expect(drafts[0]?.toSession().unitsMask.bits).toBe(0b11);
   });
 
+  it('suppresses duplicate drafts in draftsFor and dayPlan when a retired pattern already has a reviewed session', () => {
+    const cal = new AcademicCalendar({
+      termStart: '2026-12-01',
+      termEnd: '2026-12-31',
+    });
+    const retired = new SessionPattern({
+      id: 1,
+      courseId: 1,
+      dayOfWeek: 'THURSDAY',
+      startHour: 10,
+      units: 1,
+      room: 'R2',
+      effectiveFrom: '2026-12-01',
+      effectiveTo: '2026-12-23',
+    });
+    const replacement = new SessionPattern({
+      id: 2,
+      courseId: 1,
+      dayOfWeek: 'THURSDAY',
+      startHour: 14,
+      units: 1,
+      room: '314',
+      effectiveFrom: '2026-12-24',
+    });
+    const markedUnderRetired = new ClassSession({
+      id: 10,
+      courseId: 1,
+      patternId: 1,
+      date: '2026-12-24',
+      startHour: 10,
+      unitsPlanned: 1,
+      unitsMask: UnitMask.allPresent(1),
+      status: 'HELD',
+      room: 'R2',
+    });
+
+    const plan = SessionGenerator.dayPlan(
+      '2026-12-24',
+      [retired, replacement],
+      [markedUnderRetired],
+      cal,
+    );
+    expect(plan.stored).toHaveLength(1);
+    expect(plan.missing).toHaveLength(0);
+    expect(plan.isFullyReviewed).toBe(true);
+  });
+
   it('clears CancellationReason.OTHER note on exit and clamps mask on resize', () => {
     const now = '2026-08-10T12:00:00Z';
     const base = new ClassSession({
@@ -233,13 +280,16 @@ describe('SectionSeeder', () => {
 
     const plan = SectionSeeder.plan(bookings, '2nd Yr CSE-A', '2026-07-28', 'A1');
     const statLab = plan.proposals.find((p) => p.course.code === 'STAT Lab');
-    expect(statLab?.needsBatchCheck).toBe(true);
+    // Primary batch A1 was already chosen -> suppress needsBatchCheck for secondary scheme while keeping all slots
+    expect(statLab?.needsBatchCheck).toBe(false);
+    expect(statLab?.batches).toEqual(['G1', 'G2']);
 
-    // Full plan has a 2-hour merged clash on Wed 4–6 PM between OE-1 and STAT
+    // Full plan has a 2-hour merged clash on Wed 4–6 PM between OE-1 and STAT Lab
     expect(plan.clashes).toHaveLength(1);
     expect(plan.clashes[0]?.startHour).toBe(16);
     expect(plan.clashes[0]?.units).toBe(2);
     expect(plan.clashes[0]?.endHour).toBe(18);
+    expect(plan.clashes[0]?.label).toBe('Wed 4–6 PM: OE-1 vs STAT Lab (G1) vs STAT Lab (G2)');
 
     // Selection-aware: if student unchecks OE-1, clash disappears
     const withoutOe = plan.proposals.filter((p) => p.course.code !== 'OE-1');

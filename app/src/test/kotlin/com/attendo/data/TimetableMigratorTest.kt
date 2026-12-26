@@ -161,7 +161,7 @@ class TimetableMigratorTest {
                 code = "ADEC",
                 targetPercent = Percent.DEFAULT_TARGET,
                 semesterId = semId,
-            ).toEntity(),
+            ).toEntity().copy(cloudId = "course-adec-cloud-id"),
         )
         database.patternDao().insert(
             SessionPattern(
@@ -337,7 +337,7 @@ class TimetableMigratorTest {
                 code = "ADEC",
                 targetPercent = Percent.DEFAULT_TARGET,
                 semesterId = semId,
-            ).toEntity(),
+            ).toEntity().copy(cloudId = "course-adec-cloud-id"),
         )
         database.patternDao().insert(
             SessionPattern(
@@ -398,5 +398,112 @@ class TimetableMigratorTest {
 
         dashboardVm.dismissTimetableMigrationNotice()
         assertNull(dashboardVm.timetableMigrationNotice.value)
+    }
+
+    @Test
+    fun `mid-semester room change on already-marked cutover date re-points session cleanly with tombstone and no duplicate`() = runBlocking {
+        val semId = database.semesterDao().insert(
+            Semester(
+                year = 2026,
+                type = SemesterType.ODD,
+                startDate = LocalDate.of(2026, 12, 1),
+                endDate = LocalDate.of(2026, 12, 31),
+            ).toEntity(),
+        )
+        settings.setTermDates(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31), notifyWrite = false)
+        settings.setSection("2nd Yr CSE-A", null)
+        val courseId = database.courseDao().insert(
+            Course(
+                name = "Analog and Digital Electronic Circuits",
+                code = "ADEC",
+                targetPercent = Percent.DEFAULT_TARGET,
+                semesterId = semId,
+            ).toEntity().copy(cloudId = "course-adec-cloud-id"),
+        )
+        val oldPatternId = database.patternDao().insert(
+            SessionPattern(
+                courseId = courseId,
+                dayOfWeek = DayOfWeek.MONDAY,
+                startHour = 9,
+                units = 2,
+                kind = SessionKind.LECTURE,
+                room = "R2",
+                effectiveFrom = LocalDate.of(2026, 12, 1),
+            ).toEntity().copy(cloudId = "pat-old-cloud-id"),
+        )
+
+        val cal = AcademicCalendar(
+            termStart = LocalDate.of(2026, 12, 1),
+            termEnd = LocalDate.of(2026, 12, 31),
+        )
+        // Generate & mark both Mon 14 Dec (before cutover) and Mon 21 Dec (on cutover) as Present
+        attendance.syncSessions(cal, LocalDate.of(2026, 12, 26))
+        val beforeSession = attendance.sessions.first().single { it.date == LocalDate.of(2026, 12, 14) }
+        val onCutoverSession = attendance.sessions.first().single { it.date == LocalDate.of(2026, 12, 21) }
+        attendance.markPresent(beforeSession)
+        attendance.markPresent(onCutoverSession)
+
+        // Stamp a cloudId on the cutover session as if it had already been synced under oldPatternId
+        val syncedCutoverEntity = database.sessionDao().byId(onCutoverSession.id)!!
+            .copy(cloudId = "old-session-uuid-v5", dirty = false)
+        database.sessionDao().update(syncedCutoverEntity)
+
+        // Mid-sem revision effective 2026-12-21 moves ADEC Mon 9-11 AM from room R2 -> 314
+        writeActiveBundle(
+            sequence = 3,
+            revision = "2026-odd-r3",
+            termYear = 2026,
+            termType = "ODD",
+            termStart = "2026-12-01",
+            termEnd = "2026-12-31",
+            room = "314",
+            effectiveFrom = "2026-12-21",
+        )
+
+        val repo = TimetableRepository(
+            context = context,
+            publicKeySpki = publicKeySpki,
+            fetchRemote = { _, _ -> ConditionalTextResponse.NotModified },
+        )
+        val migrator = TimetableMigrator(
+            context = context,
+            attendance = attendance,
+            timetables = repo,
+            settings = settings,
+            semesters = semesters,
+            clock = { LocalDate.of(2026, 12, 26) },
+        )
+        migrator.markApplied(2)
+
+        val plan = migrator.run()
+        assertNotNull(plan)
+
+        val patterns = attendance.patterns.first().filter { it.courseId == courseId }
+        val newPattern = patterns.single { it.id != oldPatternId }
+        assertEquals("314", newPattern.room)
+
+        // Before cutover (14 Dec) stays untouched under old pattern in room R2
+        val beforeAfter = database.sessionDao().byId(beforeSession.id)!!
+        assertEquals(oldPatternId, beforeAfter.patternId)
+        assertEquals("R2", beforeAfter.room)
+
+        // On cutover (21 Dec) there is ONLY ONE session, re-pointed to newPattern with room 314,
+        // dirty=true, cloudId=null, and old cloudId recorded as a sync tombstone!
+        val cutoverDaySessions = database.sessionDao().on(LocalDate.of(2026, 12, 21))
+        assertEquals("Expected zero duplicate sessions on cutover day", 1, cutoverDaySessions.size)
+        val repointed = cutoverDaySessions.single()
+        assertEquals(newPattern.id, repointed.patternId)
+        assertEquals("314", repointed.room)
+        assertEquals(SessionStatus.HELD, repointed.status)
+        assertTrue(repointed.dirty)
+        assertNull(repointed.cloudId)
+
+        val tombstonedIds = database.attendanceSyncDao().tombstonedIds("sessions")
+        assertTrue("Expected tombstone for old session cloudId", "old-session-uuid-v5" in tombstonedIds)
+
+        // DayReview dayPlan on cutover day also shows 1 stored session and 0 missing drafts
+        val dayPlan = attendance.dayPlan(LocalDate.of(2026, 12, 21), cal)
+        assertEquals(1, dayPlan.stored.size)
+        assertTrue(dayPlan.missing.isEmpty())
     }
 }

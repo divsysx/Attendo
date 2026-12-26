@@ -70,6 +70,7 @@ function makeProposal(
   batches: readonly string[],
   sourceBookings: readonly RoomBooking[],
   baseCode: string,
+  needsBatchCheck: boolean = batches.length > 1,
 ): SeedProposal {
   const unitsPerWeek = patterns.reduce((sum, p) => sum + p.units, 0);
   const scheduleLabel = patterns
@@ -84,7 +85,7 @@ function makeProposal(
     baseCode,
     unitsPerWeek,
     isBatchSplit: batches.length > 0,
-    needsBatchCheck: batches.length > 1,
+    needsBatchCheck,
     scheduleLabel,
     withCourseId(id: number): SeedProposal {
       return makeProposal(
@@ -93,6 +94,7 @@ function makeProposal(
         batches,
         sourceBookings,
         baseCode,
+        needsBatchCheck,
       );
     },
   };
@@ -108,7 +110,17 @@ function makeClash(
   const endHour = startHour + units;
   const subjects = Array.from(new Set(bookings.map((b) => b.subject))).sort(compareStr);
   const who = bookings
-    .map((b) => (b.batch !== null ? `${b.subject} (${b.batch})` : b.subject))
+    .map((b) => {
+      const isTutTag = TUTORIAL_TAG_RE.test(b.subject);
+      const suffix =
+        b.kind === 'PRACTICAL'
+          ? ' Lab'
+          : b.kind === 'TUTORIAL' || isTutTag
+            ? ' Tutorial'
+            : '';
+      const subject = isTutTag && suffix === ' Tutorial' ? b.subject.slice(0, -2) : b.subject;
+      return b.batch !== null ? `${subject}${suffix} (${b.batch})` : `${subject}${suffix}`;
+    })
     .join(' vs ');
   const label = `${dayShortName(dayOfWeek)} ${TimeGrid.rangeLabel(startHour, units)}: ${who}`;
   return {
@@ -300,6 +312,7 @@ export const SectionSeeder = {
     }
 
     const scheme = ownScheme(bySubject);
+    const primaryBatchSelected = batch !== null && scheme.includes(batch);
     const kept: RoomBooking[] = [];
     for (const rows of bySubject.values()) {
       kept.push(...attendedBy(rows, batch, scheme));
@@ -366,7 +379,16 @@ export const SectionSeeder = {
         new Set(rows.map((r) => r.batch).filter((b): b is string => b !== null)),
       ).sort(compareStr);
 
-      proposals.push(makeProposal(course, patterns, batches, rows, code));
+      proposals.push(
+        makeProposal(
+          course,
+          patterns,
+          batches,
+          rows,
+          code,
+          !primaryBatchSelected && batches.length > 1,
+        ),
+      );
     }
 
     proposals.sort((a, b) => compareStr(a.course.code, b.course.code));

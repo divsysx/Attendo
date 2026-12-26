@@ -260,6 +260,103 @@ export function createTimetableStore(options: TimetableStoreOptions): TimetableS
         if (!plan.isEmpty) {
           appliedPlansCount = pendingCutovers.length;
           summaries.push(plan.summary);
+
+          const ts = nowMs();
+          const syncRow = await db.syncState.get('singleton');
+          const ownerUserId = syncRow?.ownerUserId ?? '';
+          const dayBefore = (iso: string): string => {
+            const d = new Date(`${iso}T00:00:00Z`);
+            d.setUTCDate(d.getUTCDate() - 1);
+            return d.toISOString().slice(0, 10);
+          };
+          const slotKey = (p: { dayOfWeek: string; startHour: number; units: number; kind: string }) =>
+            `${p.dayOfWeek}|${p.startHour}|${p.units}|${p.kind}`;
+
+          await db.transaction(
+            'rw',
+            [db.courses, db.patterns, db.sessions, db.syncTombstones],
+            async () => {
+              for (const change of plan.changes) {
+                if (change.isEmpty) continue;
+                if (change.renamed) {
+                  await db.courses.update(change.courseId, {
+                    code: change.toCode,
+                    name: change.toName,
+                    clientUpdatedAt: ts,
+                  });
+                }
+
+                const insertedBySlot = new Map<string, { id: number; room: string | null }>();
+                for (const added of change.added) {
+                  const newId = (await db.patterns.add({
+                    cloudId: null,
+                    courseId: change.courseId,
+                    dayOfWeek: added.dayOfWeek,
+                    startHour: added.startHour,
+                    units: added.units,
+                    kind: added.kind,
+                    room: added.room,
+                    effectiveFrom: added.effectiveFrom,
+                    effectiveTo: null,
+                    clientUpdatedAt: ts,
+                  })) as number;
+                  insertedBySlot.set(slotKey(added), { id: newId, room: added.room });
+                }
+
+                for (const oldPat of change.retired) {
+                  const replacement = insertedBySlot.get(slotKey(oldPat));
+                  const oldSessions = await db.sessions
+                    .where('patternId')
+                    .equals(oldPat.id)
+                    .toArray();
+                  const cutoverPrev = dayBefore(plan.effectiveFrom);
+                  const lastEffective =
+                    cutoverPrev >= oldPat.effectiveFrom ? cutoverPrev : oldPat.effectiveFrom;
+
+                  for (const s of oldSessions) {
+                    if (s.id === undefined) continue;
+                    if (s.status === 'SCHEDULED' && s.date > lastEffective) {
+                      if (s.cloudId) {
+                        await db.syncTombstones.put({
+                          cloudId: s.cloudId,
+                          table: 'sessions',
+                          userId: ownerUserId,
+                          deletedAtMs: ts,
+                          clientUpdatedAt: ts,
+                        });
+                      }
+                      await db.sessions.delete(s.id);
+                    } else if (
+                      replacement &&
+                      s.status !== 'SCHEDULED' &&
+                      s.date >= plan.effectiveFrom
+                    ) {
+                      if (s.cloudId) {
+                        await db.syncTombstones.put({
+                          cloudId: s.cloudId,
+                          table: 'sessions',
+                          userId: ownerUserId,
+                          deletedAtMs: ts,
+                          clientUpdatedAt: ts,
+                        });
+                      }
+                      await db.sessions.update(s.id, {
+                        patternId: replacement.id,
+                        room: replacement.room,
+                        cloudId: null,
+                        clientUpdatedAt: ts,
+                      });
+                    }
+                  }
+
+                  await db.patterns.update(oldPat.id, {
+                    effectiveTo: lastEffective,
+                    clientUpdatedAt: ts,
+                  });
+                }
+              }
+            },
+          );
         }
       }
 

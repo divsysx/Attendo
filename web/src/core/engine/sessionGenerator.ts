@@ -64,6 +64,23 @@ export interface DayPlan {
   readonly unitsPendingApproval: number;
 }
 
+function repeatsARetiredClass(
+  pattern: SessionPattern,
+  date: IsoDate,
+  existing: readonly ClassSession[],
+  patternsById: ReadonlyMap<number, SessionPattern>,
+): boolean {
+  const opensAt = pattern.effectiveFrom;
+  return existing.some((session) => {
+    if (session.courseId !== pattern.courseId || session.date !== date) return false;
+    if (session.status === 'SCHEDULED') return false;
+    const closed =
+      session.patternId !== null ? (patternsById.get(session.patternId)?.effectiveTo ?? null) : null;
+    if (closed === null) return false;
+    return compareIsoDate(date, closed) > 0 && compareIsoDate(opensAt, closed) > 0;
+  });
+}
+
 export const SessionGenerator = {
   draftsFor(
     patterns: readonly SessionPattern[],
@@ -78,15 +95,18 @@ export const SessionGenerator = {
     const end = minIsoDate(to, calendar.termEnd);
     if (compareIsoDate(end, start) < 0) return [];
 
+    const existingList = Array.isArray(existing) ? existing : Array.from(existing);
     const occupied = new Set<string>();
-    for (const session of existing) {
+    for (const session of existingList) {
       if (session.patternId !== null) {
         occupied.add(`${session.patternId}|${session.date}`);
       }
     }
 
+    const patternsById = new Map<number, SessionPattern>();
     const patternsByDay = new Map<string, SessionPattern[]>();
     for (const p of patterns) {
+      patternsById.set(p.id, p);
       const list = patternsByDay.get(p.dayOfWeek);
       if (list) list.push(p);
       else patternsByDay.set(p.dayOfWeek, [p]);
@@ -99,6 +119,7 @@ export const SessionGenerator = {
       for (const pattern of dayPatterns) {
         if (!pattern.isEffectiveOn(date)) continue;
         if (occupied.has(`${pattern.id}|${date}`)) continue;
+        if (repeatsARetiredClass(pattern, date, existingList, patternsById)) continue;
         drafts.push(
           new SessionDraft({
             courseId: pattern.courseId,

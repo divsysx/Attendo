@@ -365,7 +365,7 @@ export function DayReviewPage() {
                     htmlFor="extra-start-hour"
                     className="block text-xs font-medium text-[var(--ink-muted)]"
                   >
-                    Start hour
+                    Starts at
                   </label>
                   <select
                     id="extra-start-hour"
@@ -373,13 +373,12 @@ export function DayReviewPage() {
                     onChange={(e) => {
                       const h = Number(e.target.value);
                       setExtraStartHour(h);
-                      if (h + extraUnits > 18) setExtraUnits(18 - h);
                     }}
                     className="mt-1 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--ink-primary)]"
                   >
-                    {Array.from({ length: 9 }, (_, i) => 9 + i).map((h) => (
+                    {TimeGrid.validStartHours(extraUnits).map((h) => (
                       <option key={h} value={h}>
-                        {TimeGrid.hourLabel(h)}
+                        {TimeGrid.rangeLabel(h, extraUnits)}
                       </option>
                     ))}
                   </select>
@@ -390,24 +389,34 @@ export function DayReviewPage() {
                     htmlFor="extra-units"
                     className="block text-xs font-medium text-[var(--ink-muted)]"
                   >
-                    Hours
+                    Length
                   </label>
                   <select
                     id="extra-units"
                     value={extraUnits}
-                    onChange={(e) => setExtraUnits(Number(e.target.value))}
+                    onChange={(e) => {
+                      const nextUnits = Number(e.target.value);
+                      setExtraUnits(nextUnits);
+                      const validStarts = TimeGrid.validStartHours(nextUnits);
+                      if (!validStarts.includes(extraStartHour) && validStarts.length > 0) {
+                        setExtraStartHour(validStarts[validStarts.length - 1]!);
+                      }
+                    }}
                     className="mt-1 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--ink-primary)]"
                   >
-                    {[1, 2, 3]
-                      .filter((u) => extraStartHour + u <= 18)
-                      .map((u) => (
+                    {Array.from({ length: TimeGrid.MAX_UNITS_PER_SESSION }, (_, i) => i + 1).map(
+                      (u) => (
                         <option key={u} value={u}>
                           {u}h
                         </option>
-                      ))}
+                      ),
+                    )}
                   </select>
                 </div>
               </div>
+              <p className="tabular-nums text-xs text-[var(--ink-muted)]">
+                Slot: {TimeGrid.rangeLabel(extraStartHour, extraUnits)}
+              </p>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>

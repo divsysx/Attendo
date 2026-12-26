@@ -25,21 +25,16 @@ data class SeedProposal(
     val sourceBookings: List<RoomBooking> = emptyList(),
     /** Normalized subject base code shared across theory, lab and tutorial parts. */
     val baseCode: String = course.code.removeSuffix(" Lab").removeSuffix(" Tutorial"),
+    /**
+     * True when the subject is still split across multiple batches and the student has not
+     * already selected their section's primary batch scheme.
+     */
+    val needsBatchCheck: Boolean = batches.size > 1,
 ) {
     val unitsPerWeek: Int get() = patterns.sumOf { it.units }
 
     /** True when the subject is taught to batches, so the student must say which they are in. */
     val isBatchSplit: Boolean get() = batches.isNotEmpty()
-
-    /**
-     * True when the subject is *still* split after the student picked a batch.
-     *
-     * A section can be batched two ways at once: its own A1/A2 for branch labs, and a
-     * second numbering for a course pooled with other sections. Choosing A1 says nothing
-     * about the second scheme, so both its classes are proposed and this flag asks the
-     * student to look — better than guessing and quietly dropping a lab.
-     */
-    val needsBatchCheck: Boolean get() = batches.size > 1
 
     /** "Mon 9–11 AM, Wed 2–3 PM" — the pattern summary for the confirmation list. */
     val scheduleLabel: String
@@ -75,12 +70,24 @@ data class SeedClash(
 
     val subjects: List<String> get() = bookings.map { it.subject }.distinct().sorted()
 
-    /** "Wed 4–6 PM: DBMS (A1) vs DSD (A2)" */
+    /** "Wed 4–6 PM: DBMS Lab (A1) vs DSD Lab (A2)" */
     val label: String
         get() {
             val day = dayOfWeek.name.lowercase().replaceFirstChar { it.uppercase() }.take(3)
             val who = bookings.joinToString(" vs ") { booking ->
-                booking.subject + booking.batch?.let { " ($it)" }.orEmpty()
+                val isTutorialTag = booking.subject.endsWith("-T", ignoreCase = true)
+                val suffix = when {
+                    booking.kind == SessionKind.PRACTICAL -> " Lab"
+                    booking.kind == SessionKind.TUTORIAL -> " Tutorial"
+                    isTutorialTag -> " Tutorial"
+                    else -> ""
+                }
+                val subject = if (isTutorialTag && suffix == " Tutorial") {
+                    booking.subject.dropLast(2)
+                } else {
+                    booking.subject
+                }
+                subject + suffix + booking.batch?.let { " ($it)" }.orEmpty()
             }
             return "$day ${TimeGrid.rangeLabel(startHour, units)}: $who"
         }
@@ -210,6 +217,7 @@ object SectionSeeder {
         val mine = RoomAvailability.forSection(bookings, section)
         val bySubject = mine.groupBy { baseCode(it.subject, subjects, stemExceptions) }
         val ownScheme = ownScheme(bySubject)
+        val primaryBatchSelected = batch != null && batch in ownScheme
         val kept = bySubject.values.flatMap { rows -> attendedBy(rows, batch, ownScheme) }
 
         val proposals = kept
@@ -225,6 +233,7 @@ object SectionSeeder {
                     subjects = subjects,
                     defaultTarget = defaultTarget,
                     effectiveFrom = startFor(code + part.suffix),
+                    primaryBatchSelected = primaryBatchSelected,
                 )
             }
             .filter { it.patterns.isNotEmpty() }
@@ -334,6 +343,7 @@ object SectionSeeder {
         subjects: Glossary,
         defaultTarget: Percent,
         effectiveFrom: LocalDate,
+        primaryBatchSelected: Boolean = false,
     ): SeedProposal {
         val course = Course(
             name = subjects.nameOf(code) + part.suffix,
@@ -357,12 +367,14 @@ object SectionSeeder {
                     effectiveFrom = effectiveFrom,
                 )
             }
+        val batches = rows.mapNotNull { it.batch }.distinct().sorted()
         return SeedProposal(
             course = course,
             patterns = patterns,
-            batches = rows.mapNotNull { it.batch }.distinct().sorted(),
+            batches = batches,
             sourceBookings = rows,
             baseCode = code,
+            needsBatchCheck = !primaryBatchSelected && batches.size > 1,
         )
     }
 

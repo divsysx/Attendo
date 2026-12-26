@@ -247,7 +247,7 @@ class SeedViewModelTest {
             drainUntil { vm.state.value.section == "2nd Yr ECE-A" && vm.state.value.proposals.isNotEmpty() }
 
             assertEquals(
-                listOf("Mon 11 AM–1 PM: EMT (A2) vs LIC (A1)", "Fri 1–3 PM: DEPV vs MED"),
+                listOf("Mon 11 AM–1 PM: EMT Lab (A2) vs LIC Lab (A1)", "Fri 1–3 PM: DEPV vs MED"),
                 vm.state.value.clashes.map { it.label },
             )
 
@@ -255,7 +255,7 @@ class SeedViewModelTest {
             drainUntil { "MED" !in vm.state.value.selected }
             assertFalse("MED" in vm.state.value.selected)
             assertEquals(
-                listOf("Mon 11 AM–1 PM: EMT (A2) vs LIC (A1)"),
+                listOf("Mon 11 AM–1 PM: EMT Lab (A2) vs LIC Lab (A1)"),
                 vm.state.value.clashes.map { it.label },
             )
 
@@ -277,7 +277,7 @@ class SeedViewModelTest {
             assertTrue("EMT Lab" in vm.state.value.selected)
             assertTrue("LIC Lab" in vm.state.value.selected)
             assertEquals(
-                listOf("Mon 11 AM–1 PM: EMT (A2) vs LIC (A1)"),
+                listOf("Mon 11 AM–1 PM: EMT Lab (A2) vs LIC Lab (A1)"),
                 vm.state.value.clashes.map { it.label },
             )
 

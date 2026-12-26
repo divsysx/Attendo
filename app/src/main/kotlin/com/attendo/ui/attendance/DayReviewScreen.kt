@@ -928,14 +928,14 @@ private fun SessionMenu(
 
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         if (!cancelled) {
-            MenuItem("Cancel this class…", onDismiss) { onDialog(DayDialog.Cancel(row)) }
+            MenuItem("Cancel this class", onDismiss) { onDialog(DayDialog.Cancel(row)) }
         } else {
             MenuItem("Reopen", onDismiss, onReopen)
         }
-        MenuItem("Change length…", onDismiss) { onDialog(DayDialog.Resize(row)) }
-        MenuItem("Move to another hour…", onDismiss) { onDialog(DayDialog.Move(row)) }
-        MenuItem("Move to another day…", onDismiss) { onDialog(DayDialog.Reschedule(row)) }
-        MenuItem("Note…", onDismiss) { onDialog(DayDialog.Note(row)) }
+        MenuItem("Change length", onDismiss) { onDialog(DayDialog.Resize(row)) }
+        MenuItem("Move to another hour", onDismiss) { onDialog(DayDialog.Move(row)) }
+        MenuItem("Move to another day", onDismiss) { onDialog(DayDialog.Reschedule(row)) }
+        MenuItem("Note", onDismiss) { onDialog(DayDialog.Note(row)) }
         if (isAdhoc) {
             MenuItem("Delete", onDismiss, onDelete)
         }
@@ -1235,7 +1235,12 @@ private fun MoveHourDialog(
     onPick: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var hour by rememberSaveable { mutableStateOf(row.startHour) }
+    val validStarts = TimeGrid.validStartHours(row.unitsPlanned)
+    var hour by rememberSaveable {
+        mutableStateOf(
+            if (row.startHour in validStarts) row.startHour else validStarts.lastOrNull() ?: TimeGrid.FIRST_START_HOUR,
+        )
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1244,11 +1249,10 @@ private fun MoveHourDialog(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 ChipChoice(
-                    options = TimeGrid.startHours,
+                    options = validStarts,
                     selected = hour,
-                    label = { TimeGrid.slotLabel(it) },
+                    label = { TimeGrid.rangeLabel(it, row.unitsPlanned) },
                     onSelect = { hour = it },
-                    enabled = { TimeGrid.fits(it, row.unitsPlanned) },
                 )
                 Spacer(Modifier.height(12.dp))
                 Text(
@@ -1313,14 +1317,17 @@ private fun RescheduleDialog(
                         style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                     )
                 }
+                val validStarts = TimeGrid.validStartHours(units)
                 Spacer(Modifier.height(12.dp))
-                Text("Starts at", style = MaterialTheme.typography.labelMedium)
+                Text(
+                    text = "Starts at · ${TimeGrid.rangeLabel(hour, units)}",
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                )
                 ChipChoice(
-                    options = TimeGrid.startHours,
+                    options = validStarts,
                     selected = hour,
-                    label = { TimeGrid.slotLabel(it) },
+                    label = { TimeGrid.rangeLabel(it, units) },
                     onSelect = { hour = it },
-                    enabled = { TimeGrid.fits(it, units) },
                 )
                 Spacer(Modifier.height(12.dp))
                 Text("Length", style = MaterialTheme.typography.labelMedium)
@@ -1328,8 +1335,13 @@ private fun RescheduleDialog(
                     options = (1..TimeGrid.MAX_UNITS_PER_SESSION).toList(),
                     selected = units,
                     label = { hours(it) },
-                    onSelect = { units = it },
-                    enabled = { TimeGrid.fits(hour, it) },
+                    onSelect = { nextUnits ->
+                        units = nextUnits
+                        val nextValid = TimeGrid.validStartHours(nextUnits)
+                        if (hour !in nextValid && nextValid.isNotEmpty()) {
+                            hour = nextValid.last()
+                        }
+                    },
                 )
                 Spacer(Modifier.height(12.dp))
                 Text(
@@ -1406,14 +1418,17 @@ private fun AddExtraDialog(
                     label = { it.code },
                     onSelect = { courseId = it.id },
                 )
+                val validStarts = TimeGrid.validStartHours(units)
                 Spacer(Modifier.height(12.dp))
-                Text("Starts at", style = MaterialTheme.typography.labelMedium)
+                Text(
+                    text = "Starts at · ${TimeGrid.rangeLabel(hour, units)}",
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                )
                 ChipChoice(
-                    options = TimeGrid.startHours,
+                    options = validStarts,
                     selected = hour,
-                    label = { TimeGrid.slotLabel(it) },
+                    label = { TimeGrid.rangeLabel(it, units) },
                     onSelect = { hour = it },
-                    enabled = { TimeGrid.fits(it, units) },
                 )
                 Spacer(Modifier.height(12.dp))
                 Text("Length", style = MaterialTheme.typography.labelMedium)
@@ -1421,8 +1436,13 @@ private fun AddExtraDialog(
                     options = (1..TimeGrid.MAX_UNITS_PER_SESSION).toList(),
                     selected = units,
                     label = { hours(it) },
-                    onSelect = { units = it },
-                    enabled = { TimeGrid.fits(hour, it) },
+                    onSelect = { nextUnits ->
+                        units = nextUnits
+                        val nextValid = TimeGrid.validStartHours(nextUnits)
+                        if (hour !in nextValid && nextValid.isNotEmpty()) {
+                            hour = nextValid.last()
+                        }
+                    },
                 )
                 Spacer(Modifier.height(12.dp))
                 Text("Kind", style = MaterialTheme.typography.labelMedium)

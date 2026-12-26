@@ -18,6 +18,10 @@ export const TimeGrid = {
     );
   },
 
+  validStartHours(units: number): number[] {
+    return TimeGrid.startHours.filter((h) => TimeGrid.fits(h, units));
+  },
+
   hourLabel(hour24: number): string {
     return `${clock12(hour24)} ${meridiem(hour24)}`;
   },

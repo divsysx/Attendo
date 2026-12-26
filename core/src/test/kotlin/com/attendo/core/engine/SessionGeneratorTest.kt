@@ -375,6 +375,36 @@ class SessionGeneratorTest {
         assertEquals(1, plan.missing.size)
     }
 
+    @Test
+    fun `dayPlan and draftsFor suppress duplicate draft when a retired pattern already has a reviewed session on that date`() {
+        val cutover = LocalDate.of(2026, 9, 14) // Monday
+        val retired = mondayBlock.copy(id = 10L, effectiveTo = cutover.minusDays(1), room = "R2")
+        val replacement = mondayBlock.copy(id = 20L, startHour = 14, effectiveFrom = cutover, room = "314")
+        val markedUnderRetired = SessionOps.markPresent(
+            ClassSession(
+                id = 99L,
+                courseId = ADEC_ID,
+                patternId = retired.id,
+                date = cutover,
+                startHour = retired.startHour,
+                unitsPlanned = retired.units,
+                room = retired.room,
+            ),
+            now,
+        )
+
+        val plan = SessionGenerator.dayPlan(
+            date = cutover,
+            patterns = listOf(retired, replacement),
+            existing = listOf(markedUnderRetired),
+            calendar = calendar,
+        )
+
+        assertEquals(1, plan.stored.size)
+        assertTrue("Expected zero duplicate draft on cutover day", plan.missing.isEmpty())
+        assertTrue(plan.isFullyReviewed)
+    }
+
     // ---- calendar helpers ---------------------------------------------------
 
     @Test

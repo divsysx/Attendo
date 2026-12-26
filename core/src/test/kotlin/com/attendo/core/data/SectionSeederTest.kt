@@ -296,11 +296,11 @@ class SectionSeederTest {
     }
 
     @Test
-    fun `a second batch scheme is flagged rather than guessed at`() {
+    fun `a second batch scheme does not trigger needsBatchCheck once primary batch is chosen`() {
         val second = listOf(
             booking(DayOfWeek.MONDAY, 9, units = 2, subject = "ADEC", kind = SessionKind.PRACTICAL, batch = "A1"),
             booking(DayOfWeek.TUESDAY, 9, units = 2, subject = "ADEC", kind = SessionKind.PRACTICAL, batch = "A2"),
-            // A workshop batched B1/B2 — a choice the A1/A2 answer says nothing about.
+            // A workshop batched B1/B2 — secondary scheme outside A1/A2.
             booking(DayOfWeek.THURSDAY, 14, units = 4, subject = "AEW-I", batch = "B1"),
             booking(DayOfWeek.FRIDAY, 14, units = 4, subject = "AEW-I", batch = "B2"),
         )
@@ -311,8 +311,9 @@ class SectionSeederTest {
 
         assertFalse(proposals.getValue("ADEC Lab").needsBatchCheck)
         val workshop = proposals.getValue("AEW-I")
-        assertTrue(workshop.needsBatchCheck)
+        assertFalse(workshop.needsBatchCheck)
         assertEquals(listOf("B1", "B2"), workshop.batches)
+        assertEquals(2, workshop.patterns.size)
     }
 
     // ---- clashes ------------------------------------------------------------
@@ -322,7 +323,7 @@ class SectionSeederTest {
         val lab = plan().clashes.first { "DSD" in it.subjects }
 
         assertEquals(listOf("DBMS", "DSD"), lab.subjects)
-        assertEquals("Wed 4–6 PM: DBMS (A1) vs DSD (A2)", lab.label)
+        assertEquals("Wed 4–6 PM: DBMS Lab (A1) vs DSD Lab (A2)", lab.label)
     }
 
     @Test
@@ -340,7 +341,7 @@ class SectionSeederTest {
         assertEquals(16, clash.startHour)
         assertEquals(2, clash.units)
         assertEquals(18, clash.endHour)
-        assertEquals("Wed 4–6 PM: DBMS (A1) vs DSD (A2)", clash.label)
+        assertEquals("Wed 4–6 PM: DBMS Lab (A1) vs DSD Lab (A2)", clash.label)
     }
 
     @Test
@@ -365,8 +366,8 @@ class SectionSeederTest {
         )
         assertEquals(
             listOf(
-                "Mon 11 AM–1 PM: EMT (A2) vs LIC (A1)",
-                "Wed 4–6 PM: DBMS (A1) vs DSD (A2)",
+                "Mon 11 AM–1 PM: EMT Lab (A2) vs LIC Lab (A1)",
+                "Wed 4–6 PM: DBMS Lab (A1) vs DSD Lab (A2)",
                 "Fri 1–3 PM: DEPV vs MED",
             ),
             clashes.map { it.label },
@@ -396,7 +397,7 @@ class SectionSeederTest {
         val clashes = SectionSeeder.plan(rows, "3rd Yr CSE-A", termStart).clashes
 
         assertEquals(1, clashes.size)
-        assertEquals("Mon 11 AM–1 PM: EMT (A2) vs LIC (A1)", clashes.single().label)
+        assertEquals("Mon 11 AM–1 PM: EMT Lab (A2) vs LIC Lab (A1)", clashes.single().label)
     }
 
     @Test
@@ -563,7 +564,7 @@ class SectionSeederTest {
         val withoutTheory = full.proposals.filterNot { it.course.code == "EDC" }
 
         assertEquals(
-            listOf("Tue 2–4 PM: DEPV vs EDC"),
+            listOf("Tue 2–4 PM: DEPV Lab vs EDC Lab"),
             SectionSeeder.clashesFor(withoutTheory).map { it.label },
         )
     }
@@ -582,7 +583,7 @@ class SectionSeederTest {
         assertEquals(listOf("Mon 10–11 AM: MED vs PSCS-B"), SectionSeeder.clashesFor(onlyPscsAndMed).map { it.label })
 
         val onlyEdcTutAndDepv = full.proposals.filter { it.course.code in setOf("EDC Tutorial", "DEPV") }
-        assertEquals(listOf("Tue 11 AM–12 PM: DEPV vs EDC-T"), SectionSeeder.clashesFor(onlyEdcTutAndDepv).map { it.label })
+        assertEquals(listOf("Tue 11 AM–12 PM: DEPV vs EDC Tutorial"), SectionSeeder.clashesFor(onlyEdcTutAndDepv).map { it.label })
     }
 
     @Test
@@ -591,7 +592,7 @@ class SectionSeederTest {
     }
 
     @Test
-    fun `secondary G3 scheme retains secondary labs and needsBatchCheck`() {
+    fun `secondary G3 scheme retains secondary labs and suppresses needsBatchCheck after primary batch selection`() {
         val rows = listOf(
             booking(DayOfWeek.MONDAY, 9, units = 2, room = "L1", subject = "EE1", kind = SessionKind.PRACTICAL, section = "1st Yr EE-B", batch = "B1"),
             booking(DayOfWeek.TUESDAY, 9, units = 2, room = "L1", subject = "EE1", kind = SessionKind.PRACTICAL, section = "1st Yr EE-B", batch = "B2"),
@@ -601,7 +602,7 @@ class SectionSeederTest {
         val aPlan = SectionSeeder.plan(rows, "1st Yr EE-B", termStart, batch = "B1")
         val aew = aPlan.proposals.single { it.course.code == "AEW-I Lab" }
 
-        assertTrue(aew.needsBatchCheck)
+        assertFalse(aew.needsBatchCheck)
         assertEquals(listOf("G3", "G4"), aew.batches)
         assertEquals(4, aew.unitsPerWeek)
     }

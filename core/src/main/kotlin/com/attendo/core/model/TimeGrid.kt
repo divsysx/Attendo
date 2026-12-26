@@ -30,6 +30,10 @@ object TimeGrid {
     fun fits(startHour: Int, units: Int): Boolean =
         isValidStartHour(startHour) && units >= 1 && startHour + units <= LAST_END_HOUR
 
+    /** Valid start hours for a session of [units] hours (`startHour + units <= LAST_END_HOUR`). */
+    fun validStartHours(units: Int): List<Int> =
+        startHours.filter { fits(it, units) }
+
     /** Single-slot label as printed in the PDF header, e.g. 11 -> "11 AM–12 PM". */
     fun slotLabel(startHour: Int): String = rangeLabel(startHour, 1)
 

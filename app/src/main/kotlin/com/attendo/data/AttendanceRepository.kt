@@ -792,20 +792,32 @@ class AttendanceRepository(
                     listOf(course.copy(code = change.toCode, name = change.toName)),
                 )
             }
-            change.retired.forEach { pattern ->
-                // Clamped so a slot added after the revision date closes on the day it opened
-                // rather than before it — SessionPattern rejects an end before its start, and a
-                // pattern the student added last week is not one this revision can un-happen.
-                retirePattern(pattern, maxOf(plan.effectiveFrom.minusDays(1), pattern.effectiveFrom))
-            }
+            // Insert replacement patterns first so same-slot reviewed sessions on
+            // date >= plan.effectiveFrom can be cleanly re-pointed to the new pattern.
+            val insertedBySlot = mutableMapOf<SlotKey, SessionPattern>()
             if (change.added.isNotEmpty()) {
                 val stamp = nextWriteMillis()
                 change.added.forEach { pattern ->
-                    patternDao.insert(
+                    val newId = patternDao.insert(
                         pattern.copy(id = 0L, courseId = change.courseId).toEntity().owed(stamp),
                     )
+                    insertedBySlot[pattern.slotKey()] = pattern.copy(id = newId, courseId = change.courseId)
                 }
                 addedAny = true
+            }
+            change.retired.forEach { oldPattern ->
+                val replacement = insertedBySlot[oldPattern.slotKey()]
+                if (replacement != null) {
+                    repointReviewedSessionsOnOrAfter(
+                        oldPatternId = oldPattern.id,
+                        replacement = replacement,
+                        effectiveFrom = plan.effectiveFrom,
+                    )
+                }
+                // Clamped so a slot added after the revision date closes on the day it opened
+                // rather than before it — SessionPattern rejects an end before its start, and a
+                // pattern the student added last week is not one this revision can un-happen.
+                retirePattern(oldPattern, maxOf(plan.effectiveFrom.minusDays(1), oldPattern.effectiveFrom))
             }
             changed++
         }
@@ -813,5 +825,60 @@ class AttendanceRepository(
             onLocalWrite()
         }
         return changed
+    }
+
+    private data class SlotKey(
+        val dayOfWeek: java.time.DayOfWeek,
+        val startHour: Int,
+        val units: Int,
+        val kind: SessionKind,
+    )
+
+    private fun SessionPattern.slotKey(): SlotKey = SlotKey(dayOfWeek, startHour, units, kind)
+
+    /**
+     * When a mid-semester revision replaces [oldPatternId] with [replacement] at the exact same
+     * `(dayOfWeek, startHour, units, kind)` (e.g. a room change `R2 -> 314`), re-points any
+     * already-reviewed (`HELD` or `CANCELLED`) sessions on `date >= effectiveFrom` onto
+     * [replacement].
+     *
+     * History strictly before [effectiveFrom] stays untouched under [oldPatternId]. For each
+     * re-pointed session, any existing `cloudId` (`UUIDv5(P1|date)`) is tombstoned and cleared
+     * so the next cloud sync assigns `UUIDv5(P2|date)` without duplicating the row in Supabase.
+     */
+    private suspend fun repointReviewedSessionsOnOrAfter(
+        oldPatternId: Long,
+        replacement: SessionPattern,
+        effectiveFrom: LocalDate,
+    ) = database.withTransaction {
+        val candidates = sessionDao.forPattern(oldPatternId).filter { entity ->
+            !entity.date.isBefore(effectiveFrom) && entity.status != SessionStatus.SCHEDULED
+        }
+        if (candidates.isEmpty()) return@withTransaction
+
+        val stamp = nextWriteMillis(now().toEpochMilli())
+        val at = Instant.ofEpochMilli(stamp)
+        val toTombstone = mutableListOf<SessionEntity>()
+        val toUpdate = mutableListOf<SessionEntity>()
+
+        for (entity in candidates) {
+            if (sessionDao.byPatternAndDate(replacement.id, entity.date) != null) continue
+            if (entity.cloudId != null) {
+                toTombstone += entity
+            }
+            toUpdate += entity.copy(
+                patternId = replacement.id,
+                room = replacement.room,
+                cloudId = null,
+                clientUpdatedAt = stamp,
+                dirty = true,
+            )
+        }
+        if (toTombstone.isNotEmpty()) {
+            syncStore.recordDeleted(AttendanceSyncStore.DeletedRows(sessions = toTombstone), at)
+        }
+        if (toUpdate.isNotEmpty()) {
+            sessionDao.updateAll(toUpdate)
+        }
     }
 }
