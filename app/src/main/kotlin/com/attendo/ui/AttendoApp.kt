@@ -1,9 +1,12 @@
 package com.attendo.ui
 
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -22,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -76,6 +80,7 @@ fun AttendoApp() {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val route = backStackEntry?.destination?.route
+    val showTabs = route == Routes.DASHBOARD || route == Routes.ROOMS
     // Hoisted to the activity's own ViewModelStore rather than the Rooms destination's.
     // The bottom-bar pop that switches tabs drops the destination's store on the way out, and a
     // fresh RoomsViewModel would rebuild its StateFlow from the initial loaded=false value —
@@ -120,9 +125,16 @@ fun AttendoApp() {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             bottomBar = {
-                if (route == Routes.DASHBOARD || route == Routes.ROOMS) {
+                // The modifier draws behind the fade layer. When the animation
+                // finishes the whole slot leaves, restoring Scaffold's system inset.
+                AnimatedVisibility(
+                    visible = showTabs,
+                    modifier = Modifier.background(MaterialTheme.colorScheme.background),
+                    enter = EnterTransition.None,
+                    exit = fadeOut(tween(navFadeMs)),
+                ) {
                     AttendoNavBar(
-                        current = route,
+                        current = route.takeIf { showTabs },
                         onSelect = { destination -> navController.switchTab(destination) },
                     )
                 }
@@ -134,6 +146,7 @@ fun AttendoApp() {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(insets)
+                .clipToBounds()
                 .consumeWindowInsets(insets),
             // Navigation Compose's stock transition is a 700 ms crossfade — long enough
             // that both screens compose together for most of a second on a cold
@@ -338,6 +351,7 @@ private fun AttendoNavBar(
             Tab.entries.forEach { tab ->
                 NavigationBarItem(
                     selected = current == tab.route,
+                    enabled = current != null,
                     onClick = { onSelect(tab.route) },
                     icon = { Icon(tab.icon(), contentDescription = null) },
                     label = { Text(tab.label, style = MaterialTheme.typography.labelMedium) },

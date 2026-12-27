@@ -11,9 +11,10 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.attendo.data.account.AccountState
+import com.attendo.data.account.errorCodeIn
 import com.attendo.ui.AttendoApp
 import com.attendo.ui.theme.AttendoTheme
-import com.attendo.data.account.errorCodeIn
 
 /**
  * The app's only activity. Navigation between the two tabs and their detail screens
@@ -120,17 +121,21 @@ class MainActivity : ComponentActivity() {
      * There is no separate cold-start call because there is no separate cold-start state to
      * cover — the first `onStart` follows the first `onCreate`.
      *
-     * Nothing here waits for the answer. The check is fire-and-forget
-     * ([AppContainer.revalidateAccount]) and its verdict is applied on the account
-     * manager's own state, so a slow or unreachable server delays nothing the student can
-     * see and cannot fail this callback.
+     * Linked accounts validate at the start of the sync pass. During session
+     * initialization the standalone check can also read the stored session.
      */
     override fun onStart() {
         super.onStart()
         val container = (application as AttendoApplication).container
         container.updates.onAppForegrounded()
         container.accountManager?.onAppForegrounded()
-        container.revalidateAccount()
+        val attendanceSync = container.attendanceSync
+        if (attendanceSync != null && container.accountManager?.state?.value is AccountState.Linked) {
+            // The app-scoped collector coalesces wakes and serializes incremental pulls.
+            attendanceSync.wake()
+        } else {
+            container.revalidateAccount()
+        }
         if (container.communityClient != null) {
             container.community.requestDrain()
         }
