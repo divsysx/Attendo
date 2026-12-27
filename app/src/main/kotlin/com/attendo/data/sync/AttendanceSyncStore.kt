@@ -1470,6 +1470,18 @@ class AttendanceSyncStore(
                 val tombstonedAt = localTombstones[row.id]
                 if (tombstonedAt != null) {
                     if (!AttendanceSyncPolicy.remoteWins(updatedAt, tombstonedAt)) {
+                        // A recreated class can still have a pending deletion
+                        // for the old UUID. Only a live replacement at least as
+                        // recent as that deletion may reclaim the identity.
+                        val pattern = row.patternId?.let { patternIds[it] }
+                        val date = localDateOrNull(row.date)
+                        if (existing == null && pattern != null && date != null) {
+                            val replacement = sessionDao.byPatternAndDate(pattern, date)
+                            if (replacement != null && (replacement.clientUpdatedAt ?: Long.MIN_VALUE) >= tombstonedAt) {
+                                sessionDao.update(replacement.copy(cloudId = row.id, dirty = true))
+                                sessionIds[row.id] = replacement.id
+                            }
+                        }
                         applied += row.revision
                         continue
                     } else {
@@ -1544,12 +1556,17 @@ class AttendanceSyncStore(
 
                         SessionPlacement.SKIP_STALE -> {
                             occupant?.let { here ->
-                                here.cloudId?.let { cid -> sessionIds[cid] = here.id }
+                                // Keep newer local marks, but address the row already in the
+                                // winning pattern's unique slot. Ignore superseded aliases.
+                                if (row.patternId in patternIds && here.cloudId != row.id) {
+                                    sessionDao.update(here.copy(cloudId = row.id, dirty = true))
+                                    sessionIds[row.id] = here.id
+                                }
                             }
                         }
 
                         SessionPlacement.ADOPT -> occupant?.let { here ->
-                            val adoptedCloudId = here.cloudId ?: entity.cloudId
+                            val adoptedCloudId = if (row.patternId in patternIds) row.id else here.cloudId ?: entity.cloudId
                             sessionDao.update(entity.copy(id = here.id, cloudId = adoptedCloudId))
                             adoptedCloudId?.let { cid -> sessionIds[cid] = here.id }
                             if (row.movedToSessionId != null || row.movedFromSessionId != null) {

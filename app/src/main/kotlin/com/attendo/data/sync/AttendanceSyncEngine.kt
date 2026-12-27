@@ -25,6 +25,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.json.JsonObject
 import java.time.Instant
 
 /**
@@ -507,15 +508,16 @@ class AttendanceSyncEngine(
             throw t
         }
 
-        Log.d(TAG, "operation: runPass, calling push")
-        val pushed = try {
-            val sent = push(api, userId, at)
-            Log.d(TAG, "operation: runPass, push completed successfully, changed the cloud: $sent")
-            sent
-        } catch (t: Throwable) {
-            Log.e(TAG, "operation: runPass, push exception class: ${t::class.qualifiedName}, message: ${t.message}", t)
-            throw t
+        var outcome = push(userId, at, api::push, api::pushAccounts)
+        if (outcome == PushOutcome.CONFLICT) {
+            // Another device may have occupied a slot since the pull. Re-read
+            // below the cursor and rebuild identities and links exactly once.
+            pullAll(api, userId, AttendanceSyncPolicy.PullScope.RECONCILE, read.cursor, at)
+                ?: return SyncPassResult.Unreachable
+            outcome = push(userId, at, api::push, api::pushAccounts)
         }
+        if (outcome == PushOutcome.FAILED || outcome == PushOutcome.CONFLICT) return SyncPassResult.Unreachable
+        val pushed = outcome == PushOutcome.CHANGED
 
         // Read again — for the one scope that promised to, and until a read has nothing left
         // in it.
@@ -805,6 +807,8 @@ class AttendanceSyncEngine(
         return true
     }
 
+    internal enum class PushOutcome { UNCHANGED, CHANGED, CONFLICT, FAILED }
+
     // ------------------------------------------------------------------- push
 
     /**
@@ -817,12 +821,15 @@ class AttendanceSyncEngine(
      * the rows that failed out of the backup permanently — they are `dirty = false` and were
      * never uploaded, so no later pass would pick them up.
      *
-     * Returns whether the server accepted *anything* — a row, a tombstone, the settings row.
-     * A pass that changed the cloud has new revisions to read back; one that changed nothing
-     * has nothing of its own to reconcile, which is what lets a manual sync skip a read it
-     * would learn nothing from.
+     * Never publish deletions after an incomplete replacement. On retry,
+     * acknowledged chunks can be skipped and any other rows remain dirty.
      */
-    private suspend fun push(api: AttendanceSyncApi, userId: String, at: Instant): Boolean {
+    internal suspend fun push(
+        userId: String,
+        at: Instant,
+        send: suspend (SyncTable, List<JsonObject>) -> AttendanceSyncApi.PushResult,
+        sendAccount: suspend (JsonObject) -> AttendanceSyncApi.PushResult,
+    ): PushOutcome {
         val batch = store.preparePush(userId, settings.current, at)
         Log.d(
             TAG,
@@ -833,56 +840,32 @@ class AttendanceSyncEngine(
 
         val accepted = mutableMapOf<SyncTable, MutableList<AttendanceSyncStore.Outgoing>>()
         val clampedTimestamps = mutableMapOf<SyncTable, MutableMap<String, Long>>()
-        var tablesOk = true
-        for ((table, rows) in batch.bodies) {
-            var tableOk = true
+        var failure: PushOutcome? = null
+        live@ for ((table, rows) in batch.bodies) {
             for (chunk in rows.chunked(AttendanceSyncPolicy.PUSH_CHUNK_SIZE)) {
-                Log.d(TAG, "operation: push, table: ${table.wireName}, sending chunk size: ${chunk.size}")
-                when (val res = api.push(table, chunk.map { it.body })) {
+                when (val res = send(table, chunk.map { it.body })) {
                     is AttendanceSyncApi.PushResult.Ok -> {
                         accepted.getOrPut(table) { mutableListOf() } += chunk
-                        if (res.clampedTimestamps.isNotEmpty()) {
-                            clampedTimestamps.getOrPut(table) { mutableMapOf() } += res.clampedTimestamps
-                        }
+                        clampedTimestamps.getOrPut(table) { mutableMapOf() } += res.clampedTimestamps
                     }
-
-                    // Refused is not retryable in this pass — the server will say the same
-                    // thing again — but it is not fatal either: the rows keep their `dirty`
-                    // flag and the pass carries on with the tables that still might land.
                     is AttendanceSyncApi.PushResult.Refused -> {
-                        Log.e(TAG, "operation: push, table: ${table.wireName}, Refused: ${res.code}")
-                        tableOk = false
+                        failure = if (table == SyncTable.SESSIONS &&
+                            ("23505" in res.code || "sessions_pattern_date_live" in res.code)
+                        ) PushOutcome.CONFLICT else PushOutcome.FAILED
+                        break@live
                     }
-
                     AttendanceSyncApi.PushResult.Unreachable -> {
-                        // The network went away mid-push. Stop asking.
-                        Log.e(TAG, "operation: push, table: ${table.wireName}, Unreachable")
-                        tableOk = false
-                        break
-                    }
-                }
-            }
-            if (!tableOk) tablesOk = false
-        }
-
-        val acceptedTombstones = mutableListOf<String>()
-        var tombstonesOk = true
-        for ((table, group) in batch.tombstones.groupBy { it.table }) {
-            for (chunk in group.chunked(AttendanceSyncPolicy.PUSH_CHUNK_SIZE)) {
-                when (api.push(table, chunk.map { it.body })) {
-                    is AttendanceSyncApi.PushResult.Ok -> acceptedTombstones += chunk.map { it.key }
-                    else -> {
-                        tombstonesOk = false
-                        break
+                        failure = PushOutcome.FAILED
+                        break@live
                     }
                 }
             }
         }
 
         var accountsAgreed: AttendanceSyncStore.AccountsAgreed? = null
-        batch.accounts?.let { body ->
+        if (failure == null && batch.accounts != null) {
             val sentAt = batch.accountsClientUpdatedAt ?: at.toEpochMilli()
-            val res = api.pushAccounts(body)
+            val res = sendAccount(batch.accounts)
             if (res is AttendanceSyncApi.PushResult.Ok) {
                 val returnedAt = res.clampedTimestamps[userId]
                 val currentFp = settings.current.toRow(userId, 0L).fingerprint()
@@ -892,25 +875,40 @@ class AttendanceSyncEngine(
                         fingerprint = batch.accountsFingerprint.orEmpty(),
                     )
                 }
+            } else {
+                failure = PushOutcome.FAILED
             }
         }
-        Log.d(
-            TAG,
-            "operation: push, push concluded: tablesOk: $tablesOk, tombstonesOk: $tombstonesOk, " +
-                "accountsAccepted: ${accountsAgreed != null}, initialPushDone will be set: ${batch.initial && tablesOk && tombstonesOk}"
-        )
+
+        val acceptedTombstones = mutableListOf<String>()
+        if (failure == null) {
+            val deletions = batch.tombstones.groupBy { it.table }
+            // Tombstones are upserts. A previously interrupted upload may
+            // have assigned the course ID without ever creating that row.
+            deletes@ for (table in SyncTable.entries) {
+                for (chunk in deletions[table].orEmpty().chunked(AttendanceSyncPolicy.PUSH_CHUNK_SIZE)) {
+                    if (send(table, chunk.map { it.body }) !is AttendanceSyncApi.PushResult.Ok) {
+                        failure = PushOutcome.FAILED
+                        break@deletes
+                    }
+                    acceptedTombstones += chunk.map { it.key }
+                }
+            }
+        }
 
         store.markPushed(
             userId = userId,
             accepted = accepted,
             acceptedTombstones = acceptedTombstones,
             accountsAgreed = accountsAgreed,
-            initialDone = batch.initial && tablesOk && tombstonesOk,
+            initialDone = batch.initial && failure == null,
             at = at,
             clampedTimestamps = clampedTimestamps,
         )
 
-        return accepted.isNotEmpty() || acceptedTombstones.isNotEmpty() || accountsAgreed != null
+        failure?.let { return it }
+        return if (accepted.isNotEmpty() || acceptedTombstones.isNotEmpty() || accountsAgreed != null)
+            PushOutcome.CHANGED else PushOutcome.UNCHANGED
     }
 
     /**

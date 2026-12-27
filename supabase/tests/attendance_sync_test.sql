@@ -21,7 +21,7 @@
 -- is the same technique the community suites use (see rls_security_test.sql).
 
 BEGIN;
-SELECT plan(141);
+SELECT plan(142);
 
 -- Helpers -------------------------------------------------------------------
 
@@ -582,6 +582,13 @@ SELECT ok((select deleted_at is not null from attendance.sessions where id = (se
           'deleted_at is set on the tombstoned row');
 SELECT ok((select revision from attendance.sessions where id = (select v from fx where k = 'ses_a2')) > 0,
           'a tombstone carries a revision, so it is visible to a delta-pull cursor like any other change');
+
+SELECT lives_ok($$
+  insert into attendance.sessions (id,user_id,course_id,pattern_id,date,start_hour,units_planned,status,kind,client_updated_at)
+  select gen_random_uuid(), (select v from fx where k='ua'), (select v from fx where k='crs_a'),
+         null, '2026-09-01', h, 1, 'HELD', 'LECTURE', now()
+    from generate_series(10, 11) as h
+$$, 'two ad-hoc or retired sessions on one day have independent identities');
 
 -- The live-uniqueness index exempts tombstoned rows: the slot frees up.
 SELECT is(pg_temp.run_as('authenticated', (select v from fx where k = 'ua'),

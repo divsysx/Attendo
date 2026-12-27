@@ -5,6 +5,10 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.attendo.core.backup.BackupCodec
+import com.attendo.data.RestoreResult
+import com.attendo.core.backup.BackupReadResult
+import com.attendo.data.BackupRepository
+import com.attendo.data.AppVersion
 import com.attendo.core.data.SeedProposal
 import com.attendo.core.model.AcademicCalendar
 import com.attendo.core.model.CancellationReason
@@ -714,6 +718,151 @@ class Stage1SyncIntegrityTest {
                 it.syncTable == SyncTable.SESSIONS.wireName && it.cloudId == oldSessCloud
             },
         )
+    }
+
+    private suspend fun seedSyncedSlot(): Long {
+        store.claimAttendance(USER_A, nowInstant)
+        val semId = db.semesterDao().insert(
+            SemesterEntity(
+                year = 2026, type = SemesterType.ODD,
+                startDate = LocalDate.of(2026, 7, 28), endDate = LocalDate.of(2026, 12, 15),
+                archived = false, cloudId = SEM_CLOUD, clientUpdatedAt = 1_000L, dirty = false,
+            ),
+        )
+        val courseId = db.courseDao().insert(
+            CourseEntity(
+                name = "DBMS", code = "DBM", targetBasisPoints = 7500, colorArgb = 0,
+                archived = false, semesterId = semId, cloudId = COURSE_CLOUD, clientUpdatedAt = 1_000L, dirty = false,
+            ),
+        )
+        val oldPatCloud = "00000000-0000-4000-8000-0000000000aa"
+        val patId = db.patternDao().insert(
+            PatternEntity(
+                courseId = courseId, dayOfWeek = DayOfWeek.MONDAY, startHour = 9, units = 1,
+                kind = SessionKind.LECTURE, room = "R1",
+                effectiveFrom = LocalDate.of(2026, 7, 28), effectiveTo = null,
+                cloudId = oldPatCloud, clientUpdatedAt = 1_000L, dirty = false,
+            ),
+        )
+        val sessDate = LocalDate.of(2026, 8, 3)
+        val oldSessCloud = AttendanceSyncPolicy.cloudSessionId(oldPatCloud, sessDate)
+        return db.sessionDao().insert(
+            SessionEntity(
+                courseId = courseId, patternId = patId, date = sessDate,
+                startHour = 9, unitsPlanned = 1, unitsMaskBits = 1, status = SessionStatus.HELD,
+                cancellationReason = null, kind = SessionKind.LECTURE, room = "R1", note = null,
+                approvedAt = null, lastEditedAt = null, movedToSessionId = null, movedFromSessionId = null,
+                cloudId = oldSessCloud, clientUpdatedAt = 1_000L, dirty = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `restoring the same backup retains cloud identities and queues no destructive deletes`() = runBlocking {
+        seedSyncedSlot()
+        val repo = BackupRepository(db, settings, AppVersion("1", 1L), safety)
+        val backup = (repo.read(repo.exportBackup()) as BackupReadResult.Ok).backup
+        val previous = db.sessionDao().all().single().cloudId
+        assertTrue(repo.restore(backup) is RestoreResult.Restored)
+        val batch = store.preparePush(USER_A, settings.current, nowInstant)
+        assertEquals(previous, batch.bodies.getValue(SyncTable.SESSIONS).single().cloudId)
+        assertTrue(batch.tombstones.isEmpty())
+    }
+
+    @Test
+    fun `a legacy cloud slot keeps its UUID even when the local attendance wins`() = runBlocking {
+        val sessId = seedSyncedSlot()
+        val oldPatCloud = db.patternDao().all().single().cloudId
+        val local = db.sessionDao().byId(sessId)!!
+        val remote = local.toRow(USER_A, COURSE_CLOUD, oldPatCloud, null, null).copy(
+            id = "ffffffff-ffff-4fff-bfff-0000000000bb", unitsMaskBits = 0,
+            revision = 3L, clientUpdatedAt = Instant.ofEpochMilli(500L).toString(),
+        )
+        store.applySessions(listOf(remote))
+        val updated = db.sessionDao().byId(sessId)!!
+        assertEquals(remote.id, updated.cloudId)
+        assertEquals(1, updated.unitsMaskBits)
+        assertTrue(updated.dirty)
+        val batch = store.preparePush(USER_A, settings.current, nowInstant)
+        assertEquals(remote.id, batch.bodies.getValue(SyncTable.SESSIONS).single().cloudId)
+        store.applySessions(listOf(remote.copy(revision = 4L, clientUpdatedAt = nowInstant.toString())))
+        assertEquals(0, db.sessionDao().byId(sessId)!!.unitsMaskBits)
+    }
+
+    @Test
+    fun `a recreated slot adopts the pending deleted cloud ID before replacing it`() = runBlocking {
+        val id = seedSyncedSlot()
+        val local = db.sessionDao().byId(id)!!
+        val remote = local.toRow(USER_A, COURSE_CLOUD, db.patternDao().all().single().cloudId, null, null)
+        store.recordDeleted(AttendanceSyncStore.DeletedRows(sessions = listOf(local)), nowInstant)
+        db.sessionDao().update(local.copy(cloudId = "replacement", dirty = true,
+            clientUpdatedAt = nowInstant.toEpochMilli() + 1))
+        store.applySessions(listOf(remote))
+        val batch = store.preparePush(USER_A, settings.current, nowInstant)
+        assertEquals(remote.id, batch.bodies.getValue(SyncTable.SESSIONS).single().cloudId)
+        assertTrue(batch.tombstones.isEmpty())
+    }
+
+    @Test
+    fun `failed second chunk leaves all deletions pending for the next push`() = runBlocking {
+        val id = seedSyncedSlot()
+        val row = db.sessionDao().byId(id)!!
+        db.sessionDao().insertAll((1L..462L).map {
+            row.copy(id = 0L, date = row.date.plusDays(it), cloudId = null, dirty = true)
+        })
+        val deleted = db.courseDao().all().single().copy(cloudId = "obsolete")
+        store.recordDeleted(AttendanceSyncStore.DeletedRows(courses = listOf(deleted)), nowInstant)
+        val engine = AttendanceSyncEngine(
+            context, db, settings, null, MutableStateFlow(AccountState.Linked(uid = USER_A)),
+            validateAccount = { com.attendo.core.auth.AuthLifecycleState.VALID },
+            preserveRemovedAccountAttendance = {}, scope = this, now = { nowInstant },
+        )
+        val sizes = mutableListOf<Int>()
+        val outcome = engine.push(USER_A, nowInstant, { table, chunk ->
+            if (table == SyncTable.SESSIONS) sizes += chunk.size
+            if (table == SyncTable.SESSIONS && sizes.size == 2) AttendanceSyncApi.PushResult.Unreachable else AttendanceSyncApi.PushResult.Ok()
+        }, { AttendanceSyncApi.PushResult.Ok() })
+        assertEquals(listOf(400, 63), sizes)
+        assertEquals(AttendanceSyncEngine.PushOutcome.FAILED, outcome)
+        assertEquals(1, db.attendanceSyncDao().pendingTombstonesForUser(USER_A).size)
+        val retry = engine.push(USER_A, nowInstant, { _, _ -> AttendanceSyncApi.PushResult.Ok() },
+            { AttendanceSyncApi.PushResult.Ok() })
+        assertEquals(AttendanceSyncEngine.PushOutcome.CHANGED, retry)
+        assertTrue(db.attendanceSyncDao().pendingTombstonesForUser(USER_A).isEmpty())
+        assertEquals(463, db.sessionDao().all().size)
+    }
+
+    @Test
+    fun `Android retains 463 sessions throughout a two chunk restore of legacy cloud slots`() = runBlocking {
+        val id = seedSyncedSlot()
+        val first = db.sessionDao().byId(id)!!
+        val pattern = db.patternDao().all().single().cloudId!!
+        val rows = (0L..462L).map { day ->
+            first.copy(date = first.date.plusDays(day), cloudId = java.util.UUID.randomUUID().toString())
+                .toRow(USER_A, COURSE_CLOUD, pattern, null, null)
+                .copy(revision = day + 1, clientUpdatedAt = Instant.ofEpochMilli(2000L).toString())
+        }
+        store.applySessions(rows)
+        assertEquals(rows.map { it.id }.toSet(), db.sessionDao().all().map { it.cloudId }.toSet())
+        for (chunk in rows.chunked(400)) {
+            store.applySessions(chunk.map {
+                it.copy(unitsMaskBits = 0, revision = it.revision + 463L, clientUpdatedAt = nowInstant.toString())
+            })
+            assertEquals(463, db.sessionDao().all().size)
+            assertEquals(1, db.courseDao().all().size)
+        }
+        assertTrue(db.sessionDao().all().all { it.unitsMaskBits == 0 })
+    }
+
+    @Test
+    fun `restore rejects a course code too long to sync before replacing Room data`() = runBlocking {
+        seedSyncedSlot()
+        val repo = BackupRepository(db, settings, AppVersion("1", 1L), safety)
+        val backup = (repo.read(repo.exportBackup()) as BackupReadResult.Ok).backup
+        val course = backup.snapshot.courses.single().copy(code = "x".repeat(41))
+        val result = repo.restore(backup.copy(snapshot = backup.snapshot.copy(courses = listOf(course))))
+        assertTrue(result is RestoreResult.Refused)
+        assertEquals("DBM", db.courseDao().all().single().code)
     }
 
     // ---- L2: preparePush disambiguates colliding retiredSessionCloudIds ----

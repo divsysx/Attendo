@@ -337,6 +337,7 @@ export function CoursesPage() {
                   id="new-course-code"
                   type="text"
                   required
+                  maxLength={40}
                   value={code}
                   onChange={(e) => setCode(e.target.value)}
                   placeholder="e.g. CS301"
@@ -354,6 +355,7 @@ export function CoursesPage() {
                   id="new-course-name"
                   type="text"
                   required
+                  maxLength={120}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="e.g. Operating Systems"
@@ -477,6 +479,7 @@ export function CourseEditorPage() {
               id="edit-course-code"
               type="text"
               required
+              maxLength={40}
               value={code}
               onChange={(e) => setCode(e.target.value)}
               className="mt-1 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--ink-primary)]"
@@ -494,6 +497,7 @@ export function CourseEditorPage() {
               id="edit-course-name"
               type="text"
               required
+              maxLength={120}
               value={name}
               onChange={(e) => setName(e.target.value)}
               className="mt-1 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--ink-primary)]"

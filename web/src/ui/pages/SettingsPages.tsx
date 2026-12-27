@@ -1078,7 +1078,6 @@ export function BackupPage() {
 
 export function AccountPage() {
   const {
-    auth,
     today,
     syncStatus,
     lastSyncedAtMs,
@@ -1096,8 +1095,6 @@ export function AccountPage() {
   const [cloudClearBusy, setCloudClearBusy] = useState(false);
   const [cloudClearError, setCloudClearError] = useState<string | null>(null);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
-
-  const maskedId = auth.userId ? `${auth.userId.slice(0, 8)}…` : 'Not signed in';
 
   return (
     <div className="mx-auto max-w-2xl space-y-5">
@@ -1162,12 +1159,7 @@ export function AccountPage() {
 
       <GroupedSurface className="divide-y divide-[var(--border-hairline)]">
         <div className="flex items-center justify-between px-4 py-3.5 text-sm">
-          <div>
-            <p className="font-medium text-[var(--ink-primary)]">GitHub account</p>
-            <p className="tabular-nums text-xs text-[var(--ink-muted)]">
-              Linked · ID {maskedId} (no profile metadata stored)
-            </p>
-          </div>
+          <p className="font-medium text-[var(--ink-primary)]">Signed in with GitHub</p>
           <span className="band-full rounded-md px-2 py-0.5 text-xs font-medium">Linked</span>
         </div>
 
@@ -1314,7 +1306,7 @@ export function AccountPage() {
                           setCloudClearStep(0);
                           showToast('Cloud attendance data deleted. Sync is paused.');
                         } else {
-                          setCloudClearError(res.reason ?? 'Could not delete cloud data.');
+                          setCloudClearError('Could not delete cloud data. Please try again.');
                           setCloudClearStep(0);
                         }
                       } finally {

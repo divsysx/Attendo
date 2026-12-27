@@ -105,7 +105,7 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
           code: c.code,
           instructor: c.instructor ?? null,
           targetPercent: Percent.ofBasisPoints(c.targetBasisPoints),
-          colorArgb: c.colorArgb,
+          colorArgb: c.colorArgb | 0,
           archived: c.archived,
         }),
     );
@@ -179,7 +179,7 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
 
   async function replaceDbWithSnapshot(
     snapshot: BackupSnapshot,
-    ts: number,
+    requestedTs: number,
     ownerUserId: string,
   ): Promise<void> {
     await db.transaction(
@@ -194,13 +194,50 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
         db.syncState,
       ],
       async () => {
-        // Tombstone every existing cloud row before replacing local tables
+        // Match by portable identities. Backup integer IDs belong to another database.
         const [oldSems, oldCourses, oldPatterns, oldSessions] = await Promise.all([
           db.semesters.toArray(),
           db.courses.toArray(),
           db.patterns.toArray(),
           db.sessions.toArray(),
         ]);
+        const prevSettings = await db.settings.get('singleton');
+        const pending = await db.syncTombstones.toArray();
+        let ts = requestedTs;
+        for (const rows of [oldSems, oldCourses, oldPatterns, oldSessions, pending, [prevSettings]]) {
+          for (const row of rows) ts = Math.max(ts, (row?.clientUpdatedAt ?? 0) + 1);
+        }
+
+        // Consume each match once. Leaving unmatched rows in the deletion queue
+        // lets a smaller backup remove data without deleting surviving parents.
+        const reused = new Set<string>();
+        function match<T extends { id?: number; cloudId: string | null }>(
+          rows: T[], key: (row: T) => string,
+        ) {
+          const index = new Map(rows.map(row => [key(row), row]));
+          return (identity: string) => {
+            const row = index.get(identity);
+            if (!row?.cloudId || reused.has(row.cloudId)) return undefined;
+            reused.add(row.cloudId);
+            return row;
+          };
+        }
+        const term = match(oldSems, s => `${s.year}|${s.type}`);
+        const course = match(oldCourses, c => `${c.semesterId}|${c.code.toLowerCase()}`);
+        const pattern = match(oldPatterns, p =>
+          `${p.courseId}|${p.dayOfWeek}|${p.startHour}|${p.kind}|${p.effectiveFrom}`);
+        const session = match(oldSessions, s => `${s.patternId}|${s.date}`);
+        const terms = new Map(snapshot.semesters.map(s => [s.id, term(`${s.year}|${s.type}`)]));
+        const courses = new Map(snapshot.courses.map(c => {
+          const semId = c.semesterId ?? snapshot.currentSemester?.id ?? null;
+          const oldId = semId === null ? null : terms.get(semId)?.id;
+          return [c.id, oldId === undefined ? undefined : course(`${oldId}|${c.code.toLowerCase()}`)];
+        }));
+        const patterns = new Map(snapshot.patterns.map(p => [p.id, pattern(
+          `${courses.get(p.courseId)?.id}|${p.dayOfWeek}|${p.startHour}|${p.kind}|${p.effectiveFrom}`,
+        )]));
+        const sessions = new Map(snapshot.sessions.map(s => [s.id, s.patternId === null
+          ? undefined : session(`${patterns.get(s.patternId)?.id}|${s.date}`)]));
         const oldCourseCloudMap = new Map<number, string>();
         for (const c of oldCourses) {
           if (c.id !== undefined && c.cloudId) oldCourseCloudMap.set(c.id, c.cloudId);
@@ -244,12 +281,11 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
               clientUpdatedAt: ts,
               parentCloudId: oldCourseCloudMap.get(r.courseId) ?? null,
             })),
-        ];
+        ].filter(t => !reused.has(t.cloudId));
         if (tombs.length > 0) {
           await db.syncTombstones.bulkPut(tombs);
         }
 
-        const prevSettings = await db.settings.get('singleton');
         await Promise.all([
           db.semesters.clear(),
           db.courses.clear(),
@@ -262,7 +298,7 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
         if (snapshot.semesters.length > 0) {
           const semKeys = (await db.semesters.bulkAdd(
             snapshot.semesters.map((s) => ({
-              cloudId: null,
+              cloudId: terms.get(s.id)?.cloudId ?? null,
               year: s.year,
               type: s.type,
               startDate: s.startDate,
@@ -282,13 +318,13 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
         if (snapshot.courses.length > 0) {
           const courseKeys = (await db.courses.bulkAdd(
             snapshot.courses.map((c) => ({
-              cloudId: null,
-              semesterId: c.semesterId !== null ? (semIdMap.get(c.semesterId) ?? null) : null,
+              cloudId: courses.get(c.id)?.cloudId ?? null,
+              semesterId: semIdMap.get(c.semesterId ?? snapshot.currentSemester?.id ?? -1) ?? null,
               name: c.name,
               code: c.code,
               instructor: c.instructor ?? null,
               targetBasisPoints: c.targetPercent.basisPoints,
-              colorArgb: c.colorArgb,
+              colorArgb: c.colorArgb | 0,
               archived: c.archived,
               clientUpdatedAt: ts,
             })),
@@ -305,7 +341,7 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
         if (validPatterns.length > 0) {
           const patKeys = (await db.patterns.bulkAdd(
             validPatterns.map((p) => ({
-              cloudId: null,
+              cloudId: patterns.get(p.id)?.cloudId ?? null,
               courseId: courseIdMap.get(p.courseId)!,
               dayOfWeek: p.dayOfWeek,
               startHour: p.startHour,
@@ -345,7 +381,7 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
               }
             }
             return {
-              cloudId: null,
+              cloudId: sessions.get(s.id)?.cloudId ?? null,
               courseId: courseIdMap.get(s.courseId)!,
               patternId: mappedPatternId,
               date: s.date,
@@ -418,6 +454,7 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
         const syncState = (await db.syncState.get('singleton')) ?? defaultSyncState();
         await db.syncState.put({
           ...syncState,
+          cursor: 0, // Reconcile legacy slot IDs even below the incremental overlap.
           lastWriteMillis: Math.max(syncState.lastWriteMillis, ts),
         });
       },
@@ -444,6 +481,26 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
         }
         snapshot = decoded.backup.snapshot;
       }
+
+      // Check PostgreSQL character limits before saving the safety copy or
+      // replacing any local rows. Never truncate attendance notes on import.
+      const limits: [string, number, boolean][] = [
+        ['Course code', 40, snapshot.courses.some(c => [...c.code].length > 40)],
+        ['Course name', 120, snapshot.courses.some(c => [...c.name].length > 120)],
+        ['Session note', 500, snapshot.sessions.some(s => [...(s.note ?? '')].length > 500)],
+        ['Display name', 60, [...(snapshot.preferences.displayName ?? '')].length > 60],
+      ];
+      const problems: BackupProblem[] = [];
+      for (const [path, limit, exceeded] of limits) {
+        if (!exceeded) continue;
+        const detail = `${path} exceeds the ${limit}-character sync limit.`;
+        problems.push({ kind: 'InvalidValue', path, detail, message: detail });
+      }
+      if (snapshot.semesters.some(s => s.year < 2000 || s.year > 2100)) {
+        const detail = 'Semester years must be between 2000 and 2100 to sync.';
+        problems.push({ kind: 'InvalidValue', path: 'semesters', detail, message: detail });
+      }
+      if (problems.length) return { ok: false, problems };
 
       await importOpts.beforeReplace?.();
       try {

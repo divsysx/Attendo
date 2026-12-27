@@ -135,6 +135,28 @@ describe('Supabase client options & GitHub PKCE AuthStore', () => {
     expect(store2.getState()).toEqual({ status: 'account_gone', userId: null });
   });
 
+  it('does not restart sync when getUser resolves after signing out', async () => {
+    let resolveUser!: (result: Awaited<ReturnType<AuthSupabaseLike['auth']['getUser']>>) => void;
+    const getUser = vi.fn(() => new Promise<Awaited<ReturnType<AuthSupabaseLike['auth']['getUser']>>>(
+      resolve => { resolveUser = resolve; },
+    ));
+    const user = { id: 'first' };
+    const onSignedIn = vi.fn();
+    const store = createAuthStore({ db, onSignedIn, supabase: { auth: {
+      getSession: async () => ({ data: { session: { user } }, error: null }),
+      getUser, signOut: async () => ({ error: null }),
+      signInWithOAuth: vi.fn(), exchangeCodeForSession: vi.fn(),
+      onAuthStateChange: () => ({ data: { subscription: { unsubscribe: vi.fn() } } }),
+    } } });
+    const boot = store.bootstrap();
+    await vi.waitFor(() => expect(getUser).toHaveBeenCalled());
+    await store.signOut();
+    resolveUser({ data: { user }, error: null });
+    await boot;
+    expect(store.getState().status).toBe('signed_out');
+    expect(onSignedIn).not.toHaveBeenCalled();
+  });
+
   it('signOut pauses sync, wipes all private IndexedDB tables (C4), and clears Supabase session', async () => {
     const pauseSync = vi.fn().mockResolvedValue(undefined);
     const signOut = vi.fn().mockResolvedValue({ error: null });

@@ -207,11 +207,14 @@ export function createSupabaseCommunityTransport(
 
   return {
     async fetchActiveObservations() {
-      const [{ data: obsRows }, { data: verRows }, serverNowMs] = await Promise.all([
+      const [obs, ver, serverNowMs] = await Promise.all([
         comm().from('active_observations').select('*'),
         comm().from('verifications').select('observation_id,verdict'),
         fetchServerNowMs(),
       ]);
+      if (obs.error || ver.error) throw new Error('Could not refresh reports.');
+      const obsRows = obs.data;
+      const verRows = ver.data;
       const verdictMap = new Map<string, boolean>();
       for (const v of (verRows ?? []) as Array<{ observation_id: string; verdict: boolean }>) {
         verdictMap.set(v.observation_id, v.verdict);
@@ -228,13 +231,17 @@ export function createSupabaseCommunityTransport(
     },
 
     async fetchOpenPolls() {
-      const [{ data: pollRows }, { data: optRows }, { data: voteRows }, serverNowMs] =
+      const [pollResult, options, votes, serverNowMs] =
         await Promise.all([
           comm().from('polls').select(POLL_SAFE_SELECT_COLUMNS).order('created_at', { ascending: false }),
           comm().from('poll_options').select('poll_id,option_index,label'),
           comm().from('poll_votes').select('poll_id,option_index'),
           fetchServerNowMs(),
         ]);
+      if (pollResult.error || options.error || votes.error) throw new Error('Could not refresh polls.');
+      const pollRows = pollResult.data;
+      const optRows = options.data;
+      const voteRows = votes.data;
       const optsByPoll = new Map<string, Array<{ optionIndex: number; label: string; count: number }>>();
       for (const o of (optRows ?? []) as Array<{ poll_id: string; option_index: number; label: string }>) {
         const list = optsByPoll.get(o.poll_id) ?? [];
@@ -566,16 +573,27 @@ export function createCommunityStore(options: CommunityStoreOptions): CommunityS
     return { observations: activeObs, polls: activePolls };
   }
 
+  async function refreshRealtime(): Promise<void> {
+    try {
+      await refreshFeed();
+    } catch {
+      // Background refresh has no caller to show an error. Keep the last
+      // successful cache and retry on the next pulse or visibility change.
+      console.warn('Community refresh failed. Keeping cached data.');
+      return;
+    }
+    notifyListeners();
+  }
+
   async function reconcileRealtime(): Promise<void> {
     const shouldSubscribe = routeHasCommunity && getVisibility() === 'visible';
     if (shouldSubscribe && !unsubscribeRealtime) {
       if (realtime) {
         unsubscribeRealtime = realtime.subscribe(() => {
-          void refreshFeed().then(() => notifyListeners());
+          void refreshRealtime();
         });
       }
-      await refreshFeed();
-      notifyListeners();
+      await refreshRealtime();
     } else if (!shouldSubscribe && unsubscribeRealtime) {
       unsubscribeRealtime();
       unsubscribeRealtime = null;

@@ -139,6 +139,8 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
   const origin = options.origin ?? defaultOrigin();
   const replaceUrl = options.replaceUrl ?? defaultReplaceUrl;
 
+  // Invalidate pending network and IndexedDB reads when the session ends.
+  let sessionGeneration = 0;
   let state: AuthState = { status: 'loading', userId: null };
   const listeners = new Set<(next: AuthState) => void>();
   const inflightCallbacks = new Map<string, Promise<AuthCallbackResult>>();
@@ -152,9 +154,10 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
     }
   }
 
-  async function admitAuthenticatedUser(userId: string): Promise<AuthState> {
+  async function admitAuthenticatedUser(userId: string, generation = sessionGeneration): Promise<AuthState> {
     const syncState = await db.syncState.get('singleton');
     const localHasData = await hasLocalAttendanceData(db);
+    if (generation !== sessionGeneration) return state;
 
     const differentOwner =
       syncState?.ownerUserId != null && syncState.ownerUserId !== userId;
@@ -162,6 +165,7 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
 
     if ((differentOwner && localHasData) || terminatedWithData) {
       await options.onBeforeSignOut?.();
+      if (generation !== sessionGeneration) return state;
       const mismatch: AuthState = {
         status: 'owner_mismatch',
         userId,
@@ -176,6 +180,7 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
       await wipePrivateTables(db);
     }
 
+    if (generation !== sessionGeneration) return state;
     const authed: AuthState = { status: 'authenticated', userId };
     setState(authed);
     options.onSignedIn?.(userId);
@@ -183,6 +188,7 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
   }
 
   async function validateSessionUser(user: AuthUserLike): Promise<AuthState> {
+    const generation = sessionGeneration;
     if (user.is_anonymous === true) {
       await supabase.auth.signOut();
       const signedOut: AuthState = { status: 'signed_out', userId: null };
@@ -191,6 +197,7 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
     }
 
     const { data, error } = await supabase.auth.getUser();
+    if (generation !== sessionGeneration) return state;
     if (isUserNotFoundError(error)) {
       await options.onBeforeSignOut?.();
       await markOwnerTerminated(db, user.id);
@@ -207,7 +214,7 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
       return signedOut;
     }
 
-    return admitAuthenticatedUser(data.user.id);
+    return admitAuthenticatedUser(data.user.id, generation);
   }
 
   const {
@@ -220,6 +227,7 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
     }
     if (event === 'SIGNED_OUT' || !session?.user) {
       if (activeCallbackPromise) return;
+      sessionGeneration++;
       if (state.status !== 'account_gone') {
         setState({ status: 'signed_out', userId: null });
       }
@@ -227,6 +235,7 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
     }
     if (event === 'TOKEN_REFRESHED' || event === 'SIGNED_IN') {
       if (activeCallbackPromise) return;
+      sessionGeneration++;
       void validateSessionUser(session.user);
     }
   });
@@ -248,7 +257,9 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
         await activeCallbackPromise;
         return state;
       }
+      const generation = sessionGeneration;
       const { data, error } = await supabase.auth.getSession();
+      if (generation !== sessionGeneration) return state;
       if (activeCallbackPromise) {
         await activeCallbackPromise;
         return state;
@@ -335,8 +346,10 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
         return { ok: false, reason: 'missing_pkce_code' };
       }
 
+      const generation = ++sessionGeneration;
       const promise = (async (): Promise<AuthCallbackResult> => {
         const { data, error } = await supabase.auth.exchangeCodeForSession(code);
+        if (generation !== sessionGeneration) return { ok: false, reason: 'signed_out' };
         if (isUserNotFoundError(error)) {
           await options.onBeforeSignOut?.();
           await markOwnerTerminated(db, null);
@@ -354,7 +367,8 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
         }
 
         const userId = data.session.user.id;
-        await admitAuthenticatedUser(userId);
+        await admitAuthenticatedUser(userId, generation);
+        if (generation !== sessionGeneration) return { ok: false, reason: 'signed_out' };
         const result: AuthCallbackResult = { ok: true, userId };
         lastSettledCallback = { result, settledAt: Date.now() };
         return result;
@@ -402,6 +416,7 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
     },
 
     async signOut(): Promise<void> {
+      sessionGeneration++;
       lastSettledCallback = null;
       inflightCallbacks.clear();
       await options.onBeforeSignOut?.();
@@ -416,6 +431,7 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
     },
 
     dispose(): void {
+      sessionGeneration++;
       subscription.unsubscribe();
       listeners.clear();
       inflightCallbacks.clear();

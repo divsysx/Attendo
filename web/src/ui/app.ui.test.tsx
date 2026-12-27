@@ -210,6 +210,17 @@ function createTestServices(options: {
 }
 
 describe('Attendo Web Stage 3 UI', () => {
+  it('shows GitHub sign-in without the internal account identifier', async () => {
+    const { services } = createTestServices({ authState: { status: 'authenticated', userId: '81c1cd04-1234' } });
+    render(
+      <MemoryRouter initialEntries={['/account']}>
+        <AttendoApp services={services} todayOverride="2026-02-10" />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('Signed in with GitHub')).toBeInTheDocument();
+    expect(screen.queryByText(/81c1cd04|profile metadata/)).toBeNull();
+  });
+
   it('1. renders minimalist /login without removed copy and handles /auth/callback PKCE exchange', async () => {
     const { services, authStore } = createTestServices({
       authState: { status: 'signed_out', userId: null },
@@ -747,6 +758,18 @@ describe('Attendo Web Stage 3 UI', () => {
     expect(screen.getByRole('button', { name: /Sign out & clear browser/i })).toBeInTheDocument();
   });
 
+  it('limits new courses to the name and code lengths accepted by sync', async () => {
+    const { services } = createTestServices();
+    render(
+      <MemoryRouter initialEntries={['/courses']}>
+        <AttendoApp services={services} todayOverride="2026-02-10" />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: /New course/i }));
+    expect(screen.getByLabelText('Code')).toHaveAttribute('maxlength', '40');
+    expect(screen.getByLabelText('Name')).toHaveAttribute('maxlength', '120');
+  });
+
   it('12. picks directory instructor and supports manual fallback in CourseEditorPage', async () => {
     const { services, repo } = createTestServices();
     const semId = await repo.createSemester({
@@ -768,6 +791,9 @@ describe('Attendo Web Stage 3 UI', () => {
         <AttendoApp services={services} todayOverride="2026-02-10" />
       </MemoryRouter>,
     );
+
+    expect(await screen.findByDisplayValue('CS301')).toHaveAttribute('maxlength', '40');
+    expect(screen.getByDisplayValue('Operating Systems')).toHaveAttribute('maxlength', '120');
 
     // Step 1: open faculty picker and pick an existing professor by code search
     const instructorTrigger = await screen.findByLabelText(/Instructor \(optional\)/i);

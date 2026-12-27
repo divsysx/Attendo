@@ -14,7 +14,7 @@ import {
   type SessionStatus,
   type TableProgress,
 } from '../core';
-import type { AttendoDb, SyncStateRecord, SyncTombstoneRecord } from './db';
+import type { AttendoDb, SessionRecord, SyncStateRecord, SyncTombstoneRecord } from './db';
 
 export interface SemesterWireRow {
   readonly id: string;
@@ -121,6 +121,22 @@ export interface AttendanceSyncTransport {
   deleteMyCloudData?(): Promise<void>;
 }
 
+// Never log the raw PostgREST error. Details may contain a whole failing
+// row, and transport errors can include headers or a request URL.
+function pushFailure(table: string, status: number, error: { code: string; message: string }) {
+  const code = /^(?:[0-9A-Z]{5}|PGRST[0-9]{3})$/.test(error.code) ? error.code : 'unknown';
+  const slot = code === '23505' && error.message.includes('sessions_pattern_date_live');
+  const messages: Record<string, string> = {
+    '23505': 'Duplicate key', '23503': 'Missing parent', '23514': 'Check constraint failed',
+  };
+  const message = slot
+    ? 'duplicate key value violates unique constraint "sessions_pattern_date_live"'
+    : messages[code] ?? 'Attendance upload failed';
+  const details = slot ? 'Only one live session per user, pattern and date' : 'Response content omitted';
+  console.error('Attendance sync push failed', { table, status, code, message, details });
+  return Object.assign(new Error(message), { code, status, table });
+}
+
 /**
  * PostgREST transport over `schema('attendance')` using `.select('id, client_updated_at, revision')`
  * (`Prefer: return=representation`) so server clock clamps & `RETURN OLD` are observed (C2).
@@ -141,11 +157,11 @@ export function createSupabaseSyncTransport(client: SupabaseClient): AttendanceS
 
   async function upsertTable<T extends object>(table: string, rows: T[]): Promise<PushAckRow[]> {
     if (rows.length === 0) return [];
-    const { data, error } = await attendance()
+    const { data, error, status } = await attendance()
       .from(table)
       .upsert(rows, { onConflict: 'id' })
       .select('id, client_updated_at, revision');
-    if (error) throw new Error(`upsert ${table} failed: ${error.message}`);
+    if (error) throw pushFailure(table, status, error);
     return (data ?? []) as PushAckRow[];
   }
 
@@ -170,12 +186,12 @@ export function createSupabaseSyncTransport(client: SupabaseClient): AttendanceS
     async upsertAccount(
       row: AccountWireRow,
     ): Promise<{ client_updated_at: string; revision: number }> {
-      const { data, error } = await attendance()
+      const { data, error, status } = await attendance()
         .from('accounts')
         .upsert(row, { onConflict: 'user_id' })
         .select('client_updated_at, revision')
         .single();
-      if (error) throw new Error(`upsert accounts failed: ${error.message}`);
+      if (error) throw pushFailure('accounts', status, error);
       return data as { client_updated_at: string; revision: number };
     },
     async deleteMyCloudData(): Promise<void> {
@@ -328,6 +344,73 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     });
   }
 
+  // IndexedDB's compound index is not unique. Resolve across the entire
+  // dataset before chunking, keeping the newest edit and all incoming links.
+  async function prepareSessions(
+    patternIds: ReadonlyMap<number, string>,
+    courseIds: ReadonlyMap<number, string>,
+  ): Promise<SessionRecord[]> {
+    return db.transaction('rw', [db.sessions, db.syncState], async () => {
+      const rows = await db.sessions.toArray();
+      const slots = new Map<string, SessionRecord>();
+      const aliases = new Map<number, SessionRecord>();
+      for (const row of rows) {
+        if (row.patternId === null || row.patternId <= 0) continue;
+        const patternId = patternIds.get(row.patternId);
+        if (!patternId) continue;
+        const key = `${patternId}|${row.date}`;
+        const first = slots.get(key);
+        if (!first) {
+          slots.set(key, row);
+          continue;
+        }
+        const newer = (row.clientUpdatedAt ?? 0) > (first.clientUpdatedAt ?? 0);
+        const reviewedTie = row.clientUpdatedAt === first.clientUpdatedAt &&
+          first.status === 'SCHEDULED' && row.status !== 'SCHEDULED';
+        const cloudId = first.cloudId ?? row.cloudId;
+        if (newer || reviewedTie) Object.assign(first, row, { id: first.id });
+        first.cloudId = cloudId;
+        aliases.set(row.id!, first);
+      }
+      if (aliases.size) await db.sessions.bulkDelete([...aliases.keys()]);
+      const sessions = rows.filter(row => !aliases.has(row.id!));
+      const reserved = new Set(sessions.map(row => row.cloudId));
+      const assigned = new Set<string>();
+      const changed = new Set(aliases.values());
+      for (const row of sessions) {
+        for (const link of ['movedToSessionId', 'movedFromSessionId'] as const) {
+          const target = row[link] === null ? undefined : aliases.get(row[link]);
+          if (target) {
+            row[link] = target.id!;
+            changed.add(row);
+          }
+        }
+
+        const courseId = courseIds.get(row.courseId);
+        if (!courseId) continue;
+        const patternId = row.patternId === null ? null : patternIds.get(row.patternId);
+        let id = row.cloudId;
+        if (!id && row.patternId !== null) {
+          const derived = patternId
+            ? AttendanceSyncPolicy.cloudSessionId(patternId, row.date)
+            : AttendanceSyncPolicy.retiredSessionCloudId(courseId, row.date, row.startHour, row.kind);
+          if (!reserved.has(derived)) id = derived;
+        }
+        // Distinct retired patterns can derive the same UUID. Persist the
+        // fallback once, before building links or splitting into requests.
+        if (!id || assigned.has(id)) id = AttendanceSyncPolicy.newCloudId();
+        assigned.add(id);
+        if (row.cloudId !== id || row.clientUpdatedAt === null) {
+          row.cloudId = id;
+          row.clientUpdatedAt ??= await nextLocalTs();
+          changed.add(row);
+        }
+      }
+      if (changed.size) await db.sessions.bulkPut([...changed]);
+      return sessions;
+    });
+  }
+
   async function runPull(userId: string, scope: PullScope): Promise<void> {
     const state = await loadOrInitState();
     const floor = AttendanceSyncPolicy.pullFloor(state.cursor, scope);
@@ -397,13 +480,17 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
                 clientUpdatedAt: remoteTs,
               });
             } else if (placement === 'ADOPT' && termOccupant?.id !== undefined) {
-              await db.semesters.update(termOccupant.id, {
-                cloudId: row.id,
-                startDate: row.start_date,
-                endDate: row.end_date,
-                archived: row.archived,
-                clientUpdatedAt: Math.max(remoteTs, termOccupant.clientUpdatedAt ?? 0),
-              });
+              if (!AttendanceSyncPolicy.remoteWins(remoteTs, termOccupant.clientUpdatedAt)) {
+                await db.semesters.update(termOccupant.id, { cloudId: row.id });
+              } else {
+                await db.semesters.update(termOccupant.id, {
+                  cloudId: row.id,
+                  startDate: row.start_date,
+                  endDate: row.end_date,
+                  archived: row.archived,
+                  clientUpdatedAt: remoteTs,
+                });
+              }
             } else if (placement === 'SUPERSEDE' && termOccupant?.id !== undefined) {
               const oldCloudId = termOccupant.cloudId;
               const ts = await nextLocalTs();
@@ -505,16 +592,20 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
                 clientUpdatedAt: remoteTs,
               });
             } else if (placement === 'ADOPT' && codeOccupant?.id !== undefined) {
-              await db.courses.update(codeOccupant.id, {
-                cloudId: row.id,
-                name: row.name,
-                code: row.code,
-                instructor: row.instructor ?? null,
-                targetBasisPoints: row.target_bp,
-                colorArgb: row.color_argb,
-                archived: row.archived,
-                clientUpdatedAt: Math.max(remoteTs, codeOccupant.clientUpdatedAt ?? 0),
-              });
+              if (!AttendanceSyncPolicy.remoteWins(remoteTs, codeOccupant.clientUpdatedAt)) {
+                await db.courses.update(codeOccupant.id, { cloudId: row.id });
+              } else {
+                await db.courses.update(codeOccupant.id, {
+                  cloudId: row.id,
+                  name: row.name,
+                  code: row.code,
+                  instructor: row.instructor ?? null,
+                  targetBasisPoints: row.target_bp,
+                  colorArgb: row.color_argb,
+                  archived: row.archived,
+                  clientUpdatedAt: remoteTs,
+                });
+              }
             } else if (placement === 'SUPERSEDE' && codeOccupant?.id !== undefined) {
               const oldCloudId = codeOccupant.cloudId;
               const ts = await nextLocalTs();
@@ -641,14 +732,18 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
                 clientUpdatedAt: remoteTs,
               });
             } else if (placement === 'ADOPT' && slotOccupant?.id !== undefined) {
-              await db.patterns.update(slotOccupant.id, {
-                cloudId: row.id,
-                units: row.units,
-                room: row.room,
-                effectiveFrom: row.effective_from,
-                effectiveTo: row.effective_to,
-                clientUpdatedAt: Math.max(remoteTs, slotOccupant.clientUpdatedAt ?? 0),
-              });
+              if (!AttendanceSyncPolicy.remoteWins(remoteTs, slotOccupant.clientUpdatedAt)) {
+                await db.patterns.update(slotOccupant.id, { cloudId: row.id });
+              } else {
+                await db.patterns.update(slotOccupant.id, {
+                  cloudId: row.id,
+                  units: row.units,
+                  room: row.room,
+                  effectiveFrom: row.effective_from,
+                  effectiveTo: row.effective_to,
+                  clientUpdatedAt: remoteTs,
+                });
+              }
             } else if (placement === 'SUPERSEDE' && slotOccupant?.id !== undefined) {
               const oldCloudId = slotOccupant.cloudId;
               const ts = await nextLocalTs();
@@ -660,9 +755,15 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
                 effectiveTo: row.effective_to,
                 clientUpdatedAt: remoteTs,
               });
-              const childSessions = await db.sessions.where('patternId').equals(slotOccupant.id).toArray();
-              for (const s of childSessions) {
-                if (s.id !== undefined) await db.sessions.update(s.id, { clientUpdatedAt: ts });
+              const children = await db.sessions.where('patternId').equals(slotOccupant.id).toArray();
+              for (const child of children) {
+                const cloudId = AttendanceSyncPolicy.cloudSessionId(row.id, child.date);
+                if (child.cloudId && child.cloudId !== cloudId) {
+                  await recordTombstone('sessions', child.cloudId, userId, ts);
+                }
+                await db.sessions.update(child.id!, {
+                  cloudId, clientUpdatedAt: Math.max(ts, (child.clientUpdatedAt ?? 0) + 1),
+                });
               }
               if (oldCloudId) await recordTombstone('patterns', oldCloudId, userId, ts);
             } else if (placement === 'KEEP_LOCAL') {
@@ -700,6 +801,22 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
           const deleted = row.deleted_at !== null;
           const localTomb = await db.syncTombstones.get(row.id);
           const existingByCloud = await db.sessions.where('cloudId').equals(row.id).first();
+          const pattern = !deleted && row.pattern_id
+            ? await db.patterns.where('cloudId').equals(row.pattern_id).first()
+            : undefined;
+          const localPatternId = pattern?.id ?? null;
+          const slotOccupant = !existingByCloud && localPatternId !== null
+            ? await db.sessions.where('[patternId+date]').equals([localPatternId, row.date]).first()
+            : undefined;
+          // The index owns identity independently of LWW. If the local edit
+          // wins, keep its values but address the row already in that slot.
+          if (slotOccupant && !AttendanceSyncPolicy.remoteWins(remoteTs, slotOccupant.clientUpdatedAt)) {
+            await db.sessions.update(slotOccupant.id!, { cloudId: row.id });
+            if (localTomb) await db.syncTombstones.delete(row.id);
+            highestApplied = Math.max(highestApplied ?? 0, rev);
+            after = rev;
+            continue;
+          }
           const localTs = Math.max(
             existingByCloud?.clientUpdatedAt ?? -1,
             localTomb?.clientUpdatedAt ?? -1,
@@ -722,15 +839,6 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
               if (firstDeferred === null) firstDeferred = rev;
               continue;
             }
-            const pattern = row.pattern_id
-              ? await db.patterns.where('cloudId').equals(row.pattern_id).first()
-              : undefined;
-            const localPatternId = pattern?.id ?? null;
-            const slotOccupant =
-              localPatternId !== null
-                ? await db.sessions.where('[patternId+date]').equals([localPatternId, row.date]).first()
-                : undefined;
-
             const placement = AttendanceSyncPolicy.sessionPlacement(
               existingByCloud !== undefined,
               slotOccupant === undefined,
@@ -833,29 +941,21 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     await db.syncState.put({
       ...latestState,
       cursor: updatedCursor,
-      lastSyncedAtMs: nowMs(),
     });
   }
 
-  async function runPush(userId: string): Promise<void> {
+  async function runPush(userId: string, retryConflict = true): Promise<void> {
     const chunkSize = AttendanceSyncPolicy.PUSH_CHUNK_SIZE;
     const now = nowMs();
+    const pending = await db.syncTombstones.toArray();
+    const sentDeletes = new Map(pending.map(t => [t.cloudId, t]));
 
-    // C1: Purge self-tombstones for any cloudId that is currently live locally
-    const liveCloudIds = new Set<string>();
-    for (const s of await db.semesters.toArray()) if (s.cloudId) liveCloudIds.add(s.cloudId);
-    for (const c of await db.courses.toArray()) if (c.cloudId) liveCloudIds.add(c.cloudId);
-    for (const p of await db.patterns.toArray()) if (p.cloudId) liveCloudIds.add(p.cloudId);
-    for (const s of await db.sessions.toArray()) if (s.cloudId) liveCloudIds.add(s.cloudId);
-
-    const allTombs = await db.syncTombstones.toArray();
-    const pushableTombs: SyncTombstoneRecord[] = [];
-    for (const tomb of allTombs) {
-      if (liveCloudIds.has(tomb.cloudId)) {
-        await db.syncTombstones.delete(tomb.cloudId);
-      } else if (AttendanceSyncPolicy.tombstonePushableBy(tomb.userId, userId)) {
-        pushableTombs.push(tomb);
-      }
+    // An edit in another tab can enqueue a newer deletion during a request.
+    async function acknowledgeDeletions(ids: string[]) {
+      await db.syncTombstones.where('cloudId').anyOf(ids).filter(current => {
+        const sent = sentDeletes.get(current.cloudId);
+        return sent?.clientUpdatedAt === current.clientUpdatedAt && sent.userId === current.userId;
+      }).delete();
     }
 
     // 1. Semesters
@@ -881,19 +981,6 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
         deleted_at: null,
       });
     }
-    for (const t of pushableTombs.filter((x) => x.table === 'semesters')) {
-      semRows.push({
-        id: t.cloudId,
-        user_id: userId,
-        year: 2026,
-        kind: 'ODD',
-        start_date: '2026-01-01',
-        end_date: '2026-01-01',
-        archived: true,
-        client_updated_at: formatIsoInstant(t.clientUpdatedAt),
-        deleted_at: formatIsoInstant(t.deletedAtMs),
-      });
-    }
     for (const chunk of chunkArray(semRows, chunkSize)) {
       const acks = await transport.upsertSemesters(chunk);
       for (const ack of acks) {
@@ -906,9 +993,6 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
           }
         }
       }
-    }
-    for (const t of pushableTombs.filter((x) => x.table === 'semesters')) {
-      await db.syncTombstones.delete(t.cloudId);
     }
 
     // Build semester localId -> cloudId map
@@ -936,25 +1020,10 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
         code: c.code,
         instructor: c.instructor ?? null,
         target_bp: c.targetBasisPoints,
-        color_argb: c.colorArgb,
+        color_argb: c.colorArgb | 0, // ARGB is a signed Int on Android and Postgres.
         archived: c.archived,
         client_updated_at: formatIsoInstant(ts),
         deleted_at: null,
-      });
-    }
-    for (const t of pushableTombs.filter((x) => x.table === 'courses')) {
-      courseRows.push({
-        id: t.cloudId,
-        user_id: userId,
-        semester_id: null,
-        name: 'deleted',
-        code: 'DELETED',
-        instructor: null,
-        target_bp: 7500,
-        color_argb: 0,
-        archived: true,
-        client_updated_at: formatIsoInstant(t.clientUpdatedAt),
-        deleted_at: formatIsoInstant(t.deletedAtMs),
       });
     }
     for (const chunk of chunkArray(courseRows, chunkSize)) {
@@ -969,9 +1038,6 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
           }
         }
       }
-    }
-    for (const t of pushableTombs.filter((x) => x.table === 'courses')) {
-      await db.syncTombstones.delete(t.cloudId);
     }
 
     const courseCloudMap = new Map<number, string>();
@@ -1007,28 +1073,6 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
         deleted_at: null,
       });
     }
-    const fallbackCourseCloudId =
-      courseCloudMap.values().next().value ??
-      pushableTombs.find((x) => x.table === 'courses')?.cloudId ??
-      null;
-    for (const t of pushableTombs.filter((x) => x.table === 'patterns')) {
-      const courseIdForTomb = t.parentCloudId ?? fallbackCourseCloudId;
-      if (!courseIdForTomb) continue;
-      patternRows.push({
-        id: t.cloudId,
-        user_id: userId,
-        course_id: courseIdForTomb,
-        day_of_week: 1,
-        start_hour: 9,
-        units: 1,
-        kind: 'LECTURE',
-        room: null,
-        effective_from: '2026-01-01',
-        effective_to: null,
-        client_updated_at: formatIsoInstant(t.clientUpdatedAt),
-        deleted_at: formatIsoInstant(t.deletedAtMs),
-      });
-    }
     for (const chunk of chunkArray(patternRows, chunkSize)) {
       const acks = await transport.upsertPatterns(chunk);
       for (const ack of acks) {
@@ -1042,50 +1086,18 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
         }
       }
     }
-    for (const t of pushableTombs.filter((x) => x.table === 'patterns')) {
-      await db.syncTombstones.delete(t.cloudId);
-    }
 
     const patternCloudMap = new Map<number, string>();
     for (const p of await db.patterns.toArray()) {
       if (p.id !== undefined && p.cloudId) patternCloudMap.set(p.id, p.cloudId);
     }
 
-    // 4. Sessions (UUIDv5 for live pattern sessions, retiredSessionCloudId for retired patternId < 0)
-    const sessions = await db.sessions.toArray();
-    const sessionCloudMap = new Map<number, string>();
-    for (const s of sessions) {
-      const courseCloudId = courseCloudMap.get(s.courseId);
-      if (!courseCloudId) continue;
-      let cloudId = s.cloudId;
-      if (!cloudId) {
-        if (s.patternId !== null && s.patternId > 0) {
-          const patCloudId = patternCloudMap.get(s.patternId);
-          cloudId = patCloudId
-            ? AttendanceSyncPolicy.cloudSessionId(patCloudId, s.date)
-            : AttendanceSyncPolicy.retiredSessionCloudId(courseCloudId, s.date, s.startHour, s.kind);
-        } else if (s.patternId !== null && s.patternId < 0) {
-          // L2: retired pattern disambiguation (pattern_id pushed as null)
-          cloudId = AttendanceSyncPolicy.retiredSessionCloudId(
-            courseCloudId,
-            s.date,
-            s.startHour,
-            s.kind,
-          );
-        } else {
-          cloudId = AttendanceSyncPolicy.newCloudId();
-        }
-      }
-      const ts = s.clientUpdatedAt ?? (await nextLocalTs());
-      if (s.cloudId !== cloudId || s.clientUpdatedAt === null) {
-        await db.sessions.update(s.id!, { cloudId, clientUpdatedAt: ts });
-      }
-      sessionCloudMap.set(s.id!, cloudId);
-    }
-
+    // 4. Build the entire session payload from one IndexedDB snapshot.
+    const sessions = await prepareSessions(patternCloudMap, courseCloudMap);
+    const sessionCloudMap = new Map(sessions.map(s => [s.id, s.cloudId]));
     const sessionRows: SessionWireRow[] = [];
     const sessionSentAt = new Map<string, { localId: number; sentAt: number }>();
-    for (const s of await db.sessions.toArray()) {
+    for (const s of sessions) {
       const courseCloudId = courseCloudMap.get(s.courseId);
       const cloudId = s.cloudId;
       if (!courseCloudId || !cloudId) continue;
@@ -1117,33 +1129,17 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
         deleted_at: null,
       });
     }
-    for (const t of pushableTombs.filter((x) => x.table === 'sessions')) {
-      const courseIdForTomb = t.parentCloudId ?? fallbackCourseCloudId;
-      if (!courseIdForTomb) continue;
-      sessionRows.push({
-        id: t.cloudId,
-        user_id: userId,
-        course_id: courseIdForTomb,
-        pattern_id: null,
-        date: '2026-01-01',
-        start_hour: 9,
-        units_planned: 1,
-        units_mask_bits: 0,
-        status: 'CANCELLED',
-        cancellation_reason: null,
-        kind: 'LECTURE',
-        room: null,
-        note: null,
-        approved_at: null,
-        last_edited_at: null,
-        moved_to_session_id: null,
-        moved_from_session_id: null,
-        client_updated_at: formatIsoInstant(t.clientUpdatedAt),
-        deleted_at: formatIsoInstant(t.deletedAtMs),
-      });
-    }
     for (const chunk of chunkArray(sessionRows, chunkSize)) {
-      const acks = await transport.upsertSessions(chunk);
+      let acks: PushAckRow[];
+      try {
+        acks = await transport.upsertSessions(chunk);
+      } catch (error) {
+        if (!retryConflict || (error as { code?: string } | null)?.code !== '23505') throw error;
+        // A concurrent device may have filled the slot after our pull.
+        // Rebuild the whole batch, including links to any adopted IDs.
+        await runPull(userId, 'RECONCILE');
+        return runPush(userId, false);
+      }
       for (const ack of acks) {
         const meta = sessionSentAt.get(ack.id);
         if (meta) {
@@ -1154,9 +1150,6 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
           }
         }
       }
-    }
-    for (const t of pushableTombs.filter((x) => x.table === 'sessions')) {
-      await db.syncTombstones.delete(t.cloudId);
     }
 
     // 5. Account settings
@@ -1187,6 +1180,123 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
       if (resolved !== ts) {
         await db.settings.update('singleton', { clientUpdatedAt: resolved });
       }
+    }
+
+    // Only release deletions after every live chunk and settings succeeded.
+    // These are UPSERTs too. Even a deleted child needs its course to exist
+    // if a previous attempt assigned IDs but failed to create the parent.
+    const live = {
+      semesters: semSentAt, courses: courseSentAt, patterns: patternSentAt, sessions: sessionSentAt,
+    };
+    const pushableTombs: SyncTombstoneRecord[] = [];
+    for (const tomb of pending) {
+      if (!AttendanceSyncPolicy.tombstonePushableBy(tomb.userId, userId)) continue;
+      if (live[tomb.table].has(tomb.cloudId)) {
+        await acknowledgeDeletions([tomb.cloudId]);
+      } else {
+        pushableTombs.push(tomb);
+      }
+    }
+
+    const fallbackCourseCloudId =
+      courseCloudMap.values().next().value ??
+      pushableTombs.find((x) => x.table === 'courses')?.cloudId ??
+      null;
+
+    async function sendDeletions<T extends { id: string }>(
+      rows: T[], send: (chunk: T[]) => Promise<PushAckRow[]>,
+    ) {
+      for (const chunk of chunkArray(rows, chunkSize)) {
+        await send(chunk);
+        await acknowledgeDeletions(chunk.map(r => r.id));
+      }
+    }
+    {
+      const deletions: SemesterWireRow[] = [];
+      for (const t of pushableTombs.filter((x) => x.table === 'semesters')) {
+        deletions.push({
+          id: t.cloudId,
+          user_id: userId,
+          year: 2026,
+          kind: 'ODD',
+          start_date: '2026-01-01',
+          end_date: '2026-01-01',
+          archived: true,
+          client_updated_at: formatIsoInstant(t.clientUpdatedAt),
+          deleted_at: formatIsoInstant(t.deletedAtMs),
+        });
+      }
+      await sendDeletions(deletions, rows => transport.upsertSemesters(rows));
+    }
+    {
+      const deletions: CourseWireRow[] = [];
+      for (const t of pushableTombs.filter((x) => x.table === 'courses')) {
+        deletions.push({
+          id: t.cloudId,
+          user_id: userId,
+          semester_id: null,
+          name: 'deleted',
+          code: 'DELETED',
+          instructor: null,
+          target_bp: 7500,
+          color_argb: 0,
+          archived: true,
+          client_updated_at: formatIsoInstant(t.clientUpdatedAt),
+          deleted_at: formatIsoInstant(t.deletedAtMs),
+        });
+      }
+      await sendDeletions(deletions, rows => transport.upsertCourses(rows));
+    }
+    {
+      const deletions: PatternWireRow[] = [];
+      for (const t of pushableTombs.filter((x) => x.table === 'patterns')) {
+        const courseIdForTomb = t.parentCloudId ?? fallbackCourseCloudId;
+        if (!courseIdForTomb) throw new Error('Missing course for pending deletion');
+        deletions.push({
+          id: t.cloudId,
+          user_id: userId,
+          course_id: courseIdForTomb,
+          day_of_week: 1,
+          start_hour: 9,
+          units: 1,
+          kind: 'LECTURE',
+          room: null,
+          effective_from: '2026-01-01',
+          effective_to: null,
+          client_updated_at: formatIsoInstant(t.clientUpdatedAt),
+          deleted_at: formatIsoInstant(t.deletedAtMs),
+        });
+      }
+      await sendDeletions(deletions, rows => transport.upsertPatterns(rows));
+    }
+    {
+      const deletions: SessionWireRow[] = [];
+      for (const t of pushableTombs.filter((x) => x.table === 'sessions')) {
+        const courseIdForTomb = t.parentCloudId ?? fallbackCourseCloudId;
+        if (!courseIdForTomb) throw new Error('Missing course for pending deletion');
+        deletions.push({
+          id: t.cloudId,
+          user_id: userId,
+          course_id: courseIdForTomb,
+          pattern_id: null,
+          date: '2026-01-01',
+          start_hour: 9,
+          units_planned: 1,
+          units_mask_bits: 0,
+          status: 'CANCELLED',
+          cancellation_reason: null,
+          kind: 'LECTURE',
+          room: null,
+          note: null,
+          approved_at: null,
+          last_edited_at: null,
+          moved_to_session_id: null,
+          moved_from_session_id: null,
+          client_updated_at: formatIsoInstant(t.clientUpdatedAt),
+          deleted_at: formatIsoInstant(t.deletedAtMs),
+        });
+      }
+      await sendDeletions(deletions, rows => transport.upsertSessions(rows));
     }
 
     const latest = await loadOrInitState();

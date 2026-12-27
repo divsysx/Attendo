@@ -23,6 +23,19 @@ describe('CommunityStore (RPCs, server-anchored clock, outbox drain, lifecycle-g
     await db.delete();
   });
 
+  it('does not replace the cached feed with empty arrays on a PostgREST failure', async () => {
+    const failed = { data: null, error: { message: 'offline' } };
+    const client = { schema: () => ({
+      from: () => ({ select: () => ({ ...failed, order: () => failed }) }),
+      rpc: () => failed,
+    }) };
+    const transport = createSupabaseCommunityTransport(client as unknown as SupabaseClient);
+    const store = createCommunityStore({ db, transport });
+    await db.communityCache.put({ key: 'polls', dataJson: '[1]', serverNowMs: 1, updatedAtMs: 1 });
+    await expect(store.refreshFeed()).rejects.toThrow();
+    expect((await db.communityCache.get('polls'))?.dataJson).toBe('[1]');
+  });
+
   it('gates community.activity_pulses Realtime strictly on visible && routeHasCommunity and refetches on return', async () => {
     let visibility: 'visible' | 'hidden' = 'visible';
     let subscribed = false;

@@ -180,6 +180,26 @@ class BackupRepository(
      * restored is provably the same thing that was previewed.
      */
     suspend fun restore(backup: Backup): RestoreResult {
+        // Keep the current dataset and safety copy intact if a backup
+        // contains values the attendance schema cannot accept.
+        fun String.tooLong(limit: Int) = codePointCount(0, length) > limit
+        val incoming = backup.snapshot
+        val problems = buildList {
+            if (incoming.semesters.any { it.year !in 2000..2100 }) {
+                add(BackupProblem.InvalidValue("semesters", "Semester years must be between 2000 and 2100 to sync."))
+            }
+            if (incoming.courses.any { it.name.tooLong(120) || it.code.tooLong(40) }) {
+                add(BackupProblem.InvalidValue("courses", "Course names can have up to 120 characters and codes up to 40."))
+            }
+            if (incoming.sessions.any { it.note?.tooLong(500) == true }) {
+                add(BackupProblem.InvalidValue("sessions", "Session notes can have up to 500 characters."))
+            }
+            if (incoming.preferences.displayName?.tooLong(60) == true) {
+                add(BackupProblem.InvalidValue("displayName", "Display names can have up to 60 characters."))
+            }
+        }
+        if (problems.isNotEmpty()) return RestoreResult.Refused(problems)
+
         val snapshotBefore = runCatching { snapshot() }.getOrElse {
             return RestoreResult.Failed(
                 "Attendo could not read its own data, so it will not replace it. " +
@@ -265,14 +285,43 @@ class BackupRepository(
                 val restoreInstant = Instant.ofEpochMilli(restoreStamp)
                 committedRestoreInstant = restoreInstant
 
-                // Tombstone previously synced cloud rows so pull-before-push does not
-                // resurrect pre-restore data on top of the backup the student chose.
+                // A backup contains portable IDs. Walk the old parent chain to
+                // recover each matching cloud identity at most once.
+                val terms = existingSemesters.associateBy { it.year to it.type }.toMutableMap()
+                val courses = existingCourses.associateBy { it.semesterId to it.code.lowercase() }.toMutableMap()
+                val patterns = existingPatterns.associateBy {
+                    listOf(it.courseId, it.dayOfWeek, it.startHour, it.kind, it.effectiveFrom)
+                }.toMutableMap()
+                val sessions = existingSessions.associateBy { it.patternId to it.date }.toMutableMap()
+                val oldTerms = plan.semesters.associate { it.id to terms.remove(it.year to it.type) }
+                val oldCourses = plan.courses.associate { course ->
+                    val parent = course.semesterId?.let { oldTerms[it]?.id }
+                    val match = if (course.semesterId != null && parent == null) null
+                        else courses.remove(parent to course.code.lowercase())
+                    course.id to match
+                }
+                val oldPatterns = plan.patterns.associate { pattern ->
+                    pattern.id to oldCourses[pattern.courseId]?.id?.let { parent ->
+                        patterns.remove(listOf(parent, pattern.dayOfWeek, pattern.startHour, pattern.kind, pattern.effectiveFrom))
+                    }
+                }
+                val oldSessions = plan.sessions.associate { session ->
+                    session.id to session.patternId?.let { oldPatterns[it]?.id }?.let { parent ->
+                        sessions.remove(parent to session.date)
+                    }
+                }
+                val reused = buildSet {
+                    oldTerms.values.mapNotNullTo(this) { it?.cloudId }
+                    oldCourses.values.mapNotNullTo(this) { it?.cloudId }
+                    oldPatterns.values.mapNotNullTo(this) { it?.cloudId }
+                    oldSessions.values.mapNotNullTo(this) { it?.cloudId }
+                }
                 syncStore.recordDeleted(
                     AttendanceSyncStore.DeletedRows(
-                        semesters = existingSemesters,
-                        courses = existingCourses,
-                        patterns = existingPatterns,
-                        sessions = existingSessions,
+                        semesters = existingSemesters.filterNot { it.cloudId in reused },
+                        courses = existingCourses.filterNot { it.cloudId in reused },
+                        patterns = existingPatterns.filterNot { it.cloudId in reused },
+                        sessions = existingSessions.filterNot { it.cloudId in reused },
                     ),
                     restoreInstant,
                 )
@@ -286,17 +335,26 @@ class BackupRepository(
                 // point at semester ids the file's own semesters were never given.
                 semesterDao.deleteAll()
 
-                semesterDao.insertAll(plan.semesters.map { it.toEntity().copy(clientUpdatedAt = restoreStamp, dirty = true) })
+                semesterDao.insertAll(plan.semesters.map {
+                    it.toEntity().copy(cloudId = oldTerms[it.id]?.cloudId, clientUpdatedAt = restoreStamp, dirty = true)
+                })
                 // Courses next: sessions and patterns carry a foreign key to them.
-                courseDao.insertAll(plan.courses.map { it.toEntity().copy(clientUpdatedAt = restoreStamp, dirty = true) })
-                patternDao.insertAll(plan.patterns.map { it.toEntity().copy(clientUpdatedAt = restoreStamp, dirty = true) })
-                sessionDao.insertAll(plan.sessions.map { it.toEntity().copy(clientUpdatedAt = restoreStamp, dirty = true) })
+                courseDao.insertAll(plan.courses.map {
+                    it.toEntity().copy(cloudId = oldCourses[it.id]?.cloudId, clientUpdatedAt = restoreStamp, dirty = true)
+                })
+                patternDao.insertAll(plan.patterns.map {
+                    it.toEntity().copy(cloudId = oldPatterns[it.id]?.cloudId, clientUpdatedAt = restoreStamp, dirty = true)
+                })
+                sessionDao.insertAll(plan.sessions.map {
+                    it.toEntity().copy(cloudId = oldSessions[it.id]?.cloudId, clientUpdatedAt = restoreStamp, dirty = true)
+                })
 
                 // Clear accountsFingerprint so the restored settings are pushed cleanly and
                 // bump accountsClientUpdatedAt floor so the push beats any prior cloud copy.
                 for (state in existingStates) {
                     syncDao.putState(
                         state.copy(
+                            cursor = 0L, // Include legacy row IDs outside the incremental overlap.
                             accountsFingerprint = null,
                             accountsClientUpdatedAt = maxOf(state.accountsClientUpdatedAt ?: 0L, restoreStamp - 1L),
                         ),
