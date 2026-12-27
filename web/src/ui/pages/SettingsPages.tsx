@@ -210,9 +210,13 @@ export function SettingsPage() {
               try {
                 const res = await checkTimetableUpdate();
                 showToast(
-                  res.updated
-                    ? `Updated to timetable ${res.revision ?? ''}`.trim()
-                    : 'Timetable is up to date',
+                  res.rolloverTriggered
+                    ? `New semester timetable ready (${res.revision ?? 'update'})`
+                    : res.migrationApplied
+                      ? `Updated to timetable ${res.revision ?? ''}`.trim()
+                      : res.updated
+                        ? `Updated to timetable ${res.revision ?? ''}`.trim()
+                        : 'Timetable is up to date',
                 );
               } finally {
                 setCheckingTimetable(false);
@@ -707,7 +711,9 @@ export function BackupPage() {
     allCourseModels,
     sessionModels,
     window: attendanceWindow,
+    hasSafetySnapshot,
     reload,
+    undoLastRestore,
     showToast,
     exportSemesterRecordPdf,
     clearAllLocalData,
@@ -722,13 +728,23 @@ export function BackupPage() {
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [restoring, setRestoring] = useState(false);
+  const [undoing, setUndoing] = useState(false);
+  const [confirmUndoRestore, setConfirmUndoRestore] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
-  const [hasSafetySnapshot, setHasSafetySnapshot] = useState(false);
   const [confirmClearLocal, setConfirmClearLocal] = useState(false);
 
   useEffect(() => {
-    void services.db.safetySnapshot.count().then((n) => setHasSafetySnapshot(n > 0));
-  }, [services.db, sessionModels.length]);
+    if (!confirmUndoRestore) return;
+    function onEsc(e: KeyboardEvent) {
+      if (e.key === 'Escape') setConfirmUndoRestore(false);
+    }
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [confirmUndoRestore]);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
 
   const summary = useMemo(() => {
     const tally = AttendanceEngine.tallyOf(attendanceWindow.filter(sessionModels));
@@ -781,7 +797,7 @@ export function BackupPage() {
       </h1>
 
       {/* On this browser summary */}
-      <GroupedSurface title="On this browser" className="p-4">
+      <GroupedSurface title="On this browser" bodyClassName="p-4">
         <dl className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
           <div>
             <dt className="text-[var(--ink-muted)]">Courses</dt>
@@ -810,7 +826,7 @@ export function BackupPage() {
         </dl>
       </GroupedSurface>
 
-      <GroupedSurface title="Export" className="space-y-2.5 p-4">
+      <GroupedSurface title="Export" bodyClassName="space-y-2.5 p-4">
         <button
           type="button"
           disabled={exportingPdf}
@@ -864,7 +880,7 @@ export function BackupPage() {
         </button>
       </GroupedSurface>
 
-      <GroupedSurface title="Restore from JSON backup" className="space-y-3 p-4">
+      <GroupedSurface title="Restore from JSON backup" bodyClassName="space-y-3 p-4">
         <label className="flex min-h-[44px] cursor-pointer items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-4 text-sm font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-surface-interactive)]">
           <span>Choose backup file (.json)</span>
           <input
@@ -910,9 +926,6 @@ export function BackupPage() {
                     setPreview(null);
                     setRawJson(null);
                     setDecodedSnapshot(null);
-                    setHasSafetySnapshot(
-                      (await services.db.safetySnapshot.count()) > 0,
-                    );
                     showToast(`Restored ${res.coursesCount} courses`);
                   } else {
                     setError(res.problems.map((p) => p.message).join(' '));
@@ -932,30 +945,82 @@ export function BackupPage() {
             </button>
           </div>
         )}
-
-        {hasSafetySnapshot && (
-          <div className="border-t border-[var(--border-hairline)] pt-3">
-            <button
-              type="button"
-              onClick={async () => {
-                const ok = await services.backupService.undoLastRestore(auth.userId ?? undefined);
-                if (ok) {
-                  await reload();
-                  setHasSafetySnapshot((await services.db.safetySnapshot.count()) > 0);
-                  showToast('Restored previous snapshot');
-                }
-              }}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-[var(--border-hairline)] px-3 text-xs font-medium text-[var(--ink-primary)]"
-            >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              Undo last restore
-            </button>
-          </div>
-        )}
       </GroupedSurface>
 
+      {/* Undo last restore (matches Android BackupScreen) */}
+      {hasSafetySnapshot && (
+        <GroupedSurface title="Undo" bodyClassName="space-y-3 p-4">
+          <InfoDisclosure
+            label="Undo last restore"
+            text="A safety snapshot of your attendance was saved before the last backup restore. Restoring it replaces the current data with your previous snapshot and syncs the change."
+            header={
+              <p className="text-xs font-medium text-[var(--ink-primary)]">
+                Restore the snapshot saved before your last import
+              </p>
+            }
+          />
+          <button
+            type="button"
+            disabled={undoing}
+            onClick={() => setConfirmUndoRestore(true)}
+            className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-4 text-sm font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-surface-interactive)] disabled:opacity-60"
+          >
+            <RotateCcw className="h-4 w-4 text-[var(--ink-muted)]" aria-hidden="true" />
+            <span>{undoing ? 'Restoring previous data…' : 'Restore previous data'}</span>
+          </button>
+        </GroupedSurface>
+      )}
+
+      {confirmUndoRestore && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Restore previous data"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+        >
+          <div className="w-full max-w-sm rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 shadow-xl">
+            <h2 className="text-base font-semibold text-[var(--ink-primary)]">
+              Restore previous data?
+            </h2>
+            <p className="mt-1.5 text-sm text-[var(--ink-muted)]">
+              This reverts your browser to the safety snapshot captured right before your last
+              backup restore.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={undoing}
+                onClick={() => setConfirmUndoRestore(false)}
+                className="min-h-[44px] rounded-lg border border-[var(--border-hairline)] px-4 text-sm text-[var(--ink-primary)] disabled:opacity-60"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={undoing}
+                onClick={async () => {
+                  setUndoing(true);
+                  try {
+                    const ok = await undoLastRestore();
+                    setConfirmUndoRestore(false);
+                    if (ok) {
+                      showToast('Restored previous data');
+                    }
+                  } finally {
+                    setUndoing(false);
+                  }
+                }}
+                className="min-h-[44px] rounded-lg bg-[var(--accent-primary)] px-4 text-sm font-semibold text-[var(--accent-on-primary)] disabled:opacity-60"
+              >
+                {undoing ? 'Restoring…' : 'Restore'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Local-only destructive reset */}
-      <GroupedSurface title="Clear local data" className="space-y-2.5 p-4">
+      <GroupedSurface title="Clear local data" bodyClassName="space-y-2.5 p-4">
         <p className="text-xs leading-relaxed text-[var(--ink-muted)]">
           Removes all courses, sessions, and settings stored in this browser only. Your cloud
           account is not erased (use Settings → Account to delete cloud attendance data).

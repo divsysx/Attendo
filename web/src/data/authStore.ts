@@ -142,6 +142,8 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
   let state: AuthState = { status: 'loading', userId: null };
   const listeners = new Set<(next: AuthState) => void>();
   const inflightCallbacks = new Map<string, Promise<AuthCallbackResult>>();
+  let activeCallbackPromise: Promise<AuthCallbackResult> | null = null;
+  let lastSettledCallback: { result: AuthCallbackResult; settledAt: number } | null = null;
 
   function setState(next: AuthState): void {
     state = next;
@@ -211,13 +213,20 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
   const {
     data: { subscription },
   } = supabase.auth.onAuthStateChange((event, session) => {
+    if (event === 'INITIAL_SESSION') {
+      // `bootstrap()` and `handleAuthCallback()` own initial state resolution so we never
+      // flash `signed_out` over an in-flight callback or a persisted `account_gone` notice.
+      return;
+    }
     if (event === 'SIGNED_OUT' || !session?.user) {
+      if (activeCallbackPromise) return;
       if (state.status !== 'account_gone') {
         setState({ status: 'signed_out', userId: null });
       }
       return;
     }
     if (event === 'TOKEN_REFRESHED' || event === 'SIGNED_IN') {
+      if (activeCallbackPromise) return;
       void validateSessionUser(session.user);
     }
   });
@@ -235,8 +244,22 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
     },
 
     async bootstrap(): Promise<AuthState> {
+      if (activeCallbackPromise) {
+        await activeCallbackPromise;
+        return state;
+      }
       const { data, error } = await supabase.auth.getSession();
+      if (activeCallbackPromise) {
+        await activeCallbackPromise;
+        return state;
+      }
       if (error || !data.session?.user) {
+        const syncState = await db.syncState.get('singleton');
+        if (syncState?.ownerTerminated && (await hasLocalAttendanceData(db))) {
+          const gone: AuthState = { status: 'account_gone', userId: null };
+          setState(gone);
+          return gone;
+        }
         const signedOut: AuthState = { status: 'signed_out', userId: null };
         setState(signedOut);
         return signedOut;
@@ -272,6 +295,29 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
         return inflightCallbacks.get(code)!;
       }
 
+      if (!code && !oauthError) {
+        if (activeCallbackPromise) {
+          return activeCallbackPromise;
+        }
+        if (lastSettledCallback && Date.now() - lastSettledCallback.settledAt < 5_000) {
+          return lastSettledCallback.result;
+        }
+        if (
+          (state.status === 'authenticated' || state.status === 'owner_mismatch') &&
+          state.userId
+        ) {
+          return { ok: true, userId: state.userId };
+        }
+        const { data: existing } = await supabase.auth.getSession();
+        if (existing.session?.user && existing.session.user.is_anonymous !== true) {
+          const admitted = await admitAuthenticatedUser(existing.session.user.id);
+          if (admitted.userId) {
+            return { ok: true, userId: admitted.userId };
+          }
+        }
+        return { ok: false, reason: 'missing_pkce_code' };
+      }
+
       // Strip sensitive PKCE parameters before returning regardless of outcome.
       parsed.searchParams.delete('code');
       parsed.searchParams.delete('state');
@@ -286,9 +332,6 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
         return { ok: false, reason: oauthError };
       }
       if (!code) {
-        if (state.status === 'authenticated' && state.userId) {
-          return { ok: true, userId: state.userId };
-        }
         return { ok: false, reason: 'missing_pkce_code' };
       }
 
@@ -312,13 +355,19 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
 
         const userId = data.session.user.id;
         await admitAuthenticatedUser(userId);
-        return { ok: true, userId };
+        const result: AuthCallbackResult = { ok: true, userId };
+        lastSettledCallback = { result, settledAt: Date.now() };
+        return result;
       })();
 
+      activeCallbackPromise = promise;
       inflightCallbacks.set(code, promise);
       try {
         return await promise;
       } finally {
+        if (activeCallbackPromise === promise) {
+          activeCallbackPromise = null;
+        }
         // Keep briefly for StrictMode double-mount, then release.
         setTimeout(() => inflightCallbacks.delete(code), 5_000);
       }
@@ -353,16 +402,25 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
     },
 
     async signOut(): Promise<void> {
+      lastSettledCallback = null;
+      inflightCallbacks.clear();
       await options.onBeforeSignOut?.();
       await wipePrivateTables(db);
-      await supabase.auth.signOut();
-      setState({ status: 'signed_out', userId: null });
+      try {
+        await supabase.auth.signOut();
+      } catch {
+        // Local data is already wiped; always return to signed_out even if remote signOut errors.
+      } finally {
+        setState({ status: 'signed_out', userId: null });
+      }
     },
 
     dispose(): void {
       subscription.unsubscribe();
       listeners.clear();
       inflightCallbacks.clear();
+      activeCallbackPromise = null;
+      lastSettledCallback = null;
     },
   };
 }

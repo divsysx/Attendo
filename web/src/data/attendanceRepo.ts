@@ -1,9 +1,14 @@
 import {
+  AcademicCalendar,
   ClassSession,
+  SessionGenerator,
   SessionOps,
+  SessionPattern,
   TimeGrid,
   UnitMask,
+  compareIsoDate,
   formatIsoInstant,
+  minIsoDate,
   type CancellationReason,
   type DayOfWeek,
   type IsoDate,
@@ -87,6 +92,11 @@ export interface AttendanceRepo {
   reopenSession(sessionId: number, ownerUserId?: string): Promise<void>;
   deleteSession(sessionId: number, ownerUserId?: string): Promise<void>;
   adoptOrphans(activeSemesterId: number): Promise<number>;
+  materializeScheduledSessions(
+    upToDate: IsoDate,
+    calendar: AcademicCalendar,
+    courseIds?: ReadonlySet<number>,
+  ): Promise<number>;
   toClassSession(record: SessionRecord): ClassSession;
   dispose(): void;
 }
@@ -564,6 +574,105 @@ export function createAttendanceRepo(
       });
       if (count > 0) scheduleSyncWake();
       return count;
+    },
+
+    async materializeScheduledSessions(
+      upToDate: IsoDate,
+      calendar: AcademicCalendar,
+      courseIds?: ReadonlySet<number>,
+    ): Promise<number> {
+      const inserted = await db.transaction(
+        'rw',
+        [db.courses, db.patterns, db.sessions, db.syncState],
+        async () => {
+          const [allCourses, allPatterns, allSessions] = await Promise.all([
+            db.courses.toArray(),
+            db.patterns.toArray(),
+            db.sessions.toArray(),
+          ]);
+
+          const activeCourseIds = new Set(
+            allCourses
+              .filter(
+                (c) =>
+                  c.id !== undefined &&
+                  !c.archived &&
+                  (!courseIds || courseIds.has(c.id)),
+              )
+              .map((c) => c.id!),
+          );
+          if (activeCourseIds.size === 0) return 0;
+
+          const relevantPatterns = allPatterns.filter(
+            (p) => p.id !== undefined && activeCourseIds.has(p.courseId),
+          );
+          if (relevantPatterns.length === 0) return 0;
+
+          let earliestFrom: IsoDate | null = null;
+          for (const p of relevantPatterns) {
+            if (earliestFrom === null || compareIsoDate(p.effectiveFrom, earliestFrom) < 0) {
+              earliestFrom = p.effectiveFrom;
+            }
+          }
+          if (!earliestFrom) return 0;
+
+          const clampedTo = minIsoDate(upToDate, calendar.termEnd);
+          if (compareIsoDate(clampedTo, earliestFrom) < 0) return 0;
+
+          const patternModels = relevantPatterns.map(
+            (p) =>
+              new SessionPattern({
+                id: p.id!,
+                courseId: p.courseId,
+                dayOfWeek: p.dayOfWeek,
+                startHour: p.startHour,
+                units: p.units,
+                kind: p.kind,
+                room: p.room,
+                effectiveFrom: p.effectiveFrom,
+                effectiveTo: p.effectiveTo,
+              }),
+          );
+          const sessionModels = allSessions.map(toClassSession);
+
+          const drafts = SessionGenerator.draftsFor(
+            patternModels,
+            sessionModels,
+            earliestFrom,
+            clampedTo,
+            calendar,
+          );
+          if (drafts.length === 0) return 0;
+
+          const ts = await nextWriteMillisInTx();
+          const records: SessionRecord[] = drafts.map((draft) => {
+            const m = draft.toSession();
+            return {
+              cloudId: null,
+              courseId: m.courseId,
+              patternId: m.patternId,
+              date: m.date,
+              startHour: m.startHour,
+              unitsPlanned: m.unitsPlanned,
+              unitsMaskBits: m.unitsMask.clampedTo(m.unitsPlanned).bits,
+              status: m.status,
+              cancellationReason: m.cancellationReason,
+              kind: m.kind,
+              room: m.room,
+              note: m.note,
+              approvedAt: m.approvedAt,
+              lastEditedAt: m.lastEditedAt,
+              movedToSessionId: m.movedToSessionId,
+              movedFromSessionId: m.movedFromSessionId,
+              clientUpdatedAt: ts,
+            };
+          });
+          await db.sessions.bulkAdd(records);
+          return records.length;
+        },
+      );
+      if (inserted > 0) scheduleSyncWake();
+      return inserted;
     },
 
     toClassSession,

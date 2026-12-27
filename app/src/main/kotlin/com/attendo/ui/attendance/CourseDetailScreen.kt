@@ -516,7 +516,7 @@ private fun HistoryMonthHeader(month: HistoryMonth) {
                 "No classes held"
             } else {
                 "${month.tally.unitsAttended}/${month.tally.unitsHeld} · " +
-                    month.tally.percent.display(0)
+                    month.tally.percent.display()
             },
             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -577,7 +577,7 @@ private fun HistoryRowItem(
             modifier = Modifier.widthIn(min = 44.dp, max = 96.dp),
         )
         Text(
-            text = row.runningPercent.display(0),
+            text = row.runningPercent.display(),
             style = NumericStyle.copy(fontWeight = FontWeight.Medium),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.End,

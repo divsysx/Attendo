@@ -191,4 +191,62 @@ describe('Supabase client options & GitHub PKCE AuthStore', () => {
     // Non-private public timetable cache preserved
     expect(await db.timetableCache.count()).toBe(1);
   });
+
+  it('handles React StrictMode double callback cleanly after ?code is stripped without returning missing_pkce_code', async () => {
+    let currentUrl = 'https://attendo.pages.dev/auth/callback?code=pkce-strict-1&state=s1';
+    const replaceState = vi.fn((next: string) => {
+      currentUrl = `https://attendo.pages.dev${next}`;
+    });
+
+    let resolveExchange!: (val: {
+      data: { session: { user: { id: string; is_anonymous: boolean } } | null };
+      error: null;
+    }) => void;
+    const exchangePromise = new Promise<{
+      data: { session: { user: { id: string; is_anonymous: boolean } } | null };
+      error: null;
+    }>((resolve) => {
+      resolveExchange = resolve;
+    });
+
+    const exchangeCodeForSession = vi.fn().mockReturnValue(exchangePromise);
+    const mockClient: AuthSupabaseLike = {
+      auth: {
+        getSession: vi.fn().mockResolvedValue({ data: { session: null }, error: null }),
+        getUser: vi.fn().mockResolvedValue({ data: { user: null }, error: null }),
+        signInWithOAuth: vi.fn(),
+        exchangeCodeForSession,
+        signOut: vi.fn().mockResolvedValue({ error: null }),
+        onAuthStateChange: vi.fn().mockReturnValue({ data: { subscription: { unsubscribe: vi.fn() } } }),
+      },
+    };
+
+    const store = createAuthStore({
+      supabase: mockClient,
+      db,
+      origin: 'https://attendo.pages.dev',
+      replaceUrl: replaceState,
+    });
+
+    // Mount #1 calls handleAuthCallback with ?code=... which strips ?code synchronously
+    const p1 = store.handleAuthCallback(currentUrl);
+    expect(currentUrl).toBe('https://attendo.pages.dev/auth/callback');
+
+    // Mount #2 (StrictMode remount) calls handleAuthCallback with the already-stripped URL
+    const p2 = store.handleAuthCallback(currentUrl);
+    // Concurrent bootstrap() while callback is in flight must not clobber state to signed_out
+    const bootPromise = store.bootstrap();
+
+    resolveExchange({
+      data: { session: { user: { id: 'strict-user-1', is_anonymous: false } } },
+      error: null,
+    });
+
+    const [r1, r2, bootState] = await Promise.all([p1, p2, bootPromise]);
+    expect(r1).toEqual({ ok: true, userId: 'strict-user-1' });
+    expect(r2).toEqual({ ok: true, userId: 'strict-user-1' });
+    expect(bootState).toEqual({ status: 'authenticated', userId: 'strict-user-1' });
+    expect(exchangeCodeForSession).toHaveBeenCalledTimes(1);
+    store.dispose();
+  });
 });

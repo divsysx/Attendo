@@ -83,7 +83,7 @@ fun DayOfWeek.initial(): String = getDisplayName(TextStyle.NARROW, LOCALE)
  * A null [Percent] means nothing has been held yet, which is not 0% — the dash is the
  * whole point of this function existing.
  */
-fun Percent?.display(decimals: Int = 1): String = this?.let { "${it.format(decimals)}%" } ?: "—"
+fun Percent?.display(decimals: Int = 2): String = this?.let { "${it.format(decimals)}%" } ?: "—"
 
 /** "1 hour" / "3 hours" — attendance is counted in hours, so it is always spelt out. */
 fun hours(count: Int): String = "$count hour${if (count == 1) "" else "s"}"

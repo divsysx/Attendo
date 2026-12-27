@@ -2,30 +2,41 @@ import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AlertTriangle, Check } from 'lucide-react';
 import {
+  AcademicCalendar,
   Percent,
   RoomAvailability,
+  RoomBooking,
   SectionSeeder,
+  TimetableMigration,
   TimeGrid,
-  type DayOfWeek,
 } from '../../core';
 import { useApp } from '../AppContext';
 import { GroupedSurface } from '../components/Primitives';
 
-const SHORT_DAY: Record<DayOfWeek, string> = {
-  MONDAY: 'Mon',
-  TUESDAY: 'Tue',
-  WEDNESDAY: 'Wed',
-  THURSDAY: 'Thu',
-  FRIDAY: 'Fri',
-  SATURDAY: 'Sat',
-  SUNDAY: 'Sun',
+interface SelectionOverrides {
+  readonly defaultSelected: boolean;
+  readonly included: ReadonlySet<string>;
+  readonly excluded: ReadonlySet<string>;
+}
+
+const DEFAULT_SELECTION: SelectionOverrides = {
+  defaultSelected: true,
+  included: new Set(),
+  excluded: new Set(),
 };
+
+function isCodeSelected(code: string, sel: SelectionOverrides): boolean {
+  if (sel.defaultSelected) return !sel.excluded.has(code);
+  return sel.included.has(code);
+}
 
 export function SeedPage() {
   const {
+    today,
     effectiveTimetable,
     activeSemester,
     courseModels,
+    patternModels,
     settings,
     services,
     reload,
@@ -46,7 +57,7 @@ export function SeedPage() {
     selectedSection && sections.includes(selectedSection) ? selectedSection : (sections[0] ?? '');
 
   const [batch, setBatch] = useState<string | null>(settings.batch ?? null);
-  const [excludedCodes, setExcludedCodes] = useState<ReadonlySet<string>>(() => new Set());
+  const [selection, setSelection] = useState<SelectionOverrides>(DEFAULT_SELECTION);
   const [creating, setCreating] = useState(false);
 
   const existingCodes = useMemo(
@@ -59,6 +70,7 @@ export function SeedPage() {
 
   const plan = useMemo(() => {
     if (!effectiveTimetable || !effectiveSection) return null;
+    const cutovers = effectiveTimetable.migrations;
     return SectionSeeder.plan(
       effectiveTimetable.bookings,
       effectiveSection,
@@ -66,7 +78,7 @@ export function SeedPage() {
       batch,
       effectiveTimetable.subjects,
       Percent.ofBasisPoints(settings.defaultTargetBp),
-      () => termStart,
+      (code) => TimetableMigration.effectiveFromFor(code, termStart, cutovers),
       effectiveTimetable.stemExceptions,
     );
   }, [effectiveTimetable, effectiveSection, termStart, batch, settings.defaultTargetBp]);
@@ -77,13 +89,43 @@ export function SeedPage() {
   }, [plan, existingCodes]);
 
   const selectedProposals = useMemo(() => {
-    return selectableProposals.filter((p) => !excludedCodes.has(p.course.code));
-  }, [selectableProposals, excludedCodes]);
+    return selectableProposals.filter((p) => isCodeSelected(p.course.code, selection));
+  }, [selectableProposals, selection]);
 
-  // Live selection-aware range-merged clashes
+  const existingBookings = useMemo<Array<[string, RoomBooking]>>(() => {
+    if (!effectiveTimetable || courseModels.length === 0) return [];
+    const courseById = new Map(courseModels.map((c) => [c.id, c]));
+    const out: Array<[string, RoomBooking]> = [];
+    for (const pat of patternModels) {
+      if (!pat.isOpenEnded) continue;
+      const course = courseById.get(pat.courseId);
+      if (!course || course.archived) continue;
+      if (!TimeGrid.fits(pat.startHour, pat.units)) continue;
+      const base = SectionSeeder.baseCode(
+        course.code,
+        effectiveTimetable.subjects,
+        effectiveTimetable.stemExceptions,
+      );
+      out.push([
+        base,
+        new RoomBooking({
+          dayOfWeek: pat.dayOfWeek,
+          startHour: pat.startHour,
+          units: pat.units,
+          room: pat.room && pat.room.trim().length > 0 ? pat.room : null,
+          subject: course.code,
+          section: effectiveSection || 'TRACKED',
+          kind: pat.kind,
+        }),
+      ]);
+    }
+    return out;
+  }, [courseModels, effectiveSection, effectiveTimetable, patternModels]);
+
+  // Live selection-aware range-merged clashes (including clashes against existing open-ended courses)
   const liveClashes = useMemo(
-    () => SectionSeeder.clashesFor(selectedProposals),
-    [selectedProposals],
+    () => SectionSeeder.clashesFor(selectedProposals, existingBookings),
+    [selectedProposals, existingBookings],
   );
 
   const selectedUnitsPerWeek = useMemo(
@@ -91,17 +133,24 @@ export function SeedPage() {
     [selectedProposals],
   );
 
+  // Suppress top batch banner once user picks a primary batch (Android SeedScreen parity).
   const needsBatchCheck = useMemo(() => {
     if (!plan) return false;
-    return plan.needsBatchChoice || selectedProposals.some((p) => p.needsBatchCheck);
-  }, [plan, selectedProposals]);
+    return plan.needsBatchChoice;
+  }, [plan]);
 
   function toggleProposal(code: string) {
-    setExcludedCodes((prev) => {
-      const next = new Set(prev);
-      if (next.has(code)) next.delete(code);
-      else next.add(code);
-      return next;
+    setSelection((prev) => {
+      if (prev.defaultSelected) {
+        const nextExcluded = new Set(prev.excluded);
+        if (nextExcluded.has(code)) nextExcluded.delete(code);
+        else nextExcluded.add(code);
+        return { defaultSelected: true, included: new Set(), excluded: nextExcluded };
+      }
+      const nextIncluded = new Set(prev.included);
+      if (nextIncluded.has(code)) nextIncluded.delete(code);
+      else nextIncluded.add(code);
+      return { defaultSelected: false, included: nextIncluded, excluded: new Set() };
     });
   }
 
@@ -110,16 +159,19 @@ export function SeedPage() {
     setCreating(true);
     try {
       let semesterId = activeSemester?.id ?? null;
+      const hint = effectiveTimetable.termHint;
+      const seedTermStart = activeSemester?.startDate ?? hint?.startDate ?? settings.termStart;
+      const seedTermEnd = activeSemester?.endDate ?? hint?.endDate ?? settings.termEnd;
       if (semesterId === null) {
-        const hint = effectiveTimetable.termHint;
         semesterId = await services.repo.promoteOrCreateSemester({
           year: hint?.year ?? 2026,
           type: hint?.type ?? 'EVEN',
-          startDate: hint?.startDate ?? settings.termStart,
-          endDate: hint?.endDate ?? settings.termEnd,
+          startDate: seedTermStart,
+          endDate: seedTermEnd,
         });
       }
 
+      const createdCourseIds = new Set<number>();
       for (const proposal of selectedProposals) {
         const courseId = await services.repo.createCourse({
           semesterId,
@@ -128,6 +180,7 @@ export function SeedPage() {
           targetBasisPoints: proposal.course.targetPercent.basisPoints,
           colorArgb: proposal.course.colorArgb,
         });
+        createdCourseIds.add(courseId);
         for (const pattern of proposal.patterns) {
           await services.repo.createPattern({
             courseId,
@@ -144,8 +197,20 @@ export function SeedPage() {
       await updateSettings({
         section: effectiveSection,
         batch,
+        termStart: seedTermStart,
+        termEnd: seedTermEnd,
         activeSemesterId: semesterId,
+        appliedTimetableSequence: effectiveTimetable.sequence,
       });
+
+      const seedCalendar = new AcademicCalendar({
+        termStart: seedTermStart,
+        termEnd: seedTermEnd,
+        holidays: new Set(settings.holidays),
+        workingSaturdays: new Set(settings.workingSaturdays),
+      });
+      await services.repo.materializeScheduledSessions(today, seedCalendar, createdCourseIds);
+
       await reload();
       showToast(`Created ${selectedProposals.length} courses`);
       navigate('/', { replace: true });
@@ -190,7 +255,7 @@ export function SeedPage() {
             onChange={(e) => {
               setSelectedSection(e.target.value);
               setBatch(null);
-              setExcludedCodes(new Set());
+              setSelection(DEFAULT_SELECTION);
             }}
             className="mt-1.5 w-full max-w-xs rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--ink-primary)]"
           >
@@ -264,14 +329,7 @@ export function SeedPage() {
                 key={`${clash.dayOfWeek}-${clash.startHour}-${idx}`}
                 className="flex items-start justify-between gap-3 px-4 py-3 text-xs"
               >
-                <div>
-                  <p className="font-semibold text-[var(--band-absent-text)]">
-                    {SHORT_DAY[clash.dayOfWeek]} · {TimeGrid.rangeLabel(clash.startHour, clash.units)}
-                  </p>
-                  <p className="mt-0.5 text-[var(--ink-muted)]">
-                    {clash.subjects.join(' vs ')}
-                  </p>
-                </div>
+                <p className="font-medium text-[var(--band-absent-text)]">{clash.label}</p>
                 <span className="tabular-nums shrink-0 text-[var(--ink-muted)]">
                   {clash.units}h overlap
                 </span>
@@ -289,7 +347,7 @@ export function SeedPage() {
             <div className="flex items-center gap-2 text-xs">
               <button
                 type="button"
-                onClick={() => setExcludedCodes(new Set())}
+                onClick={() => setSelection(DEFAULT_SELECTION)}
                 className="font-medium text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
               >
                 All
@@ -298,7 +356,11 @@ export function SeedPage() {
               <button
                 type="button"
                 onClick={() =>
-                  setExcludedCodes(new Set(selectableProposals.map((p) => p.course.code)))
+                  setSelection({
+                    defaultSelected: false,
+                    included: new Set(),
+                    excluded: new Set(),
+                  })
                 }
                 className="font-medium text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
               >
@@ -311,7 +373,7 @@ export function SeedPage() {
         <ul className="divide-y divide-[var(--border-hairline)]">
           {(plan?.proposals ?? []).map((proposal) => {
             const alreadyTracked = existingCodes.has(proposal.course.code.trim().toLowerCase());
-            const checked = !alreadyTracked && !excludedCodes.has(proposal.course.code);
+            const checked = !alreadyTracked && isCodeSelected(proposal.course.code, selection);
             return (
               <li key={proposal.course.code}>
                 <label
@@ -341,7 +403,7 @@ export function SeedPage() {
                       className="sr-only"
                     />
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <p className="truncate text-sm font-medium text-[var(--ink-primary)]">
                           {proposal.course.code} · {proposal.course.name}
                         </p>
@@ -354,6 +416,11 @@ export function SeedPage() {
                       <p className="truncate text-xs text-[var(--ink-muted)]">
                         {proposal.scheduleLabel}
                       </p>
+                      {batch !== null && proposal.needsBatchCheck && proposal.batches.length > 0 && (
+                        <p className="mt-0.5 text-[11px] font-medium text-[var(--band-partial-text)]">
+                          {proposal.batches.join(' / ')} · Check your batch
+                        </p>
+                      )}
                     </div>
                   </div>
                   <span className="tabular-nums shrink-0 text-xs text-[var(--ink-muted)]">

@@ -333,7 +333,7 @@ private class PdfPageWriter(private val document: PdfDocument) : AutoCloseable {
     private fun Paint.lineHeight(): Float = descent() - ascent()
 
     /** "75%", or an em dash when nothing has been held — the same convention as the dashboard. */
-    private fun Percent?.displayPercent(): String = this?.let { "${it.format()}%" } ?: "—"
+    private fun Percent?.displayPercent(): String = this?.let { "${it.format(2)}%" } ?: "—"
 
     private companion object {
         // Colours. Black ink for text, gray for labels and rules, green/red for the target signal.

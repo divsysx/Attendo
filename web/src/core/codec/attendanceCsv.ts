@@ -82,7 +82,7 @@ export const AttendanceCsv = {
         session.slotLabel,
         String(session.unitsPlanned),
         session.status === 'HELD' ? String(session.unitsAttended) : '',
-        session.sessionPercent?.format() ?? '',
+        session.sessionPercent?.format(2) ?? '',
         session.status.toLowerCase(),
         session.cancellationReason ? session.cancellationReason.toLowerCase() : '',
         session.origin.toLowerCase(),

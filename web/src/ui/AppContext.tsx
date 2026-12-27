@@ -5,6 +5,8 @@ import {
   AttendanceStart,
   AttendanceWindow,
   ClassSession,
+  CommunityObservationStatus,
+  CommunityPollStatus,
   Course,
   Percent,
   Semester,
@@ -119,11 +121,19 @@ export interface AppContextValue {
   readonly pendingChanges: number;
   readonly lastSyncedAtMs: number | null;
   readonly cloudClearedPaused: boolean;
+  readonly hasSafetySnapshot: boolean;
   readonly syncNow: () => Promise<void>;
   readonly deleteCloudAttendanceData: () => Promise<{ ok: boolean; reason?: string }>;
   readonly resumeSyncAfterCloudClear: () => Promise<void>;
   readonly clearAllLocalData: () => Promise<void>;
-  readonly checkTimetableUpdate: () => Promise<{ updated: boolean; revision: string | null }>;
+  readonly undoLastRestore: () => Promise<boolean>;
+  readonly latestAvailableTimetable: TimetableBundle | null;
+  readonly checkTimetableUpdate: () => Promise<{
+    updated: boolean;
+    revision: string | null;
+    rolloverTriggered: boolean;
+    migrationApplied: boolean;
+  }>;
   readonly otaNotice: OtaNoticeState | null;
   readonly dismissOtaNotice: () => Promise<void>;
   readonly pendingRollover: RolloverDecision | null;
@@ -149,6 +159,8 @@ export interface AppContextValue {
   // Data operations
   readonly reload: () => Promise<void>;
   readonly refreshCommunity: () => Promise<void>;
+  readonly removeCommunityObservation: (id: string) => void;
+  readonly removeCommunityPoll: (id: string) => void;
   readonly cancelOutboxItem: (id: string) => Promise<void>;
   readonly updateSettings: (patch: Partial<SettingsRecord>) => Promise<void>;
   readonly updateCourse: (
@@ -168,6 +180,11 @@ export interface AppContextValue {
     effectiveFrom: IsoDate;
   }) => Promise<number>;
   readonly ensureSessionsForDate: (date: IsoDate) => Promise<void>;
+  readonly materializeSessionsUpTo: (
+    upToDate?: IsoDate,
+    calendarOverride?: AcademicCalendar,
+    courseIds?: ReadonlySet<number>,
+  ) => Promise<number>;
   readonly triggerPrintSemesterRecord: () => Promise<void>;
   readonly exportSemesterRecordPdf: () => Promise<void>;
 }
@@ -220,7 +237,18 @@ export function createDefaultAppServices(): AppServices {
     },
   });
 
-  const supabase = createSupabaseFromEnv();
+  // Test/preview Supabase auth shim: allow E2E tests running against `vite preview` to inject a
+  // mock auth client on localhost/127.0.0.1 via window hook without ever weakening production auth
+  // or making unauthenticated network requests to live Supabase during E2E runs.
+  const isLocalhost =
+    typeof window !== 'undefined' &&
+    (window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost');
+  const e2eSupabase =
+    isLocalhost && typeof window !== 'undefined'
+      ? (window as unknown as { __ATTENDO_E2E_SUPABASE__?: unknown }).__ATTENDO_E2E_SUPABASE__
+      : null;
+
+  const supabase = e2eSupabase ? null : createSupabaseFromEnv();
   if (supabase) {
     const syncTransport = createSupabaseSyncTransport(supabase);
     syncEngine = createSyncEngine({ db, transport: syncTransport });
@@ -232,16 +260,6 @@ export function createDefaultAppServices(): AppServices {
       realtime,
     });
   }
-
-  // Test/preview Supabase auth shim: allow E2E tests running against `vite preview` to inject a
-  // mock auth client on localhost/127.0.0.1 via window hook without ever weakening production auth.
-  const isLocalhost =
-    typeof window !== 'undefined' &&
-    (window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost');
-  const e2eSupabase =
-    isLocalhost && typeof window !== 'undefined'
-      ? (window as unknown as { __ATTENDO_E2E_SUPABASE__?: unknown }).__ATTENDO_E2E_SUPABASE__
-      : null;
 
   const authStore: AuthStore = createAuthStore({
     supabase:
@@ -358,6 +376,7 @@ export function AppProvider({
   const [pendingChanges, setPendingChanges] = useState(0);
   const [lastSyncedAtMs, setLastSyncedAtMs] = useState<number | null>(null);
   const [cloudClearedPaused, setCloudClearedPaused] = useState(false);
+  const [hasSafetySnapshot, setHasSafetySnapshot] = useState(false);
 
   const [otaNotice, setOtaNotice] = useState<OtaNoticeState | null>(null);
   const [pendingRollover, setPendingRollover] = useState<RolloverDecision | null>(
@@ -457,6 +476,7 @@ export function AppProvider({
       setPendingChanges(0);
       setLastSyncedAtMs(null);
       setCloudClearedPaused(false);
+      setHasSafetySnapshot(false);
       setLoadingData(false);
       return;
     }
@@ -470,6 +490,7 @@ export function AppProvider({
       syncRow,
       outboxRows,
       tombstoneCount,
+      safetyCount,
     ] = await Promise.all([
       services.db.semesters.toArray(),
       services.db.courses.toArray(),
@@ -479,6 +500,7 @@ export function AppProvider({
       services.db.syncState.get('singleton'),
       services.db.communityOutbox.toArray(),
       services.db.syncTombstones.count(),
+      services.db.safetySnapshot.count(),
     ]);
 
     setSemesters(semRows);
@@ -489,6 +511,7 @@ export function AppProvider({
     setOutbox(outboxRows);
     setLastSyncedAtMs(syncRow?.lastSyncedAtMs ?? null);
     setCloudClearedPaused(Boolean(syncRow?.cloudClearedPaused));
+    setHasSafetySnapshot(safetyCount > 0);
 
     // Compare millisecond timestamps against lastSyncedAtMs (NOT Postgres revision cursor!)
     const lastSyncMs = syncRow?.lastSyncedAtMs ?? 0;
@@ -506,16 +529,34 @@ export function AppProvider({
     if (!services.communityStore) return;
     try {
       const { observations: obs, polls: p } = await services.communityStore.refreshFeed();
-      setObservations(obs);
-      setPolls(p);
+      setObservations(
+        obs.filter(
+          (o) => o.status !== CommunityObservationStatus.WITHDRAWN && o.withdrawnAtMs == null,
+        ),
+      );
+      setPolls(
+        p.filter(
+          (poll) =>
+            poll.status !== CommunityPollStatus.WITHDRAWN && poll.withdrawnAtMs == null,
+        ),
+      );
       if (services.communityTransport) {
         const [mineR, mineP, rep] = await Promise.all([
           services.communityTransport.myPendingReports().catch(() => []),
           services.communityTransport.myPolls().catch(() => []),
           services.communityTransport.myReputation().catch(() => null),
         ]);
-        setMyReports(mineR);
-        setMyPolls(mineP);
+        setMyReports(
+          mineR.filter(
+            (o) => o.status !== CommunityObservationStatus.WITHDRAWN && o.withdrawnAtMs == null,
+          ),
+        );
+        setMyPolls(
+          mineP.filter(
+            (poll) =>
+              poll.status !== CommunityPollStatus.WITHDRAWN && poll.withdrawnAtMs == null,
+          ),
+        );
         setReputation(rep);
       }
       const outboxRows = await services.db.communityOutbox.toArray();
@@ -524,6 +565,16 @@ export function AppProvider({
       // Keep cached state when offline
     }
   }, [services.communityStore, services.communityTransport, services.db]);
+
+  const removeCommunityObservation = useCallback((id: string) => {
+    setObservations((prev) => prev.filter((o) => o.id !== id));
+    setMyReports((prev) => prev.filter((o) => o.id !== id));
+  }, []);
+
+  const removeCommunityPoll = useCallback((id: string) => {
+    setPolls((prev) => prev.filter((p) => p.id !== id));
+    setMyPolls((prev) => prev.filter((p) => p.id !== id));
+  }, []);
 
   const syncNow = useCallback(async () => {
     if (!services.syncEngine || !auth.userId) return;
@@ -548,6 +599,85 @@ export function AppProvider({
   const syncNowRef = useRef(syncNow);
   syncNowRef.current = syncNow;
 
+  const wakeSync = useCallback(() => {
+    const uid = services.authStore.getState().userId;
+    if (uid && services.syncEngine) {
+      void services.syncEngine.sync(uid);
+    }
+  }, [services]);
+
+  const evaluateTimetableTransitions = useCallback(
+    async (
+      bundle: TimetableBundle | null,
+      options?: { readonly allowRolloverOverride?: boolean },
+    ): Promise<{ rolloverTriggered: boolean; migrationApplied: boolean }> => {
+      if (!bundle) {
+        return { rolloverTriggered: false, migrationApplied: false };
+      }
+      let rolloverTriggered = false;
+      let migrationApplied = false;
+
+      const [semRows, settingsRow] = await Promise.all([
+        services.db.semesters.toArray(),
+        services.db.settings.get('singleton'),
+      ]);
+      const activeSem =
+        semRows.find((s) => s.id === settingsRow?.activeSemesterId && !s.archived) ??
+        semRows.find((s) => !s.archived) ??
+        null;
+
+      let rolloverDecision: RolloverDecision | null = null;
+      if (activeSem && (options?.allowRolloverOverride || !initialRolloverDecision)) {
+        const semModel = new Semester({
+          id: activeSem.id ?? 0,
+          year: activeSem.year,
+          type: activeSem.type,
+          startDate: activeSem.startDate,
+          endDate: activeSem.endDate,
+          archived: activeSem.archived,
+        });
+        rolloverDecision = await services.timetableStore.evaluateRollover(semModel);
+        if (rolloverDecision && rolloverDecision.kind === 'RolloverRequired') {
+          rolloverTriggered = true;
+          setPendingRollover(rolloverDecision);
+          setRolloverDeferred(false);
+        }
+      }
+
+      if (!rolloverTriggered && settingsRow?.section) {
+        const uid = services.authStore.getState().userId;
+        const mig = await services.timetableStore.applyMigrationsIfNeeded({
+          section: settingsRow.section,
+          batch: settingsRow.batch,
+          pullBeforeMigration:
+            uid && services.syncEngine
+              ? async () => {
+                  await services.syncEngine?.syncNow(uid);
+                }
+              : undefined,
+        });
+        if (mig.appliedPlansCount > 0 && mig.summary) {
+          migrationApplied = true;
+          const key = `mig-${mig.appliedToSequence}`;
+          const dismissed = await services.timetableStore.isMigrationNoticeDismissed(key);
+          if (!dismissed) {
+            setOtaNotice({ key, summary: mig.summary });
+          }
+          await reload();
+          wakeSync();
+        }
+      }
+
+      return { rolloverTriggered, migrationApplied };
+    },
+    [initialRolloverDecision, reload, services, wakeSync],
+  );
+
+  const evaluateTimetableTransitionsRef = useRef(evaluateTimetableTransitions);
+  evaluateTimetableTransitionsRef.current = evaluateTimetableTransitions;
+  const refreshCommunityRef = useRef(refreshCommunity);
+  refreshCommunityRef.current = refreshCommunity;
+
   // Bootstrap auth, data, timetable, and background sync listeners ONCE (never re-run on syncNow change)
   useEffect(() => {
     const unsub = services.authStore.subscribe((next) => {
@@ -559,53 +689,27 @@ export function AppProvider({
     const unsubDidSync = services.syncEngine?.onDidSync(() => {
       void reload();
     });
+    const unsubCommunity = services.communityStore?.subscribe(() => {
+      void refreshCommunityRef.current();
+    });
     const detachTriggers = services.syncEngine?.attachBrowserTriggers(
       () => services.authStore.getState().userId,
     );
 
     void (async () => {
       await services.authStore.bootstrap();
-      const loaded = await services.timetableStore.load();
+      let loaded = await services.timetableStore.load();
       setTimetable(loaded);
       await reload();
 
-      // Check OTA migrations & rollover if authenticated
-      const semRows = await services.db.semesters.toArray();
-      const settingsRow = await services.db.settings.get('singleton');
-      const activeSem =
-        semRows.find((s) => s.id === settingsRow?.activeSemesterId && !s.archived) ??
-        semRows.find((s) => !s.archived) ??
-        null;
-
-      if (activeSem && !initialRolloverDecision) {
-        const semModel = new Semester({
-          id: activeSem.id ?? 0,
-          year: activeSem.year,
-          type: activeSem.type,
-          startDate: activeSem.startDate,
-          endDate: activeSem.endDate,
-          archived: activeSem.archived,
-        });
-        const decision = await services.timetableStore.evaluateRollover(semModel);
-        if (decision && decision.kind === 'RolloverRequired') {
-          setPendingRollover(decision);
-        }
+      // Background rate-limited OTA refresh (6h) if due
+      const refreshed = await services.timetableStore.refreshIfDue(false);
+      if (refreshed.kind === 'updated') {
+        loaded = refreshed.bundle;
+        setTimetable(loaded);
       }
 
-      if (settingsRow?.section) {
-        const mig = await services.timetableStore.applyMigrationsIfNeeded({
-          section: settingsRow.section,
-          batch: settingsRow.batch,
-        });
-        if (mig.appliedPlansCount > 0 && mig.summary) {
-          const key = `mig-${mig.appliedToSequence}`;
-          const dismissed = await services.timetableStore.isMigrationNoticeDismissed(key);
-          if (!dismissed) {
-            setOtaNotice({ key, summary: mig.summary });
-          }
-          await reload();
-        }
-      }
+      await evaluateTimetableTransitionsRef.current(loaded);
     })();
 
     const handleOnline = () => {
@@ -626,13 +730,14 @@ export function AppProvider({
     return () => {
       unsub();
       unsubDidSync?.();
+      unsubCommunity?.();
       detachTriggers?.();
       if (typeof window !== 'undefined') {
         window.removeEventListener('online', handleOnline);
         window.removeEventListener('offline', handleOffline);
       }
     };
-  }, [initialRolloverDecision, reload, services]);
+  }, [reload, services]);
 
   // Derived domain models
   const activeSemester = useMemo(() => {
@@ -830,21 +935,16 @@ export function AppProvider({
       activeSemesterId: newSemId,
       termStart: nextSem.startDate,
       termEnd: nextSem.endDate,
+      appliedTimetableSequence: timetable?.sequence ?? existingSettings.appliedTimetableSequence ?? null,
       clientUpdatedAt: await services.repo.nextWriteMillis(),
     });
 
     setPendingRollover(null);
     setRolloverDeferred(false);
     await reload();
+    wakeSync();
     showToast(`Started ${nextSem.type} ${nextSem.year}`);
-  }, [activeSemester, pendingRollover, reload, services, showToast]);
-
-  const wakeSync = useCallback(() => {
-    const uid = services.authStore.getState().userId;
-    if (uid && services.syncEngine) {
-      void services.syncEngine.sync(uid);
-    }
-  }, [services]);
+  }, [activeSemester, pendingRollover, reload, services, showToast, timetable?.sequence, wakeSync]);
 
   const updateSettings = useCallback(
     async (patch: Partial<SettingsRecord>) => {
@@ -1028,6 +1128,26 @@ export function AppProvider({
     [calendar, patternModels, reload, services, sessionModels, wakeSync],
   );
 
+  const materializeSessionsUpTo = useCallback(
+    async (
+      upToDate?: IsoDate,
+      calendarOverride?: AcademicCalendar,
+      courseIds?: ReadonlySet<number>,
+    ): Promise<number> => {
+      const inserted = await services.repo.materializeScheduledSessions(
+        upToDate ?? today,
+        calendarOverride ?? calendar,
+        courseIds,
+      );
+      if (inserted > 0) {
+        await reload();
+        wakeSync();
+      }
+      return inserted;
+    },
+    [calendar, reload, services.repo, today, wakeSync],
+  );
+
   const cancelOutboxItem = useCallback(
     async (id: string) => {
       await services.db.communityOutbox.delete(id);
@@ -1090,15 +1210,46 @@ export function AppProvider({
     showToast('All local Attendo data cleared');
   }, [reload, services, showToast]);
 
+  const undoLastRestore = useCallback(async (): Promise<boolean> => {
+    const uid = services.authStore.getState().userId ?? undefined;
+    const ok = await services.backupService.undoLastRestore(uid, {
+      ownerUserId: uid,
+      beforeReplace: async () => {
+        await services.syncEngine?.stopAndDrain();
+      },
+      afterReplace: () => {
+        services.syncEngine?.resume();
+      },
+    });
+    if (ok) {
+      await reload();
+      wakeSync();
+    }
+    return ok;
+  }, [reload, services, wakeSync]);
+
   const checkTimetableUpdate = useCallback(async () => {
-    const prevSeq = timetable?.sequence ?? 0;
-    const loaded = await services.timetableStore.load();
-    setTimetable(loaded);
+    const prevSeq = timetable?.sequence ?? services.timetableStore.getCurrent()?.sequence ?? 0;
+    const refreshRes = await services.timetableStore.refreshIfDue(true);
+    const latest =
+      refreshRes.kind === 'updated'
+        ? refreshRes.bundle
+        : (services.timetableStore.getCurrent() ?? (await services.timetableStore.load()));
+    setTimetable(latest);
+
+    const { rolloverTriggered, migrationApplied } = await evaluateTimetableTransitions(latest, {
+      allowRolloverOverride: true,
+    });
+
     return {
-      updated: Boolean(loaded && loaded.sequence > prevSeq),
-      revision: loaded?.revision ?? null,
+      updated: Boolean(
+        refreshRes.kind === 'updated' || (latest && latest.sequence > prevSeq),
+      ),
+      revision: latest?.revision ?? null,
+      rolloverTriggered,
+      migrationApplied,
     };
-  }, [services.timetableStore, timetable?.sequence]);
+  }, [evaluateTimetableTransitions, services.timetableStore, timetable?.sequence]);
 
   const exportSemesterRecordPdf = useCallback(async () => {
     const sem =
@@ -1155,6 +1306,7 @@ export function AppProvider({
     effectiveTermEnd,
     isPostTerm,
     timetable,
+    latestAvailableTimetable: timetable,
     effectiveTimetable,
     observations,
     polls,
@@ -1166,10 +1318,12 @@ export function AppProvider({
     pendingChanges,
     lastSyncedAtMs,
     cloudClearedPaused,
+    hasSafetySnapshot,
     syncNow,
     deleteCloudAttendanceData,
     resumeSyncAfterCloudClear,
     clearAllLocalData,
+    undoLastRestore,
     checkTimetableUpdate,
     otaNotice,
     dismissOtaNotice,
@@ -1192,6 +1346,8 @@ export function AppProvider({
     setShortcutsOpen,
     reload,
     refreshCommunity,
+    removeCommunityObservation,
+    removeCommunityPoll,
     cancelOutboxItem,
     updateSettings,
     updateCourse,
@@ -1200,6 +1356,7 @@ export function AppProvider({
     retirePattern,
     addPattern,
     ensureSessionsForDate,
+    materializeSessionsUpTo,
     triggerPrintSemesterRecord,
     exportSemesterRecordPdf,
   };

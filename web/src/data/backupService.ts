@@ -43,10 +43,16 @@ export interface ExportCsvScope {
   readonly window?: AttendanceWindow;
 }
 
+export interface UndoRestoreOptions {
+  readonly ownerUserId?: string;
+  readonly beforeReplace?: () => Promise<void>;
+  readonly afterReplace?: () => Promise<void> | void;
+}
+
 export interface BackupService {
   exportBackupJson(): Promise<string>;
   importBackupJson(rawJson: string, options?: ImportBackupOptions): Promise<ImportBackupResult>;
-  undoLastRestore(ownerUserId?: string): Promise<boolean>;
+  undoLastRestore(ownerUserId?: string, options?: UndoRestoreOptions): Promise<boolean>;
   exportCsv(scope?: ExportCsvScope): Promise<string>;
 }
 
@@ -418,11 +424,13 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
     );
   }
 
+  async function exportBackupJson(): Promise<string> {
+    const snapshot = await buildSnapshotFromDb();
+    return BackupCodec.encode(snapshot, 'web-0.1.0', 1, formatIsoInstant(nowMs()));
+  }
+
   return {
-    async exportBackupJson(): Promise<string> {
-      const snapshot = await buildSnapshotFromDb();
-      return BackupCodec.encode(snapshot, 'web-0.1.0', 1, formatIsoInstant(nowMs()));
-    },
+    exportBackupJson,
 
     async importBackupJson(
       rawJson: string,
@@ -439,10 +447,14 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
 
       await importOpts.beforeReplace?.();
       try {
-        // Save SafetySnapshot for single-step undo before mutating DB (only if DB has data)
-        const existingCount = (await db.courses.count()) + (await db.sessions.count());
+        // Save SafetySnapshot for single-step undo before mutating DB whenever local DB has data
+        const existingCount =
+          (await db.semesters.count()) +
+          (await db.courses.count()) +
+          (await db.patterns.count()) +
+          (await db.sessions.count());
         if (existingCount > 0) {
-          const preRestoreJson = await this.exportBackupJson();
+          const preRestoreJson = await exportBackupJson();
           await db.safetySnapshot.put({
             id: 'latest',
             payloadJson: preRestoreJson,
@@ -470,20 +482,28 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
       };
     },
 
-    async undoLastRestore(ownerUserId?: string): Promise<boolean> {
+    async undoLastRestore(
+      ownerUserId?: string,
+      undoOpts: UndoRestoreOptions = {},
+    ): Promise<boolean> {
       const saved = await db.safetySnapshot.get('latest');
       if (!saved) return false;
       const decoded = await BackupCodec.decode(saved.payloadJson);
       if (!decoded.ok) return false;
 
-      const syncState = await db.syncState.get('singleton');
-      const ts = Math.max(nowMs(), (syncState?.lastWriteMillis ?? 0) + 1);
-      await replaceDbWithSnapshot(
-        decoded.backup.snapshot,
-        ts,
-        ownerUserId ?? syncState?.ownerUserId ?? '',
-      );
-      await db.safetySnapshot.delete('latest');
+      await undoOpts.beforeReplace?.();
+      try {
+        const syncState = await db.syncState.get('singleton');
+        const ts = Math.max(nowMs(), (syncState?.lastWriteMillis ?? 0) + 1);
+        await replaceDbWithSnapshot(
+          decoded.backup.snapshot,
+          ts,
+          undoOpts.ownerUserId ?? ownerUserId ?? syncState?.ownerUserId ?? '',
+        );
+        await db.safetySnapshot.delete('latest');
+      } finally {
+        await undoOpts.afterReplace?.();
+      }
       options.onSyncWake?.();
       return true;
     },

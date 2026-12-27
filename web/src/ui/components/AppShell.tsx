@@ -428,6 +428,7 @@ function RolloverGateOverlay() {
 function RemovedAccountNotice() {
   const { auth, today, services, showToast } = useApp();
   const navigate = useNavigate();
+  const [clearing, setClearing] = useState(false);
 
   if (auth.status !== 'account_gone') return null;
 
@@ -440,11 +441,11 @@ function RemovedAccountNotice() {
     >
       <div className="w-full max-w-md rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 shadow-2xl">
         <h2 className="text-lg font-semibold text-[var(--ink-primary)]">
-          This account is no longer active
+          Your previous account was removed
         </h2>
         <p className="mt-2 text-sm leading-relaxed text-[var(--ink-muted)]">
-          Your cloud account was removed or revoked. Sync has been stopped. You can export a local
-          backup before clearing this browser and signing in again.
+          Sync has been stopped. Export a backup of any local data on this browser, or clear it
+          before signing in again.
         </p>
         <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:justify-end">
           <button
@@ -464,13 +465,19 @@ function RemovedAccountNotice() {
           </button>
           <button
             type="button"
+            disabled={clearing}
             onClick={async () => {
-              await services.authStore.signOut();
-              navigate('/login', { replace: true });
+              setClearing(true);
+              try {
+                await services.authStore.signOut();
+                navigate('/login', { replace: true });
+              } finally {
+                setClearing(false);
+              }
             }}
-            className="min-h-[44px] rounded-lg bg-[var(--accent-primary)] px-4 text-sm font-semibold text-[var(--accent-on-primary)]"
+            className="min-h-[44px] rounded-lg bg-[var(--accent-primary)] px-4 text-sm font-semibold text-[var(--accent-on-primary)] disabled:opacity-60"
           >
-            Sign in again
+            {clearing ? 'Clearing…' : 'Clear browser data'}
           </button>
         </div>
       </div>

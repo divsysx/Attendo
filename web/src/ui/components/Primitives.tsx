@@ -28,11 +28,13 @@ import { useApp } from '../AppContext';
 export function GroupedSurface({
   children,
   className = '',
+  bodyClassName,
   title,
   action,
 }: {
   children: React.ReactNode;
   className?: string;
+  bodyClassName?: string;
   title?: string;
   action?: React.ReactNode;
 }) {
@@ -50,7 +52,7 @@ export function GroupedSurface({
           {action}
         </div>
       )}
-      {children}
+      {bodyClassName ? <div className={bodyClassName}>{children}</div> : children}
     </section>
   );
 }
@@ -742,7 +744,7 @@ export function MonthCalendar({
           <p className="text-sm font-semibold text-[var(--ink-primary)]">{monthLabel}</p>
           <p className="tabular-nums text-xs text-[var(--ink-muted)]">
             {monthlyTally.unitsHeld > 0 && monthlyPct
-              ? `${monthlyTally.unitsAttended}/${monthlyTally.unitsHeld}h (${monthlyPct.format(1)}%)`
+              ? `${monthlyTally.unitsAttended}/${monthlyTally.unitsHeld}h (${monthlyPct.format(2)}%)`
               : 'No counted hours this month'}
           </p>
         </div>

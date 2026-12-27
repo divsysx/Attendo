@@ -9,6 +9,7 @@ export function LoginPage() {
   const { services, auth, today, showToast } = useApp();
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -18,35 +19,27 @@ export function LoginPage() {
   }, [auth.status, navigate]);
 
   return (
-    <main className="pt-safe pb-safe flex min-h-dvh-safe items-center justify-center bg-[var(--bg-canvas)] p-4">
-      <div className="w-full max-w-md rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-7">
-        <div className="flex items-center gap-3">
-          <AttendoMark size={44} />
-          <div>
-            <h1 className="text-2xl font-semibold tracking-tight text-[var(--ink-primary)]">
-              Attendo
-            </h1>
-            <p className="text-xs text-[var(--ink-muted)]">Attendance, synced across devices</p>
-          </div>
-        </div>
+    <main className="pt-safe pb-safe flex min-h-dvh-safe items-center justify-center bg-[var(--bg-canvas)] px-4 py-10">
+      <div className="flex w-full max-w-sm flex-col items-center rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-8 py-12 text-center">
+        <AttendoMark size={48} />
 
-        <p className="mt-4 text-sm leading-relaxed text-[var(--ink-muted)]">
-          Sign in with GitHub to sync your attendance across Android and Web.
-        </p>
+        <h1 className="mt-5 text-2xl font-semibold tracking-tight text-[var(--ink-primary)]">
+          Attendo
+        </h1>
 
-        {auth.status === 'account_gone' && (
+        {auth.status === 'account_gone' ? (
           <div
             role="alert"
-            className="mt-4 space-y-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5 text-xs"
+            className="mt-8 w-full space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-4 text-left text-xs"
           >
             <p className="font-semibold text-[var(--ink-primary)]">
               Your previous account was removed
             </p>
-            <p className="text-[var(--ink-muted)]">
+            <p className="leading-relaxed text-[var(--ink-muted)]">
               Export a backup of any local data on this browser, or clear it before signing in
               again.
             </p>
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-col gap-2 pt-1">
               <button
                 type="button"
                 onClick={async () => {
@@ -58,54 +51,57 @@ export function LoginPage() {
                   );
                   showToast('Backup exported');
                 }}
-                className="min-h-[36px] rounded-lg border border-[var(--border-hairline)] px-3 text-xs font-medium text-[var(--ink-primary)]"
+                className="min-h-[40px] w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-surface-interactive)]"
               >
                 Export backup (JSON)
               </button>
               <button
                 type="button"
+                disabled={clearing}
                 onClick={async () => {
-                  await services.authStore.signOut();
+                  setClearing(true);
+                  try {
+                    await services.authStore.signOut();
+                  } finally {
+                    setClearing(false);
+                  }
                 }}
-                className="min-h-[36px] rounded-lg bg-[var(--accent-primary)] px-3 text-xs font-semibold text-[var(--accent-on-primary)]"
+                className="min-h-[40px] w-full rounded-lg bg-[var(--accent-primary)] px-3 text-xs font-semibold text-[var(--accent-on-primary)] disabled:opacity-60"
               >
-                Clear browser data
+                {clearing ? 'Clearing…' : 'Clear browser data'}
               </button>
             </div>
           </div>
+        ) : (
+          <>
+            {error && (
+              <p
+                role="alert"
+                className="mt-6 w-full rounded-lg bg-[var(--error-container)] px-3 py-2 text-xs text-[var(--error-on-container)]"
+              >
+                {error}
+              </p>
+            )}
+
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                setError(null);
+                const res = await services.authStore.signInWithGitHub();
+                if (!res.ok) {
+                  setError(res.error ?? 'Could not start GitHub sign-in.');
+                  setBusy(false);
+                }
+              }}
+              className="mt-8 flex min-h-[48px] w-full items-center justify-center gap-2.5 rounded-xl bg-[var(--accent-primary)] px-4 text-sm font-semibold text-[var(--accent-on-primary)] disabled:opacity-60"
+            >
+              <KeyRound className="h-4 w-4" aria-hidden="true" />
+              <span>{busy ? 'Redirecting to GitHub…' : 'Sign in with GitHub'}</span>
+            </button>
+          </>
         )}
-
-        {error && (
-          <p
-            role="alert"
-            className="mt-4 rounded-lg bg-[var(--error-container)] px-3 py-2 text-xs text-[var(--error-on-container)]"
-          >
-            {error}
-          </p>
-        )}
-
-        <button
-          type="button"
-          disabled={busy}
-          onClick={async () => {
-            setBusy(true);
-            setError(null);
-            const res = await services.authStore.signInWithGitHub();
-            if (!res.ok) {
-              setError(res.error ?? 'Could not start GitHub sign-in.');
-              setBusy(false);
-            }
-          }}
-          className="mt-6 flex min-h-[48px] w-full items-center justify-center gap-2.5 rounded-xl bg-[var(--accent-primary)] px-4 text-sm font-semibold text-[var(--accent-on-primary)] disabled:opacity-60"
-        >
-          <KeyRound className="h-4 w-4" aria-hidden="true" />
-          <span>{busy ? 'Redirecting to GitHub…' : 'Sign in with GitHub'}</span>
-        </button>
-
-        <p className="mt-5 border-t border-[var(--border-hairline)] pt-4 text-xs leading-relaxed text-[var(--ink-muted)]">
-          GitHub is used only to identify your account. Your GitHub username, email, avatar, and
-          profile details are never stored or displayed.
-        </p>
       </div>
     </main>
   );
@@ -119,6 +115,8 @@ export function AuthCallbackPage() {
   useEffect(() => {
     if (auth.status === 'authenticated' || auth.status === 'owner_mismatch') {
       navigate('/', { replace: true });
+    } else if (auth.status === 'account_gone') {
+      navigate('/login', { replace: true });
     }
   }, [auth.status, navigate]);
 
@@ -130,17 +128,26 @@ export function AuthCallbackPage() {
       const res = await services.authStore.handleAuthCallback(currentUrl);
       if (!active) return;
       if (!res.ok) {
+        const latestStatus = services.authStore.getState().status;
+        if (latestStatus === 'authenticated' || latestStatus === 'owner_mismatch') {
+          navigate('/', { replace: true });
+          return;
+        }
+        if (latestStatus === 'account_gone') {
+          navigate('/login', { replace: true });
+          return;
+        }
         setError(res.reason);
       }
     })();
     return () => {
       active = false;
     };
-  }, [services.authStore]);
+  }, [navigate, services.authStore]);
 
   return (
     <main className="pt-safe pb-safe flex min-h-dvh-safe items-center justify-center bg-[var(--bg-canvas)] p-4">
-      <div className="w-full max-w-sm rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 text-center">
+      <div className="w-full max-w-sm rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-8 py-10 text-center">
         {error ? (
           <>
             <h1 className="text-base font-semibold text-[var(--ink-primary)]">Sign-in failed</h1>
@@ -148,19 +155,19 @@ export function AuthCallbackPage() {
             <button
               type="button"
               onClick={() => navigate('/login', { replace: true })}
-              className="mt-4 min-h-[44px] rounded-lg bg-[var(--accent-primary)] px-4 text-sm font-semibold text-[var(--accent-on-primary)]"
+              className="mt-5 min-h-[44px] rounded-lg bg-[var(--accent-primary)] px-4 text-sm font-semibold text-[var(--accent-on-primary)]"
             >
               Back to sign in
             </button>
           </>
         ) : (
-          <>
+          <div role="status" aria-live="polite" className="flex flex-col items-center">
             <RefreshCw
-              className="mx-auto h-5 w-5 animate-spin text-[var(--ink-muted)]"
+              className="h-5 w-5 animate-spin text-[var(--ink-muted)]"
               aria-hidden="true"
             />
-            <p className="mt-3 text-sm text-[var(--ink-primary)]">Completing sign-in…</p>
-          </>
+            <p className="mt-3 text-sm text-[var(--ink-primary)]">Signing in…</p>
+          </div>
         )}
       </div>
     </main>

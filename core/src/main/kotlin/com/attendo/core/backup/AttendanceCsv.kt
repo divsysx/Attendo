@@ -101,7 +101,7 @@ object AttendanceCsv {
                     // pre-filled present in the UI but has not been confirmed, and printing that
                     // as attendance would export a guess as a record.
                     if (session.status == SessionStatus.HELD) session.unitsAttended.toString() else "",
-                    session.sessionPercent?.format() ?: "",
+                    session.sessionPercent?.format(2) ?: "",
                     session.status.name.lowercase(Locale.ROOT),
                     session.cancellationReason?.name?.lowercase(Locale.ROOT).orEmpty(),
                     session.origin.name.lowercase(Locale.ROOT),

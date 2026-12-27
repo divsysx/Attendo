@@ -7,6 +7,7 @@ import {
   Percent,
   TimeGrid,
   UnitMask,
+  compareIsoDate,
 } from '../../core';
 import { useApp } from '../AppContext';
 import {
@@ -87,9 +88,12 @@ export function DashboardPage() {
     [sessionModels, nowParts],
   );
 
-  const backlogDaysCount = useMemo(() => {
-    return new Set(backlogSessions.map((s) => s.date)).size;
+  const backlogDates = useMemo(() => {
+    return Array.from(new Set(backlogSessions.map((s) => s.date))).sort(compareIsoDate);
   }, [backlogSessions]);
+
+  const backlogDaysCount = backlogDates.length;
+  const backlogTargetDate = backlogDates[0] ?? null;
 
   const todaySessions = useMemo(
     () =>
@@ -423,7 +427,14 @@ export function DashboardPage() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => navigate('/triage')}
+                  onClick={() => {
+                    if (backlogTargetDate) navigate(`/day/${backlogTargetDate}`);
+                  }}
+                  title={
+                    backlogTargetDate
+                      ? `Review ${formatShortDate(backlogTargetDate)}`
+                      : 'Review backlog'
+                  }
                   className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-[var(--accent-primary)] px-3 text-xs font-semibold text-[var(--accent-on-primary)]"
                 >
                   Review
@@ -448,6 +459,15 @@ export function DashboardPage() {
                 >
                   Cancel all
                 </button>
+              </div>
+
+              <div className="flex justify-end">
+                <Link
+                  to="/triage"
+                  className="text-[11px] font-medium text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:underline"
+                >
+                  Quick triage queue
+                </Link>
               </div>
             </GroupedSurface>
           )}

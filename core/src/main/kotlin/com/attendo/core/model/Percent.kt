@@ -25,9 +25,9 @@ value class Percent private constructor(val basisPoints: Int) : Comparable<Perce
 
     /**
      * Renders with up to [decimals] places, dropping trailing zeros so whole
-     * numbers read as "75" rather than "75.0" while 82.5 stays "82.5".
+     * numbers read as "75" rather than "75.00" while 82.5 stays "82.5" and 66.67 stays "66.67".
      */
-    fun format(decimals: Int = 1): String {
+    fun format(decimals: Int = 2): String {
         require(decimals in 0..2) { "decimals must be 0..2, was $decimals" }
         // Locale.ROOT, not the device locale: a comma decimal separator would break
         // both the layout and every string assertion in the tests.

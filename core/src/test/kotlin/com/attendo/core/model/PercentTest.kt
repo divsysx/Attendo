@@ -81,9 +81,13 @@ class PercentTest {
         assertEquals("82.5", Percent.ofPercent(82.5).format())
         assertEquals("100", Percent.FULL.format())
         assertEquals("0", Percent.ZERO.format())
-        assertEquals("66.7", Percent.ofBasisPoints(6667).format())
+        assertEquals("66.67", Percent.ofBasisPoints(6667).format())
         assertEquals("66.67", Percent.ofBasisPoints(6667).format(decimals = 2))
+        assertEquals("66.7", Percent.ofBasisPoints(6667).format(decimals = 1))
         assertEquals("67", Percent.ofBasisPoints(6667).format(decimals = 0))
+        assertEquals("63.33", Percent.ofRatio(19, 30)?.format())
+        assertEquals("60", Percent.ofRatio(3, 5)?.format())
+        assertEquals("69.23", Percent.ofRatio(9, 13)?.format())
         assertEquals("75%", Percent.ofPercent(75.0).toString())
     }
 

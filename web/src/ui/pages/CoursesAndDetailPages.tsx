@@ -974,7 +974,7 @@ export function CourseDetailPage() {
         </div>
 
         {/* Right pane: MonthCalendar */}
-        <GroupedSurface title="Monthly calendar" className="p-4">
+        <GroupedSurface title="Monthly calendar" bodyClassName="p-4">
           <MonthCalendar
             sessions={courseSessions}
             initialMonthIso={today}

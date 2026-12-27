@@ -309,4 +309,59 @@ describe('BackupService (v1/v2 import/export, SafetySnapshot undo, tombstones, C
     expect(scopedCsv.startsWith('\uFEFF')).toBe(true);
     expect(scopedCsv).toContain('CS101');
   });
+
+  it('undoLastRestore calls beforeReplace/afterReplace, consumes safetySnapshot, and wakes sync', async () => {
+    const syncWake = vi.fn();
+    const order: string[] = [];
+    const semId = (await db.semesters.add({
+      cloudId: null,
+      year: 2026,
+      type: 'ODD',
+      startDate: '2026-07-28',
+      endDate: '2026-12-01',
+      archived: false,
+      clientUpdatedAt: 1000,
+    })) as number;
+    await db.courses.add({
+      cloudId: null,
+      semesterId: semId,
+      name: 'Before Restore',
+      code: 'ORIG1',
+      targetBasisPoints: 7500,
+      colorArgb: 0,
+      archived: false,
+      clientUpdatedAt: 1000,
+    });
+
+    const svc = createBackupService({ db, nowMs: () => 5000, onSyncWake: syncWake });
+    const origJson = await svc.exportBackupJson();
+    await db.courses.clear();
+    await db.courses.add({
+      cloudId: null,
+      semesterId: semId,
+      name: 'Current Course',
+      code: 'CURR1',
+      targetBasisPoints: 7500,
+      colorArgb: 0,
+      archived: false,
+      clientUpdatedAt: 2000,
+    });
+    await svc.importBackupJson(origJson, { ownerUserId: 'u1' });
+    expect(await db.safetySnapshot.count()).toBe(1);
+    syncWake.mockClear();
+
+    const ok = await svc.undoLastRestore('u1', {
+      beforeReplace: async () => {
+        order.push('before');
+      },
+      afterReplace: () => {
+        order.push('after');
+      },
+    });
+    expect(ok).toBe(true);
+    expect(order).toEqual(['before', 'after']);
+    expect(await db.safetySnapshot.count()).toBe(0);
+    expect(syncWake).toHaveBeenCalledTimes(1);
+    expect((await db.courses.toArray()).map((c) => c.code)).toEqual(['CURR1']);
+  });
 });

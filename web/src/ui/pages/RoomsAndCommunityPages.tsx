@@ -23,6 +23,7 @@ import {
   type CommunityPoll,
   type DayOfWeek,
 } from '../../core';
+import { communityErrorMessage } from '../../data';
 import { useApp } from '../AppContext';
 import { GroupedSurface, InfoDisclosure } from '../components/Primitives';
 
@@ -97,15 +98,21 @@ function useCommunityRealtimeDemand() {
 
 function ObservationCard({
   obs,
+  isOwn,
   canUndo,
   onVerify,
   onWithdraw,
 }: {
   obs: CommunityObservation;
+  isOwn: boolean;
   canUndo: boolean;
-  onVerify: (verdict: boolean) => Promise<void>;
+  onVerify?: (verdict: boolean) => Promise<void>;
   onWithdraw?: (mode: 'undo' | 'withdraw') => Promise<void>;
 }) {
+  const canReview = !isOwn && obs.myVerdict === null && Boolean(onVerify);
+  const verifications = obs.verificationCount ?? 0;
+  const disputes = obs.disputeCount ?? 0;
+
   return (
     <article className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5 text-xs">
       <div className="flex items-start justify-between gap-2">
@@ -114,6 +121,7 @@ function ObservationCard({
             {reportKindLabel(obs.kind)}
             {obs.room ? ` · Room ${obs.room}` : ''}
           </p>
+          {isOwn && <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">Your report</p>}
           {obs.note && <p className="mt-1 text-[var(--ink-muted)]">{obs.note}</p>}
         </div>
         <span className="rounded bg-[var(--bg-surface-subtle)] px-2 py-0.5 text-[10px] font-medium uppercase text-[var(--ink-muted)]">
@@ -122,31 +130,45 @@ function ObservationCard({
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={() => void onVerify(true)}
-          className={`inline-flex min-h-[34px] items-center gap-1 rounded-md border px-2.5 ${
-            obs.myVerdict === true
-              ? 'band-full border-transparent'
-              : 'border-[var(--border-hairline)] text-[var(--ink-primary)]'
-          }`}
-        >
-          <ThumbsUp className="h-3.5 w-3.5" aria-hidden="true" />
-          <span className="tabular-nums">{obs.verificationCount}</span>
-        </button>
+        {canReview ? (
+          <>
+            <button
+              type="button"
+              aria-label="Mark report accurate"
+              onClick={() => void onVerify?.(true)}
+              className="inline-flex min-h-[34px] items-center gap-1 rounded-md border border-[var(--border-hairline)] px-2.5 text-[var(--ink-primary)] hover:bg-[var(--bg-surface-interactive)]"
+            >
+              <ThumbsUp className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="tabular-nums">{obs.verificationCount}</span>
+            </button>
 
-        <button
-          type="button"
-          onClick={() => void onVerify(false)}
-          className={`inline-flex min-h-[34px] items-center gap-1 rounded-md border px-2.5 ${
-            obs.myVerdict === false
-              ? 'band-absent border-transparent'
-              : 'border-[var(--border-hairline)] text-[var(--ink-primary)]'
-          }`}
-        >
-          <ThumbsDown className="h-3.5 w-3.5" aria-hidden="true" />
-          <span className="tabular-nums">{obs.disputeCount}</span>
-        </button>
+            <button
+              type="button"
+              aria-label="Mark report not right"
+              onClick={() => void onVerify?.(false)}
+              className="inline-flex min-h-[34px] items-center gap-1 rounded-md border border-[var(--border-hairline)] px-2.5 text-[var(--ink-primary)] hover:bg-[var(--bg-surface-interactive)]"
+            >
+              <ThumbsDown className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="tabular-nums">{obs.disputeCount}</span>
+            </button>
+          </>
+        ) : (
+          <span className="tabular-nums text-[11px] text-[var(--ink-muted)]">
+            {!isOwn && obs.myVerdict === true
+              ? 'You marked this accurate'
+              : !isOwn && obs.myVerdict === false
+                ? 'You marked this not right'
+                : null}
+            {!isOwn && obs.myVerdict !== null && (verifications > 0 || disputes > 0)
+              ? ' · '
+              : ''}
+            {verifications > 0 || disputes > 0
+              ? `${verifications} accurate · ${disputes} disputed`
+              : isOwn
+                ? 'No reviews yet'
+                : null}
+          </span>
+        )}
 
         {onWithdraw && (
           <button
@@ -164,19 +186,26 @@ function ObservationCard({
 
 function PollCard({
   poll,
+  isOwn,
   canUndo,
   onVote,
   onWithdraw,
 }: {
   poll: CommunityPoll;
+  isOwn: boolean;
   canUndo: boolean;
-  onVote: (optionIndex: number) => Promise<void>;
+  onVote?: (optionIndex: number) => Promise<void>;
   onWithdraw?: (mode: 'undo' | 'withdraw') => Promise<void>;
 }) {
+  const canVote = !isOwn && poll.myVote === null && Boolean(onVote);
+
   return (
     <article className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5 text-xs">
       <div className="flex items-start justify-between gap-2">
-        <p className="font-semibold text-[var(--ink-primary)]">{poll.question}</p>
+        <div>
+          <p className="font-semibold text-[var(--ink-primary)]">{poll.question}</p>
+          {isOwn && <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">Your poll</p>}
+        </div>
         {onWithdraw && (
           <button
             type="button"
@@ -189,21 +218,38 @@ function PollCard({
       </div>
 
       <div className="mt-2.5 space-y-1.5">
-        {poll.options.map((opt) => (
-          <button
-            key={opt.optionIndex}
-            type="button"
-            onClick={() => void onVote(opt.optionIndex)}
-            className={`flex min-h-[36px] w-full items-center justify-between rounded-lg border px-3 text-left ${
-              poll.myVote === opt.optionIndex
-                ? 'border-transparent bg-[var(--accent-tint)] font-semibold text-[var(--ink-primary)]'
-                : 'border-[var(--border-hairline)] text-[var(--ink-primary)]'
-            }`}
-          >
-            <span>{opt.label}</span>
-            <span className="tabular-nums text-[var(--ink-muted)]">{opt.count}</span>
-          </button>
-        ))}
+        {poll.options.map((opt) =>
+          canVote ? (
+            <button
+              key={opt.optionIndex}
+              type="button"
+              onClick={() => void onVote?.(opt.optionIndex)}
+              className="flex min-h-[36px] w-full items-center justify-between rounded-lg border border-[var(--border-hairline)] px-3 text-left text-[var(--ink-primary)] hover:bg-[var(--bg-surface-interactive)]"
+            >
+              <span>{opt.label}</span>
+              <span className="tabular-nums text-[var(--ink-muted)]">{opt.count}</span>
+            </button>
+          ) : (
+            <div
+              key={opt.optionIndex}
+              className={`flex min-h-[36px] w-full items-center justify-between rounded-lg border px-3 text-left ${
+                poll.myVote === opt.optionIndex
+                  ? 'border-transparent bg-[var(--accent-tint)] font-semibold text-[var(--ink-primary)]'
+                  : 'border-[var(--border-hairline)] text-[var(--ink-primary)]'
+              }`}
+            >
+              <span>
+                {opt.label}
+                {poll.myVote === opt.optionIndex && (
+                  <span className="ml-1.5 text-[11px] font-normal text-[var(--ink-muted)]">
+                    · your vote
+                  </span>
+                )}
+              </span>
+              <span className="tabular-nums text-[var(--ink-muted)]">{opt.count}</span>
+            </div>
+          ),
+        )}
       </div>
     </article>
   );
@@ -229,6 +275,8 @@ export function RoomsPage() {
     outbox,
     services,
     refreshCommunity,
+    removeCommunityObservation,
+    removeCommunityPoll,
     showToast,
   } = useApp();
 
@@ -592,18 +640,35 @@ export function RoomsPage() {
                       <ObservationCard
                         key={obs.id}
                         obs={obs}
+                        isOwn={isMine}
                         canUndo={canUndo}
-                        onVerify={async (verdict) => {
-                          await services.communityTransport?.verify(obs.id, verdict);
-                          await refreshCommunity();
-                        }}
+                        onVerify={
+                          isMine
+                            ? undefined
+                            : async (verdict) => {
+                                const res = await services.communityTransport?.verify(
+                                  obs.id,
+                                  verdict,
+                                );
+                                await refreshCommunity();
+                                if (res && !res.ok) {
+                                  showToast(communityErrorMessage(res.code, 'verdict'));
+                                }
+                              }
+                        }
                         onWithdraw={
                           isMine
                             ? async (mode) => {
-                                await services.communityTransport?.withdrawObservation(
+                                const res = await services.communityTransport?.withdrawObservation(
                                   obs.id,
                                   mode,
                                 );
+                                if (!res?.ok) {
+                                  await refreshCommunity();
+                                  showToast(communityErrorMessage(res?.code, 'withdraw'));
+                                  return;
+                                }
+                                removeCommunityObservation(obs.id);
                                 await refreshCommunity();
                                 showToast(
                                   mode === 'undo' ? 'Report undone' : 'Report withdrawn',
@@ -626,15 +691,35 @@ export function RoomsPage() {
                       <PollCard
                         key={poll.id}
                         poll={poll}
+                        isOwn={isMine}
                         canUndo={canUndo}
-                        onVote={async (idx) => {
-                          await services.communityTransport?.castVote(poll.id, idx);
-                          await refreshCommunity();
-                        }}
+                        onVote={
+                          isMine
+                            ? undefined
+                            : async (idx) => {
+                                const res = await services.communityTransport?.castVote(
+                                  poll.id,
+                                  idx,
+                                );
+                                await refreshCommunity();
+                                if (res && !res.ok) {
+                                  showToast(communityErrorMessage(res.code, 'poll'));
+                                }
+                              }
+                        }
                         onWithdraw={
                           isMine
                             ? async (mode) => {
-                                await services.communityTransport?.withdrawPoll(poll.id, mode);
+                                const res = await services.communityTransport?.withdrawPoll(
+                                  poll.id,
+                                  mode,
+                                );
+                                if (!res?.ok) {
+                                  await refreshCommunity();
+                                  showToast(communityErrorMessage(res?.code, 'withdraw'));
+                                  return;
+                                }
+                                removeCommunityPoll(poll.id);
                                 await refreshCommunity();
                                 showToast(mode === 'undo' ? 'Poll undone' : 'Poll withdrawn');
                               }
@@ -705,7 +790,7 @@ export function RoomsPage() {
               className="mt-4 space-y-3"
               onSubmit={async (e) => {
                 e.preventDefault();
-                await services.communityStore?.enqueueReport({
+                const itemId = await services.communityStore?.enqueueReport({
                   kind: reportKind,
                   room: activeRoom,
                   section: null,
@@ -716,10 +801,21 @@ export function RoomsPage() {
                   note: reportNote.trim() || null,
                   observationType: CommunityObservationType.PRESENT,
                 });
+                const queued = itemId ? await services.db.communityOutbox.get(itemId) : undefined;
                 await refreshCommunity();
                 setReportNote('');
                 setReportOpen(false);
-                showToast('Report submitted');
+                if (
+                  queued &&
+                  (queued.status === 'failed' ||
+                    queued.status === 'frozen' ||
+                    queued.status === 'expired_offline') &&
+                  queued.lastError
+                ) {
+                  showToast(communityErrorMessage(queued.lastError, 'report'));
+                } else {
+                  showToast('Report submitted');
+                }
               }}
             >
               <div>
@@ -806,7 +902,7 @@ export function RoomsPage() {
               onSubmit={async (e) => {
                 e.preventDefault();
                 if (!pollQuestion.trim()) return;
-                await services.communityStore?.enqueuePoll({
+                const itemId = await services.communityStore?.enqueuePoll({
                   room: activeRoom,
                   section: null,
                   subject: null,
@@ -815,10 +911,21 @@ export function RoomsPage() {
                   question: pollQuestion.trim(),
                   options: [pollOpt1.trim() || 'Yes', pollOpt2.trim() || 'No'],
                 });
+                const queued = itemId ? await services.db.communityOutbox.get(itemId) : undefined;
                 await refreshCommunity();
                 setPollQuestion('');
                 setPollOpen(false);
-                showToast('Poll created');
+                if (
+                  queued &&
+                  (queued.status === 'failed' ||
+                    queued.status === 'frozen' ||
+                    queued.status === 'expired_offline') &&
+                  queued.lastError
+                ) {
+                  showToast(communityErrorMessage(queued.lastError, 'poll'));
+                } else {
+                  showToast('Poll created');
+                }
               }}
             >
               <div>
@@ -903,6 +1010,8 @@ export function CommunityPage() {
     outbox,
     services,
     refreshCommunity,
+    removeCommunityObservation,
+    removeCommunityPoll,
     cancelOutboxItem,
     showToast,
   } = useApp();
@@ -922,7 +1031,7 @@ export function CommunityPage() {
       </div>
 
       {/* Reputation */}
-      <GroupedSurface title="Reputation" className="space-y-3 p-4">
+      <GroupedSurface title="Reputation" bodyClassName="space-y-3 p-4">
         <div className="flex items-center justify-between text-sm">
           <span className="text-[var(--ink-muted)]">Trust score</span>
           <span className="tabular-nums font-semibold text-[var(--ink-primary)]">
@@ -986,7 +1095,14 @@ export function CommunityPage() {
                   <p className="font-medium text-[var(--ink-primary)]">
                     {item.kind === 'report' ? 'Queued report' : 'Queued poll'} · {item.status}
                   </p>
-                  {item.lastError && <p className="text-[var(--error-fg)]">{item.lastError}</p>}
+                  {item.lastError && (
+                    <p className="text-[var(--error-fg)]">
+                      {communityErrorMessage(
+                        item.lastError,
+                        item.kind === 'poll' ? 'poll' : 'report',
+                      )}
+                    </p>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -1015,13 +1131,19 @@ export function CommunityPage() {
                 <ObservationCard
                   key={obs.id}
                   obs={obs}
+                  isOwn
                   canUndo={canUndo}
-                  onVerify={async (verdict) => {
-                    await services.communityTransport?.verify(obs.id, verdict);
-                    await refreshCommunity();
-                  }}
                   onWithdraw={async (mode) => {
-                    await services.communityTransport?.withdrawObservation(obs.id, mode);
+                    const res = await services.communityTransport?.withdrawObservation(
+                      obs.id,
+                      mode,
+                    );
+                    if (!res?.ok) {
+                      await refreshCommunity();
+                      showToast(communityErrorMessage(res?.code, 'withdraw'));
+                      return;
+                    }
+                    removeCommunityObservation(obs.id);
                     await refreshCommunity();
                     showToast(mode === 'undo' ? 'Report undone' : 'Report withdrawn');
                   }}
@@ -1049,13 +1171,16 @@ export function CommunityPage() {
                 <PollCard
                   key={poll.id}
                   poll={poll}
+                  isOwn
                   canUndo={canUndo}
-                  onVote={async (idx) => {
-                    await services.communityTransport?.castVote(poll.id, idx);
-                    await refreshCommunity();
-                  }}
                   onWithdraw={async (mode) => {
-                    await services.communityTransport?.withdrawPoll(poll.id, mode);
+                    const res = await services.communityTransport?.withdrawPoll(poll.id, mode);
+                    if (!res?.ok) {
+                      await refreshCommunity();
+                      showToast(communityErrorMessage(res?.code, 'withdraw'));
+                      return;
+                    }
+                    removeCommunityPoll(poll.id);
                     await refreshCommunity();
                     showToast(mode === 'undo' ? 'Poll undone' : 'Poll withdrawn');
                   }}

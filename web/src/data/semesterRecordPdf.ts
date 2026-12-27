@@ -68,7 +68,7 @@ function formatDateDMMMYYYY(iso: IsoDate): string {
 
 function displayPercent(percent: Percent | null): string {
   if (!percent) return '—';
-  return `${percent.format(1)}%`;
+  return `${percent.format(2)}%`;
 }
 
 /**

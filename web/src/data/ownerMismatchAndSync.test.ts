@@ -212,4 +212,105 @@ describe('Owner-mismatch guard, deleted-UUID safety & tombstone push', () => {
 
     expect(await db.syncTombstones.count()).toBe(0);
   });
+
+  it('persists account_gone across reload until cleared, and Clear browser data allows clean re-login as a new UUID with zero owner_mismatch', async () => {
+    const db = freshDb('account-gone-clean-relogin');
+    await db.syncState.put({
+      id: 'singleton',
+      ownerUserId: 'uuid-old',
+      ownerTerminated: false,
+      loggedOutEditsForUserId: null,
+      cursor: 9,
+      initialPushDone: true,
+      lastSyncedAtMs: 1000,
+      lastWriteMillis: 1000,
+      lastAccountPushedAt: null,
+      lastAccountRemoteAt: null,
+    });
+    await db.courses.add({
+      cloudId: 'c-old',
+      semesterId: null,
+      name: 'Old Course',
+      code: 'OLD1',
+      instructor: null,
+      targetBasisPoints: 7500,
+      colorArgb: 0,
+      archived: false,
+      clientUpdatedAt: 1000,
+    });
+    await db.safetySnapshot.put({ id: 'latest', payloadJson: '{}', createdAtMs: 1000 });
+    await db.communityOutbox.put({
+      id: 'out-1',
+      kind: 'report',
+      observationType: 'present',
+      payloadJson: '{}',
+      createdAtMs: 1000,
+      eventDate: null,
+      targetStartHour: null,
+      failedAttempts: 0,
+      nextDueAtMs: 1000,
+      status: 'pending',
+      lastError: null,
+    });
+
+    // Step 1: Server deleted account -> bootstrap detects user_not_found -> account_gone
+    const goneClient: AuthSupabaseLike = {
+      auth: {
+        getSession: async () => ({ data: { session: { user: { id: 'uuid-old', is_anonymous: false } } }, error: null }),
+        getUser: async () => ({ data: { user: null }, error: { code: 'user_not_found', message: 'User not found' } }),
+        signInWithOAuth: async () => ({ data: null, error: null }),
+        exchangeCodeForSession: async () => ({ data: { session: null }, error: null }),
+        signOut: async () => ({ error: null }),
+        onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
+      },
+    };
+    const store1 = createAuthStore({ supabase: goneClient, db });
+    expect((await store1.bootstrap()).status).toBe('account_gone');
+    store1.dispose();
+
+    // Step 2: Reload after signOut cleared session -> bootstrap still surfaces account_gone while local data exists
+    const signedOutClient: AuthSupabaseLike = {
+      auth: {
+        getSession: async () => ({ data: { session: null }, error: null }),
+        getUser: async () => ({ data: { user: null }, error: null }),
+        signInWithOAuth: async () => ({ data: null, error: null }),
+        exchangeCodeForSession: async () => ({ data: { session: null }, error: null }),
+        signOut: async () => ({ error: null }),
+        onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
+      },
+    };
+    const store2 = createAuthStore({ supabase: signedOutClient, db });
+    expect((await store2.bootstrap()).status).toBe('account_gone');
+
+    // Step 3: User clicks "Clear browser data" (signOut) -> wipes ownerTerminated, ownerUserId, private tables, safetySnapshot, communityOutbox
+    await store2.signOut();
+    expect(store2.getState()).toEqual({ status: 'signed_out', userId: null });
+    expect(await db.syncState.get('singleton')).toBeUndefined();
+    expect(await db.courses.count()).toBe(0);
+    expect(await db.safetySnapshot.count()).toBe(0);
+    expect(await db.communityOutbox.count()).toBe(0);
+    store2.dispose();
+
+    // Step 4: Next GitHub sign-in as brand-new UUID_NEW lands directly in authenticated (ZERO owner_mismatch!)
+    const onSignedIn = vi.fn();
+    const newClient: AuthSupabaseLike = {
+      auth: {
+        getSession: async () => ({ data: { session: null }, error: null }),
+        getUser: async () => ({ data: { user: { id: 'uuid-new', is_anonymous: false } }, error: null }),
+        signInWithOAuth: async () => ({ data: null, error: null }),
+        exchangeCodeForSession: async () => ({
+          data: { session: { user: { id: 'uuid-new', is_anonymous: false } } },
+          error: null,
+        }),
+        signOut: async () => ({ error: null }),
+        onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
+      },
+    };
+    const store3 = createAuthStore({ supabase: newClient, db, onSignedIn });
+    const res = await store3.handleAuthCallback('https://attendo.pages.dev/auth/callback?code=new-1');
+    expect(res).toEqual({ ok: true, userId: 'uuid-new' });
+    expect(store3.getState()).toEqual({ status: 'authenticated', userId: 'uuid-new' });
+    expect(onSignedIn).toHaveBeenCalledWith('uuid-new');
+    store3.dispose();
+  });
 });

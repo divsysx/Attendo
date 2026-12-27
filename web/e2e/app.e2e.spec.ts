@@ -151,7 +151,13 @@ test.describe('Attendo Web E2E — Layout, A11y & Flows', () => {
         window.localStorage.setItem('attendo.theme', t);
       }, theme);
       await page.goto('/login');
+      await expect(page.getByRole('heading', { name: /^Attendo$/i })).toBeVisible();
       await expect(page.getByRole('button', { name: /Sign in with GitHub/i })).toBeVisible();
+      await expect(page.getByText(/Attendance, synced across devices/i)).toHaveCount(0);
+      await expect(
+        page.getByText(/Sign in with GitHub to sync your attendance across Android and Web/i),
+      ).toHaveCount(0);
+      await expect(page.getByText(/GitHub is used only to identify your account/i)).toHaveCount(0);
       await assertNoHorizontalOverflow(page, `/login (${theme})`);
       await assertNoCriticalOrSeriousAxeViolations(page, `/login (${theme})`);
       if (theme === 'dark') {
@@ -290,8 +296,17 @@ test.describe('Attendo Web E2E — Layout, A11y & Flows', () => {
     await expect(page.getByRole('button', { name: /Export semester record \(PDF\)/i })).toBeVisible();
     await expect(page.getByRole('button', { name: /Export attendance \(CSV\)/i })).toBeVisible();
     await expect(page.getByRole('button', { name: /Export full backup \(JSON\)/i })).toBeVisible();
+    // Restore over existing data -> dedicated Undo card ("Restore previous data") appears and restores cleanly
+    await expect(page.getByRole('button', { name: /Restore previous data/i })).toHaveCount(0);
+    await page.locator('input[type="file"]').setInputFiles(VALID_BACKUP_PATH);
+    await page.getByRole('button', { name: /Confirm restore/i }).click();
+    await expect(page.getByRole('button', { name: /Restore previous data/i })).toBeVisible();
     await assertNoHorizontalOverflow(page, '/backup (dark)');
     await assertNoCriticalOrSeriousAxeViolations(page, '/backup (dark)');
+    await page.getByRole('button', { name: /Restore previous data/i }).click();
+    await expect(page.getByRole('dialog', { name: /Restore previous data/i })).toBeVisible();
+    await page.getByRole('button', { name: /^Restore$/i }).click();
+    await expect(page.getByRole('button', { name: /Restore previous data/i })).toHaveCount(0);
 
     await page.goto('/account');
     await expect(page.getByRole('heading', { name: /^Account$/i })).toBeVisible();

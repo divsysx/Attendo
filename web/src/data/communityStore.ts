@@ -1,6 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
+  CommunityObservationStatus,
   CommunityObservationType,
+  CommunityPollStatus,
   CommunityRules,
   OutboxPolicy,
   observationStatusFromWire,
@@ -49,6 +51,79 @@ export interface CreatePollPayload {
 export type RpcWriteResult =
   | { readonly ok: true; readonly id?: string | null; readonly serverNowMs?: number | null }
   | { readonly ok: false; readonly code: string; readonly retryable?: boolean };
+
+export type CommunityErrorContext = 'report' | 'poll' | 'verdict' | 'withdraw';
+
+/**
+ * Maps every community RPC/outbox error code to a plain student-facing sentence.
+ * Never exposes raw error codes like `(own_report)` or `(own_poll)`.
+ */
+export function communityErrorMessage(
+  code: string | null | undefined,
+  context: CommunityErrorContext = 'report',
+): string {
+  const normalized = (code ?? '').trim().toLowerCase();
+  switch (normalized) {
+    case 'own_report':
+      return 'This is your own report.';
+    case 'own_poll':
+      return 'This is your own poll.';
+    case 'already_verified':
+      return 'You already marked this report.';
+    case 'already_voted':
+      return 'You already voted in this poll.';
+    case 'poll_closed':
+      return 'This poll just closed.';
+    case 'invalid_option':
+      return 'That option is unavailable. Refresh the poll and try again.';
+    case 'not_found':
+      return context === 'poll' ? 'This poll is no longer available.' : 'This report is no longer available.';
+    case 'rate_limited':
+    case 'rate_limited_short':
+      if (context === 'poll') return 'Too many votes. Try again later.';
+      if (context === 'verdict') return 'Too many reviews. Try again later.';
+      return 'Too many reports. Try again later.';
+    case 'rate_limited_day':
+      return context === 'poll'
+        ? "You've reached the daily poll limit."
+        : "You've reached the daily report limit.";
+    case 'restricted':
+      return "You're temporarily unable to take part.";
+    case 'not_authenticated':
+      return "You're signed out. Sign in again and retry.";
+    case 'identity_superseded':
+      return 'Your reporting identity moved to another device.';
+    case 'identity_frozen':
+      return 'Identity transfer in progress. Try again once it completes.';
+    case 'date_out_of_range':
+      return 'Choose a class from yesterday, today, or tomorrow.';
+    case 'duplicate_report':
+      return 'Already reported. It only counts once.';
+    case 'invalid_kind':
+      return "That report type isn't recognised.";
+    case 'invalid_payload':
+      return 'Check the report details and try again.';
+    case 'invalid_start_hour':
+      return 'Choose an hour within the teaching day.';
+    case 'invalid_target':
+      return 'That hour has started. Report what you see now.';
+    case 'note_too_long':
+      return 'The note was too long.';
+    case 'room_too_long':
+      return 'That room name is too long.';
+    case 'expired_offline':
+      return 'This report expired before it could be sent.';
+    case 'undo_window_expired':
+      return 'The undo window has passed. Use Withdraw instead.';
+    case 'network_error':
+      return 'Could not reach Attendo right now. Check your connection and try again.';
+    default:
+      if (context === 'withdraw') return 'Could not remove this item. Please try again.';
+      if (context === 'verdict') return 'Could not update your review. Please try again.';
+      if (context === 'poll') return 'Could not record your vote. Please try again.';
+      return 'Could not submit right now. Please try again.';
+  }
+}
 
 export interface ReputationSummary {
   readonly score: number;
@@ -143,7 +218,12 @@ export function createSupabaseCommunityTransport(
       }
       const observations = ((obsRows ?? []) as Record<string, unknown>[])
         .map((r) => mapObservationDto(r, typeof r.id === 'string' ? (verdictMap.get(r.id) ?? null) : null))
-        .filter((o): o is CommunityObservation => o !== null);
+        .filter(
+          (o): o is CommunityObservation =>
+            o !== null &&
+            o.status !== CommunityObservationStatus.WITHDRAWN &&
+            o.withdrawnAtMs == null,
+        );
       return { observations, serverNowMs };
     },
 
@@ -186,7 +266,11 @@ export function createSupabaseCommunityTransport(
           myVote: myVotes.get(id) ?? null,
           createdAtMs: typeof r.created_at === 'string' ? parseIsoInstantMs(r.created_at) : null,
         };
-        if (CommunityRules.isPollOpen(poll, serverNowMs)) {
+        if (
+          poll.status !== CommunityPollStatus.WITHDRAWN &&
+          poll.withdrawnAtMs == null &&
+          CommunityRules.isPollOpen(poll, serverNowMs)
+        ) {
           polls.push(poll);
         }
       }
@@ -199,7 +283,12 @@ export function createSupabaseCommunityTransport(
       if (!obj || obj.ok !== true || !Array.isArray(obj.reports)) return [];
       return (obj.reports as Record<string, unknown>[])
         .map((r) => mapObservationDto(r))
-        .filter((o): o is CommunityObservation => o !== null);
+        .filter(
+          (o): o is CommunityObservation =>
+            o !== null &&
+            o.status !== CommunityObservationStatus.WITHDRAWN &&
+            o.withdrawnAtMs == null,
+        );
     },
 
     async myPolls() {
@@ -211,6 +300,10 @@ export function createSupabaseCommunityTransport(
         const id = typeof r.id === 'string' ? r.id : null;
         const closesAtMs = typeof r.closes_at === 'string' ? parseIsoInstantMs(r.closes_at) : null;
         if (!id || closesAtMs === null) continue;
+        const status = pollStatusFromWire(typeof r.status === 'string' ? r.status : 'open');
+        const withdrawnAtMs =
+          typeof r.withdrawn_at === 'string' ? parseIsoInstantMs(r.withdrawn_at) : null;
+        if (status === CommunityPollStatus.WITHDRAWN || withdrawnAtMs !== null) continue;
         out.push({
           id,
           room: typeof r.room === 'string' ? r.room : null,
@@ -219,11 +312,11 @@ export function createSupabaseCommunityTransport(
           classDate: typeof r.class_date === 'string' ? r.class_date : null,
           startHour: typeof r.start_hour === 'number' ? r.start_hour : null,
           question: typeof r.question === 'string' ? r.question : '',
-          status: pollStatusFromWire(typeof r.status === 'string' ? r.status : 'open'),
+          status,
           options: [],
           totalVotes: typeof r.total_votes === 'number' ? r.total_votes : 0,
           closesAtMs,
-          withdrawnAtMs: typeof r.withdrawn_at === 'string' ? parseIsoInstantMs(r.withdrawn_at) : null,
+          withdrawnAtMs,
           withdrawalKind: typeof r.withdrawal_kind === 'string' ? r.withdrawal_kind : null,
           createdAtMs: typeof r.created_at === 'string' ? parseIsoInstantMs(r.created_at) : null,
         });
@@ -329,9 +422,10 @@ export function createSupabaseCommunityTransport(
     },
 
     async withdrawObservation(observationId, mode) {
-      const { data, error } = await comm().rpc('withdraw_observation', {
+      // 0009 revokes internal 2-arg withdraw_observation; call the public 1-arg wrappers.
+      const rpcName = mode === 'undo' ? 'undo_report' : 'withdraw_report';
+      const { data, error } = await comm().rpc(rpcName, {
         p_observation_id: observationId,
-        p_mode: mode,
       });
       if (error) return { ok: false, code: error.message, retryable: true };
       const obj = data as Record<string, unknown> | null;
@@ -341,9 +435,10 @@ export function createSupabaseCommunityTransport(
     },
 
     async withdrawPoll(pollId, mode) {
-      const { data, error } = await comm().rpc('withdraw_poll', {
+      // 0009 revokes internal 2-arg withdraw_poll; call the public 1-arg wrappers.
+      const rpcName = mode === 'undo' ? 'undo_poll' : 'withdraw_poll';
+      const { data, error } = await comm().rpc(rpcName, {
         p_poll_id: pollId,
-        p_mode: mode,
       });
       if (error) return { ok: false, code: error.message, retryable: true };
       const obj = data as Record<string, unknown> | null;
@@ -391,6 +486,7 @@ export interface CommunityStoreOptions {
 export interface CommunityStore {
   anchoredServerNowMs(): number | null;
   undoDeadlineMs(sentAtMs: number): number | null;
+  subscribe(listener: () => void): () => void;
   refreshFeed(): Promise<{ observations: CommunityObservation[]; polls: CommunityPoll[] }>;
   enqueueReport(input: SubmitReportPayload): Promise<string>;
   enqueuePoll(input: CreatePollPayload): Promise<string>;
@@ -412,10 +508,17 @@ export function createCommunityStore(options: CommunityStoreOptions): CommunityS
   let serverClockOffsetMs: number | null = null;
   let routeHasCommunity = false;
   let unsubscribeRealtime: (() => void) | null = null;
+  const listeners = new Set<() => void>();
 
   // Conflated non-cancelling outbox drain state
   let drainInFlight: Promise<void> | null = null;
   let drainRequestedAgain = false;
+
+  function notifyListeners(): void {
+    for (const listener of listeners) {
+      listener();
+    }
+  }
 
   function anchorServerClock(serverNowMs: number | null | undefined): void {
     if (serverNowMs !== null && serverNowMs !== undefined && Number.isFinite(serverNowMs)) {
@@ -438,22 +541,29 @@ export function createCommunityStore(options: CommunityStoreOptions): CommunityS
     anchorServerClock(obsSnap.serverNowMs);
     anchorServerClock(pollSnap.serverNowMs);
 
+    const activeObs = obsSnap.observations.filter(
+      (o) => o.status !== CommunityObservationStatus.WITHDRAWN && o.withdrawnAtMs == null,
+    );
+    const activePolls = pollSnap.polls.filter(
+      (p) => p.status !== CommunityPollStatus.WITHDRAWN && p.withdrawnAtMs == null,
+    );
+
     const ts = nowMs();
     await db.communityCache.bulkPut([
       {
         key: 'observations',
-        dataJson: JSON.stringify(obsSnap.observations),
+        dataJson: JSON.stringify(activeObs),
         serverNowMs: obsSnap.serverNowMs,
         updatedAtMs: ts,
       },
       {
         key: 'polls',
-        dataJson: JSON.stringify(pollSnap.polls),
+        dataJson: JSON.stringify(activePolls),
         serverNowMs: pollSnap.serverNowMs,
         updatedAtMs: ts,
       },
     ]);
-    return { observations: obsSnap.observations, polls: pollSnap.polls };
+    return { observations: activeObs, polls: activePolls };
   }
 
   async function reconcileRealtime(): Promise<void> {
@@ -461,22 +571,24 @@ export function createCommunityStore(options: CommunityStoreOptions): CommunityS
     if (shouldSubscribe && !unsubscribeRealtime) {
       if (realtime) {
         unsubscribeRealtime = realtime.subscribe(() => {
-          void refreshFeed();
+          void refreshFeed().then(() => notifyListeners());
         });
       }
       await refreshFeed();
+      notifyListeners();
     } else if (!shouldSubscribe && unsubscribeRealtime) {
       unsubscribeRealtime();
       unsubscribeRealtime = null;
     }
   }
 
-  async function drainPass(): Promise<void> {
+  async function drainPass(): Promise<boolean> {
     const now = nowMs();
     const rows = await db.communityOutbox
       .where('status')
       .anyOf(['pending', 'frozen'])
       .toArray();
+    let changed = false;
 
     for (const row of rows) {
       if (row.nextDueAtMs > now) continue;
@@ -495,6 +607,7 @@ export function createCommunityStore(options: CommunityStoreOptions): CommunityS
           status: 'expired_offline',
           lastError: 'expired_offline',
         });
+        changed = true;
         continue;
       }
 
@@ -518,12 +631,14 @@ export function createCommunityStore(options: CommunityStoreOptions): CommunityS
       if (result.ok) {
         anchorServerClock(result.serverNowMs);
         await db.communityOutbox.delete(row.id);
+        changed = true;
       } else if (result.code === 'identity_frozen') {
         await db.communityOutbox.update(row.id, {
           status: 'frozen',
           nextDueAtMs: OutboxPolicy.nextFrozenCheckAt(now, now, now),
           lastError: result.code,
         });
+        changed = true;
       } else if (result.retryable) {
         const nextAttempts = row.failedAttempts + 1;
         const nextDue = OutboxPolicy.nextDueAt(now, nextAttempts, now);
@@ -541,12 +656,15 @@ export function createCommunityStore(options: CommunityStoreOptions): CommunityS
             lastError: result.code,
           });
         }
+        changed = true;
       } else {
         // Permanent rejection -> drop + rollback notification
         await db.communityOutbox.delete(row.id);
         options.onOutboxPermanentDrop?.(row.id, result.code);
+        changed = true;
       }
     }
+    return changed;
   }
 
   async function drainOutbox(): Promise<void> {
@@ -555,13 +673,19 @@ export function createCommunityStore(options: CommunityStoreOptions): CommunityS
       return drainInFlight;
     }
     drainInFlight = (async () => {
+      let anyChanged = false;
       try {
         do {
           drainRequestedAgain = false;
-          await drainPass();
+          if (await drainPass()) {
+            anyChanged = true;
+          }
         } while (drainRequestedAgain);
       } finally {
         drainInFlight = null;
+      }
+      if (anyChanged) {
+        notifyListeners();
       }
     })();
     return drainInFlight;
@@ -572,6 +696,13 @@ export function createCommunityStore(options: CommunityStoreOptions): CommunityS
 
     undoDeadlineMs(sentAtMs: number): number | null {
       return CommunityRules.undoDeadline(sentAtMs, anchoredServerNowMs());
+    },
+
+    subscribe(listener: () => void): () => void {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
     },
 
     refreshFeed,
@@ -598,7 +729,7 @@ export function createCommunityStore(options: CommunityStoreOptions): CommunityS
         lastError: null,
       };
       await db.communityOutbox.put(record);
-      void drainOutbox();
+      await drainOutbox();
       return id;
     },
 
@@ -618,7 +749,7 @@ export function createCommunityStore(options: CommunityStoreOptions): CommunityS
         status: 'pending',
         lastError: null,
       });
-      void drainOutbox();
+      await drainOutbox();
       return id;
     },
 
@@ -638,6 +769,7 @@ export function createCommunityStore(options: CommunityStoreOptions): CommunityS
         unsubscribeRealtime();
         unsubscribeRealtime = null;
       }
+      listeners.clear();
     },
   };
 }

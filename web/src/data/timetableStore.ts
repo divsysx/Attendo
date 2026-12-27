@@ -124,7 +124,7 @@ export function createTimetableStore(options: TimetableStoreOptions): TimetableS
 
       let resp: Response;
       try {
-        resp = await fetcher(remoteUrl, { headers });
+        resp = await fetcher(remoteUrl, force ? { headers, cache: 'no-cache' } : { headers });
       } catch (err) {
         return { kind: 'failed', reason: err instanceof Error ? err.message : 'network_error' };
       }
@@ -213,6 +213,10 @@ export function createTimetableStore(options: TimetableStoreOptions): TimetableS
       if (pendingCutovers.length > 0 && input.section) {
         const courseRows = await db.courses.toArray();
         const patternRows = await db.patterns.toArray();
+        const courseCloudById = new Map<number, string | null>();
+        for (const c of courseRows) {
+          if (c.id !== undefined) courseCloudById.set(c.id, c.cloudId);
+        }
         const courses = courseRows.map(
           (c) =>
             new Course({
@@ -274,10 +278,11 @@ export function createTimetableStore(options: TimetableStoreOptions): TimetableS
 
           await db.transaction(
             'rw',
-            [db.courses, db.patterns, db.sessions, db.syncTombstones],
+            [db.courses, db.patterns, db.sessions, db.syncTombstones, db.syncState],
             async () => {
               for (const change of plan.changes) {
                 if (change.isEmpty) continue;
+                const parentCourseCloudId = courseCloudById.get(change.courseId) ?? null;
                 if (change.renamed) {
                   await db.courses.update(change.courseId, {
                     code: change.toCode,
@@ -323,6 +328,7 @@ export function createTimetableStore(options: TimetableStoreOptions): TimetableS
                           userId: ownerUserId,
                           deletedAtMs: ts,
                           clientUpdatedAt: ts,
+                          parentCloudId: parentCourseCloudId,
                         });
                       }
                       await db.sessions.delete(s.id);
@@ -338,6 +344,7 @@ export function createTimetableStore(options: TimetableStoreOptions): TimetableS
                           userId: ownerUserId,
                           deletedAtMs: ts,
                           clientUpdatedAt: ts,
+                          parentCloudId: parentCourseCloudId,
                         });
                       }
                       await db.sessions.update(s.id, {
@@ -355,6 +362,14 @@ export function createTimetableStore(options: TimetableStoreOptions): TimetableS
                   });
                 }
               }
+
+              const curSync = await db.syncState.get('singleton');
+              if (curSync) {
+                await db.syncState.put({
+                  ...curSync,
+                  lastWriteMillis: Math.max(curSync.lastWriteMillis, ts),
+                });
+              }
             },
           );
         }
@@ -364,6 +379,25 @@ export function createTimetableStore(options: TimetableStoreOptions): TimetableS
         await db.settings.put({
           ...settings,
           appliedTimetableSequence: currentBundle.sequence,
+        });
+      } else {
+        await db.settings.put({
+          id: 'singleton',
+          overallTargetBp: 7500,
+          defaultTargetBp: 7500,
+          termStart: currentBundle.termHint?.startDate ?? '2026-07-28',
+          termEnd: currentBundle.termHint?.endDate ?? '2026-12-01',
+          holidays: [],
+          workingSaturdays: [],
+          section: input.section,
+          batch: input.batch ?? null,
+          displayName: null,
+          attendanceBasis: 'UNIVERSITY',
+          joinedOn: null,
+          clientUpdatedAt: null,
+          activeSemesterId: null,
+          appliedTimetableSequence: currentBundle.sequence,
+          dismissedMigrationNoticeKey: null,
         });
       }
 

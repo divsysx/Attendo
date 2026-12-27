@@ -31,9 +31,9 @@ export class Percent {
 
   /**
    * Renders with up to `decimals` places (0..2), dropping trailing zeros so whole
-   * numbers read as "75" rather than "75.0" while 82.5 stays "82.5".
+   * numbers read as "75" rather than "75.00" while 82.5 stays "82.5" and 66.67 stays "66.67".
    */
-  format(decimals = 1): string {
+  format(decimals = 2): string {
     if (!Number.isInteger(decimals) || decimals < 0 || decimals > 2) {
       throw new Error(`decimals must be 0..2, was ${decimals}`);
     }
