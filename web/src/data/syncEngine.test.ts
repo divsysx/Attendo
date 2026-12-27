@@ -1,6 +1,7 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AttendanceSyncPolicy, formatIsoInstant, parseIsoInstantMs } from '../core';
+import { createAttendanceRepo } from './attendanceRepo';
 import { createBackupService } from './backupService';
 import { createAttendoDb, type AttendoDb } from './db';
 import {
@@ -169,6 +170,74 @@ describe('SyncEngine (PULL -> PUSH, C1/C2/C4/C7/C9/L2)', () => {
     })));
     return createSyncEngine({ db, transport: cloud, nowMs: () => 2000 });
   }
+
+  it('quarantines Android history, prunes invalid drafts and uploads only current sessions', async () => {
+    const engine = await seed(2);
+    await engine.pushOnlyForTest('u');
+    const old = [...cloud.courses.values()][0]!;
+    const [marked, draft] = [...cloud.sessions.values()];
+    const later = formatIsoInstant(1500);
+    await cloud.upsertCourses([{ ...old, archived: true, client_updated_at: later }]);
+    await cloud.upsertSessions([
+      { ...marked!, units_mask_bits: 0, client_updated_at: later },
+      { ...draft!, status: 'SCHEDULED', client_updated_at: later },
+    ]);
+    const send = vi.spyOn(cloud, 'upsertSessions');
+    expect(await engine.syncNow('u')).toEqual({ ok: true });
+    expect(await db.sessions.count()).toBe(1);
+    expect((await db.sessions.toArray())[0]).toMatchObject({ status: 'HELD', unitsMaskBits: 0 });
+    expect(send.mock.calls.flatMap(([rows]) => rows).filter(r => !r.deleted_at)).toEqual([]);
+    expect(cloud.sessions.get(draft!.id)?.deleted_at).toBeTruthy();
+    expect(cloud.sessions.get(marked!.id)?.deleted_at).toBeNull();
+    expect(await engine.syncNow('u')).toEqual({ ok: true });
+    expect(await db.sessions.count()).toBe(1);
+  });
+
+  it('never converts an unresolved remote semester into a null-semester course', async () => {
+    const engine = await seed(1);
+    await engine.pushOnlyForTest('u');
+    const existing = [...cloud.courses.values()][0]!;
+    await cloud.upsertCourses([{ ...existing, id: crypto.randomUUID(), semester_id: crypto.randomUUID(), code: 'GHOST' }]);
+    expect(await engine.syncNow('u')).toEqual({ ok: true });
+    expect((await db.courses.toArray()).map(c => c.code)).toEqual(['M1']);
+  });
+
+  it('rechecks active membership between session chunks during rollover', async () => {
+    const engine = await seed(463);
+    const push = cloud.upsertSessions.bind(cloud);
+    vi.spyOn(cloud, 'upsertSessions').mockImplementationOnce(async rows => {
+      const result = await push(rows);
+      await db.semesters.toCollection().modify({ archived: true });
+      return result;
+    });
+    await engine.sync('u');
+    expect(cloud.sessions.size).toBe(400);
+  });
+
+  it('does not let automatic cleanup erase a newer mark from an offline Android device', async () => {
+    const engine = await seed(1);
+    await db.sessions.toCollection().modify({ status: 'SCHEDULED' });
+    await engine.pushOnlyForTest('u');
+    const row = [...cloud.sessions.values()][0]!;
+    await cloud.upsertSessions([{ ...row, status: 'HELD', client_updated_at: formatIsoInstant(1500) }]);
+    await db.courses.toCollection().modify({ archived: true, clientUpdatedAt: 2000 });
+    await createAttendanceRepo(db, { nowMs: () => 3000 }).maintainAttendance();
+    expect(await db.sessions.count()).toBe(0);
+    expect(await engine.syncNow('u')).toEqual({ ok: true });
+    expect(cloud.sessions.get(row.id)).toMatchObject({ status: 'HELD', deleted_at: null });
+    expect((await db.sessions.toArray()).map(s => s.status)).toEqual(['HELD']);
+  });
+
+  it('binds a genuine Android orphan to the active semester on pull', async () => {
+    const engine = await seed(1);
+    await engine.pushOnlyForTest('u');
+    const course = [...cloud.courses.values()][0]!;
+    await cloud.upsertCourses([{ ...course, code: 'LEGACY', id: crypto.randomUUID(), semester_id: null }]);
+    expect(await engine.syncNow('u')).toEqual({ ok: true });
+    const legacy = await db.courses.where('code').equals('LEGACY').first();
+    expect(legacy?.semesterId).toBe((await db.semesters.toArray())[0]?.id);
+    expect(cloud.courses.get(legacy!.cloudId!)?.semester_id).toBe(course.semester_id);
+  });
 
   it('restores 463 sessions over legacy UUIDs without a conflict or deleting the phone’s parents', async () => {
     const engine = await seed(463);

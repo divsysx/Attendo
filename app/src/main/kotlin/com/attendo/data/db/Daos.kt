@@ -10,13 +10,43 @@ import com.attendo.core.model.SemesterType
 import kotlinx.coroutines.flow.Flow
 import java.time.LocalDate
 
+// Room tracks the semester and course tables in these queries, so a rollover
+// invalidates the review flows even if no pattern or session itself changed.
+private const val CURRENT_SEMESTER =
+    "SELECT * FROM semesters WHERE archived = 0 ORDER BY startDate DESC LIMIT 1"
+
+// Allow true legacy courses before the first semester exists. If the only
+// semesters are archived there is no live term to adopt them into.
+private const val ACTIVE_SCOPE = """
+    LEFT JOIN ($CURRENT_SEMESTER) AS term ON 1 = 1
+    WHERE c.archived = 0 AND (c.semesterId IS NULL OR c.semesterId = term.id)
+      AND (term.id IS NOT NULL OR NOT EXISTS (SELECT 1 FROM semesters))
+"""
+private const val ACTIVE_COURSES = "SELECT c.* FROM courses AS c $ACTIVE_SCOPE"
+private const val ACTIVE_PATTERNS = """
+    SELECT p.* FROM patterns AS p JOIN courses AS c ON c.id = p.courseId
+    $ACTIVE_SCOPE
+"""
+
+// Keep reviewed history under retired patterns for duplicate suppression.
+// Pending positive pattern references must still resolve to an effective slot.
+private const val ACTIVE_SESSIONS = """
+    SELECT s.* FROM sessions AS s JOIN courses AS c ON c.id = s.courseId
+    LEFT JOIN patterns AS p ON p.id = s.patternId
+    $ACTIVE_SCOPE
+      AND (term.id IS NULL OR s.date BETWEEN term.startDate AND term.endDate)
+      AND (p.id IS NULL OR p.courseId = s.courseId)
+      AND (s.status != 'SCHEDULED' OR s.patternId IS NULL OR s.patternId < 0
+           OR (s.date >= p.effectiveFrom AND (p.effectiveTo IS NULL OR s.date <= p.effectiveTo)))
+"""
+
 @Dao
 interface CourseDao {
 
     @Query("SELECT * FROM courses ORDER BY archived, code")
     fun observeAll(): Flow<List<CourseEntity>>
 
-    @Query("SELECT * FROM courses WHERE archived = 0 ORDER BY code")
+    @Query("$ACTIVE_COURSES ORDER BY c.code")
     fun observeActive(): Flow<List<CourseEntity>>
 
     @Query("SELECT * FROM courses WHERE id = :id")
@@ -70,8 +100,17 @@ interface CourseDao {
      * of a closed record, and rewriting it would change a figure they can no longer see
      * why moved.
      */
-    @Query("SELECT * FROM courses WHERE archived = 0")
+    @Query(ACTIVE_COURSES)
     suspend fun active(): List<CourseEntity>
+
+    @Query("$ACTIVE_COURSES AND c.id = :id")
+    suspend fun activeById(id: Long): CourseEntity?
+
+    @Query(
+        "SELECT EXISTS ($ACTIVE_COURSES AND c.id = :id " +
+            "AND (term.id IS NULL OR :date BETWEEN term.startDate AND term.endDate))",
+    )
+    suspend fun canSchedule(id: Long, date: LocalDate): Boolean
 
     @Insert
     suspend fun insert(course: CourseEntity): Long
@@ -133,10 +172,10 @@ interface SemesterDao {
      * figure it had. Archived semesters are excluded because archiving is exactly the act of
      * saying "not this one any more".
      */
-    @Query("SELECT * FROM semesters WHERE archived = 0 ORDER BY startDate DESC LIMIT 1")
+    @Query(CURRENT_SEMESTER)
     fun observeCurrent(): Flow<SemesterEntity?>
 
-    @Query("SELECT * FROM semesters WHERE archived = 0 ORDER BY startDate DESC LIMIT 1")
+    @Query(CURRENT_SEMESTER)
     suspend fun current(): SemesterEntity?
 
     @Query("SELECT * FROM semesters WHERE year = :year AND type = :type")
@@ -214,6 +253,12 @@ interface SemesterDao {
 @Dao
 interface PatternDao {
 
+    @Query(ACTIVE_PATTERNS)
+    suspend fun active(): List<PatternEntity>
+
+    @Query("$ACTIVE_PATTERNS ORDER BY p.dayOfWeek, p.startHour")
+    fun observeActive(): Flow<List<PatternEntity>>
+
     @Query("SELECT * FROM patterns ORDER BY dayOfWeek, startHour")
     fun observeAll(): Flow<List<PatternEntity>>
 
@@ -277,13 +322,22 @@ interface PatternDao {
 @Dao
 interface SessionDao {
 
+    @Query("$ACTIVE_SESSIONS ORDER BY s.date, s.startHour")
+    fun observeActive(): Flow<List<SessionEntity>>
+
+    @Query("$ACTIVE_SESSIONS AND s.date BETWEEN :from AND :to ORDER BY s.date, s.startHour")
+    suspend fun activeBetween(from: LocalDate, to: LocalDate): List<SessionEntity>
+
+    @Query("$ACTIVE_SESSIONS AND s.id = :id")
+    suspend fun activeById(id: Long): SessionEntity?
+
     @Query("SELECT * FROM sessions ORDER BY date, startHour")
     fun observeAll(): Flow<List<SessionEntity>>
 
-    @Query("SELECT * FROM sessions WHERE date BETWEEN :from AND :to ORDER BY date, startHour")
+    @Query("$ACTIVE_SESSIONS AND s.date BETWEEN :from AND :to ORDER BY s.date, s.startHour")
     fun observeBetween(from: LocalDate, to: LocalDate): Flow<List<SessionEntity>>
 
-    @Query("SELECT * FROM sessions WHERE date = :date ORDER BY startHour")
+    @Query("$ACTIVE_SESSIONS AND s.date = :date ORDER BY s.startHour")
     fun observeOn(date: LocalDate): Flow<List<SessionEntity>>
 
     @Query("SELECT * FROM sessions WHERE courseId = :courseId ORDER BY date, startHour")

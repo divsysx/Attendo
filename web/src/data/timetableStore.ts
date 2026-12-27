@@ -9,6 +9,7 @@ import {
   type RolloverDecision,
   type TimetableBundle,
 } from '../core';
+import { readScope, scopeTables } from './attendanceScope';
 import type { AttendoDb } from './db';
 
 const RATE_LIMIT_MS = 6 * 3600 * 1000;
@@ -184,9 +185,9 @@ export function createTimetableStore(options: TimetableStoreOptions): TimetableS
     async evaluateRollover(currentSemester: Semester | null): Promise<RolloverDecision | null> {
       if (!currentBundle?.termHint) return null;
       const bundledSem = currentBundle.termHint.toSemester();
-      const courseCount = await db.courses.count();
-      const sessionCount = await db.sessions.count();
-      const hasTrackedData = courseCount > 0 || sessionCount > 0;
+      const hasTrackedData = await db.courses.filter(c =>
+        !c.archived && (c.semesterId === null || c.semesterId === currentSemester?.id),
+      ).count() > 0;
       const decision = detectRollover(currentSemester, bundledSem, hasTrackedData);
       return decision.kind === 'RolloverRequired' ? decision : null;
     },
@@ -196,11 +197,13 @@ export function createTimetableStore(options: TimetableStoreOptions): TimetableS
       if (!currentBundle) {
         return { appliedToSequence: 0, appliedPlansCount: 0, summary: null };
       }
+      await input.pullBeforeMigration?.();
       const settings = await db.settings.get('singleton');
       const lastAppliedSeq = settings?.appliedTimetableSequence ?? 0;
-
-      if (input.pullBeforeMigration) {
-        await input.pullBeforeMigration();
+      const scope = await readScope(db);
+      const hint = currentBundle.termHint;
+      if (scope.semester && hint && (hint.year !== scope.semester.year || hint.type !== scope.semester.type)) {
+        return { appliedToSequence: lastAppliedSeq, appliedPlansCount: 0, summary: null };
       }
 
       const pendingCutovers = currentBundle.migrations
@@ -211,8 +214,8 @@ export function createTimetableStore(options: TimetableStoreOptions): TimetableS
       const summaries: string[] = [];
 
       if (pendingCutovers.length > 0 && input.section) {
-        const courseRows = await db.courses.toArray();
-        const patternRows = await db.patterns.toArray();
+        const courseRows = scope.active;
+        const patternRows = scope.patterns;
         const courseCloudById = new Map<number, string | null>();
         for (const c of courseRows) {
           if (c.id !== undefined) courseCloudById.set(c.id, c.cloudId);
@@ -278,9 +281,11 @@ export function createTimetableStore(options: TimetableStoreOptions): TimetableS
 
           await db.transaction(
             'rw',
-            [db.courses, db.patterns, db.sessions, db.syncTombstones, db.syncState],
+            [...scopeTables(db), db.sessions, db.syncTombstones, db.syncState],
             async () => {
+              const current = await readScope(db);
               for (const change of plan.changes) {
+                if (!current.ids.has(change.courseId)) continue;
                 if (change.isEmpty) continue;
                 const parentCourseCloudId = courseCloudById.get(change.courseId) ?? null;
                 if (change.renamed) {
@@ -319,7 +324,7 @@ export function createTimetableStore(options: TimetableStoreOptions): TimetableS
                     cutoverPrev >= oldPat.effectiveFrom ? cutoverPrev : oldPat.effectiveFrom;
 
                   for (const s of oldSessions) {
-                    if (s.id === undefined) continue;
+                    if (s.id === undefined || s.courseId !== change.courseId) continue;
                     if (s.status === 'SCHEDULED' && s.date > lastEffective) {
                       if (s.cloudId) {
                         await db.syncTombstones.put({
@@ -376,10 +381,7 @@ export function createTimetableStore(options: TimetableStoreOptions): TimetableS
       }
 
       if (settings) {
-        await db.settings.put({
-          ...settings,
-          appliedTimetableSequence: currentBundle.sequence,
-        });
+        await db.settings.update('singleton', { appliedTimetableSequence: currentBundle.sequence });
       } else {
         await db.settings.put({
           id: 'singleton',

@@ -43,11 +43,7 @@ export function TimetablePage() {
 
   // Materialize missing sessions for the visible week
   useEffect(() => {
-    void (async () => {
-      for (const d of weekDates) {
-        await ensureSessionsForDate(d);
-      }
-    })();
+    void ensureSessionsForDate(weekDates[0]!, weekDates[5]!);
   }, [weekDates, ensureSessionsForDate]);
 
   const courseById = useMemo(
@@ -69,8 +65,8 @@ export function TimetablePage() {
   }, [sessionModels, weekDates]);
 
   const selectedSession = useMemo(
-    () => sessionModels.find((s) => s.id === selectedSessionId) ?? null,
-    [sessionModels, selectedSessionId],
+    () => sessionModels.find(s => s.id === selectedSessionId && weekDates.includes(s.date)) ?? null,
+    [sessionModels, selectedSessionId, weekDates],
   );
 
   // Keyboard shortcuts for Quick Review Inspector (P / A / C / 1-9 / Esc)
@@ -85,6 +81,8 @@ export function TimetablePage() {
       const key = e.key.toLowerCase();
       if (key === 'escape') {
         setSelectedSessionId(null);
+      } else if (selectedSession.date > today) {
+        return;
       } else if (key === 'p') {
         e.preventDefault();
         void (async () => {
@@ -125,7 +123,7 @@ export function TimetablePage() {
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [reload, selectedSession, services.repo, showToast]);
+  }, [reload, selectedSession, services.repo, showToast, today]);
 
   const currentHour = nowDate.getHours();
   const currentMinuteFraction = nowDate.getMinutes() / 60;
@@ -207,6 +205,7 @@ export function TimetablePage() {
               <SessionCard
                 key={s.id}
                 session={s}
+                disabled={s.date > today}
                 course={courseById.get(s.courseId)}
                 onCourseClick={() => navigate(`/courses/${s.courseId}`)}
                 onApprove={async (maskBits) => {
@@ -295,6 +294,7 @@ export function TimetablePage() {
                     const rowStart = Math.max(1, s.startHour - 8);
                     const span = Math.max(1, Math.min(18 - s.startHour, s.unitsPlanned));
                     const course = courseById.get(s.courseId);
+                    if (!course) return null;
                     const isSelected = s.id === selectedSessionId;
 
                     return (
@@ -308,7 +308,7 @@ export function TimetablePage() {
                         )} ${isSelected ? 'ring-2 ring-[var(--focus-ring)]' : ''}`}
                       >
                         <div className="truncate font-semibold">
-                          {course ? course.code : `#${s.courseId}`}
+                          {course.code}
                         </div>
                         <div className="tabular-nums truncate text-[10px]">
                           {s.room ?? TimeGrid.rangeLabel(s.startHour, s.unitsPlanned)}
@@ -341,6 +341,7 @@ export function TimetablePage() {
             <div className="p-3">
               <SessionCard
                 session={selectedSession}
+                disabled={selectedSession.date > today}
                 course={courseById.get(selectedSession.courseId)}
                 onCourseClick={() => navigate(`/courses/${selectedSession.courseId}`)}
                 onApprove={async (maskBits) => {

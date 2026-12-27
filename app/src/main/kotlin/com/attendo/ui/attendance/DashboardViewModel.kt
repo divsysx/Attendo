@@ -157,9 +157,9 @@ class DashboardViewModel(
     }
 
     val state: StateFlow<DashboardUiState> = combine(
-        attendance.courses,
-        attendance.patterns,
-        attendance.sessions,
+        attendance.activeCourses,
+        attendance.activePatterns,
+        attendance.activeSessions,
         settingsAndPrompt,
         semesters.current,
     ) { courses, patterns, sessions, (appSettings, dismissedPromptKey, loadedTimetable), semester ->
@@ -175,8 +175,7 @@ class DashboardViewModel(
         // hand-added course and the pre-semesters install, and they belong to no term, so
         // leaving them out would make a student's own courses silently vanish from their
         // percentage. The window still bounds them by date, so nothing outside the term counts.
-        val active = courses.filterNot { it.archived }
-            .filter { semester == null || it.semesterId == null || it.isIn(semester) }
+        val active = courses.filter { semester == null || it.semesterId == null || it.isIn(semester) }
         val activeIds = active.mapTo(mutableSetOf()) { it.id }
         val activePatterns = patterns.filter { it.courseId in activeIds }
         val ownSessions = sessions.filter { it.courseId in activeIds }
@@ -268,9 +267,10 @@ class DashboardViewModel(
                 patterns = activePatterns,
                 existing = ownSessions,
                 calendar = effectiveCalendar,
+                semester = semester,
             ),
-            anyCourses = courses.isNotEmpty(),
-            courseById = courses.associateBy { it.id },
+            anyCourses = active.isNotEmpty(),
+            courseById = active.associateBy { it.id },
         )
     }
         .flowOn(Dispatchers.Default)

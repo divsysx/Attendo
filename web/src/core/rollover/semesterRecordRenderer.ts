@@ -94,21 +94,10 @@ export const SemesterRecordRenderer = {
       args.today,
     );
     const window = args.start.windowIn(args.semester);
-    const semesterCourseIds = new Set(
-      args.courses
-        .filter((c) => c.semesterId === null || c.semesterId === args.semester.id)
-        .map((c) => c.id),
-    );
-    const courseById = new Map(args.courses.map((c) => [c.id, c]));
+    // The summary and the per-class appendix share the exact same course join.
+    const courseById = new Map(stats.perCourse.map(({ course }) => [course.id, course]));
 
     const courseRows: SemesterRecordCourseRow[] = stats.perCourse
-      .filter(
-        (cs) =>
-          !cs.course.archived ||
-          cs.sessionsHeld > 0 ||
-          cs.sessionsCancelled > 0 ||
-          cs.sessionsAwaitingReview > 0,
-      )
       .slice()
       .sort(
         (a, b) =>
@@ -128,14 +117,14 @@ export const SemesterRecordRenderer = {
       }));
 
     const sessionRows: SemesterRecordSessionRow[] = args.sessions
-      .filter((s) => semesterCourseIds.has(s.courseId) && window.containsDate(s.date))
+      .filter((s) => courseById.has(s.courseId) && window.containsDate(s.date))
       .slice()
       .sort((a, b) => compareIsoDate(a.date, b.date) || a.startHour - b.startHour)
       .map((s) => {
         const attended = s.status === 'HELD' ? s.unitsAttended : 0;
         return {
           date: s.date,
-          courseCode: courseById.get(s.courseId)?.code ?? '—',
+          courseCode: courseById.get(s.courseId)!.code,
           startHour: s.startHour,
           unitsPlanned: s.unitsPlanned,
           unitsAttended: attended,

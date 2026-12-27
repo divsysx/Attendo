@@ -351,8 +351,8 @@ export function RoomsPage() {
     return map;
   }, [effectiveTimetable, selectedDay]);
 
-  const activeRoom = paramRoom ?? statuses[0]?.room ?? null;
-  const activeRoomStatus = statuses.find((s) => s.room === activeRoom) ?? null;
+  const activeRoomStatus = paramRoom ? statuses.find(s => s.room === paramRoom) : statuses[0];
+  const activeRoom = activeRoomStatus?.room ?? null;
 
   // Weekly schedule for the active room
   const weeklyRoomSchedule = useMemo(() => {
@@ -369,11 +369,11 @@ export function RoomsPage() {
   const myPollIds = useMemo(() => new Set(myPolls.map((p) => p.id)), [myPolls]);
 
   const roomObservations = useMemo(
-    () => observations.filter((o) => !activeRoom || o.room === activeRoom),
+    () => observations.filter(o => activeRoom && o.room === activeRoom),
     [observations, activeRoom],
   );
   const roomPolls = useMemo(
-    () => polls.filter((p) => !activeRoom || p.room === activeRoom),
+    () => polls.filter(p => activeRoom && p.room === activeRoom),
     [polls, activeRoom],
   );
 

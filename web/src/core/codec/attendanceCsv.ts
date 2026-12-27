@@ -48,7 +48,8 @@ export const AttendanceCsv = {
     );
     const activeIds = new Set(activeCourses.map((c) => c.id));
     const scopedSessions = snapshot.sessions.filter(
-      (session) => activeIds.has(session.courseId) && window.containsDate(session.date),
+      (session) => activeIds.has(session.courseId) && session.date >= semester.startDate &&
+        session.date <= semester.endDate && window.containsDate(session.date),
     );
     return AttendanceCsv.export(
       snapshot.copy({

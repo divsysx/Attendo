@@ -58,8 +58,10 @@ describe('SemesterRecordRenderer + renderSemesterRecordPdf (Web vector A4 PDF)',
 
     const doc = SemesterRecordRenderer.render({
       semester,
-      courses: [c1, c2],
-      sessions,
+      courses: [c1, c2, c1.copy({ id: 3, code: 'ARCHIVE', archived: true }),
+        c1.copy({ id: 4, code: 'OTHER', semesterId: 2 })],
+      sessions: [...sessions, sessions[0]!.copy({ id: 46, courseId: 3 }),
+        sessions[0]!.copy({ id: 47, courseId: 4 })],
       overallTarget: Percent.ofBasisPoints(7500),
       start: new AttendanceStart('UNIVERSITY', null),
       today: '2026-10-01',
@@ -74,6 +76,7 @@ describe('SemesterRecordRenderer + renderSemesterRecordPdf (Web vector A4 PDF)',
     );
     expect(doc.courses.find((c) => c.code === 'EMPTY')?.percent).toBeNull();
     expect(doc.sessions).toHaveLength(45);
+    expect(doc.sessions.every(s => s.courseCode === 'ADEC')).toBe(true);
 
     const bytes = await renderSemesterRecordPdf(doc);
     // Valid PDF header

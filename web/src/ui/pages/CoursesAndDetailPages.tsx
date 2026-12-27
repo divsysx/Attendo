@@ -50,7 +50,7 @@ export function CoursesPage() {
     activeSemester,
     activeSemesterModel,
     courseModels,
-    allCourseModels,
+    archivedCourseModels: archivedCourses,
     patternModels,
     sessionModels,
     calendar,
@@ -85,11 +85,6 @@ export function CoursesPage() {
     window.addEventListener('keydown', onEsc);
     return () => window.removeEventListener('keydown', onEsc);
   }, [newOpen]);
-
-  const archivedCourses = useMemo(
-    () => allCourseModels.filter((c) => c.archived),
-    [allCourseModels],
-  );
 
   return (
     <div className="space-y-5">
@@ -400,7 +395,7 @@ export function CoursesPage() {
 export function CourseEditorPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { allCourseModels, effectiveTimetable, updateCourse, deleteCourse, showToast } = useApp();
+  const { courseModels, effectiveTimetable, updateCourse, deleteCourse, showToast } = useApp();
 
   const facultyOptions = useMemo(
     () => facultyOptionsFrom(effectiveTimetable?.faculty),
@@ -408,7 +403,7 @@ export function CourseEditorPage() {
   );
 
   const courseId = Number(id);
-  const course = allCourseModels.find((c) => c.id === courseId) ?? null;
+  const course = courseModels.find((c) => c.id === courseId) ?? null;
 
   const [code, setCode] = useState(() => course?.code ?? '');
   const [name, setName] = useState(() => course?.name ?? '');
@@ -465,7 +460,7 @@ export function CourseEditorPage() {
               archived,
             });
             showToast('Course saved');
-            navigate(`/courses/${course.id}`, { replace: true });
+            navigate(archived ? '/courses' : `/courses/${course.id}`, { replace: true });
           }}
         >
           <div>
@@ -604,7 +599,7 @@ export function CourseDetailPage() {
   const {
     today,
     activeSemesterModel,
-    allCourseModels,
+    courseModels,
     patternModels,
     sessionModels,
     settings,
@@ -619,7 +614,7 @@ export function CourseDetailPage() {
   } = useApp();
 
   const courseId = Number(id);
-  const course = allCourseModels.find((c) => c.id === courseId) ?? null;
+  const course = courseModels.find((c) => c.id === courseId) ?? null;
 
   const [draftTargetBp, setDraftTargetBp] = useState<number>(
     () => course?.targetPercent.basisPoints ?? 7500,

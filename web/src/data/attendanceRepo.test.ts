@@ -1,5 +1,6 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AcademicCalendar } from '../core';
 import { createAttendoDb, type AttendoDb } from './db';
 import { createAttendanceRepo, type AttendanceRepo } from './attendanceRepo';
 
@@ -24,6 +25,101 @@ describe('AttendanceRepo (Dexie + domain invariants)', () => {
   afterEach(async () => {
     repo.dispose();
     await db.delete();
+  });
+
+  const oldTerm = { year: 2025, type: 'ODD' as const, startDate: '2025-08-01', endDate: '2025-12-15' };
+  const newTerm = { year: 2026, type: 'EVEN' as const, startDate: '2026-01-05', endDate: '2026-05-15' };
+  const course = (semesterId: number | null, code: string) => repo.createCourse({
+    semesterId, code, name: code, targetBasisPoints: 7500, colorArgb: 0,
+  });
+  const slot = { startHour: 9, kind: 'LECTURE' as const, room: 'R1' };
+  const extra = (courseId: number, date: string) =>
+    repo.createAdhocSession({ courseId, date, ...slot, unitsPlanned: 1 });
+
+  it('restricts generation to the active term even with a wider calendar and explicit course IDs', async () => {
+    const old = await course(await repo.createSemester(oldTerm), 'OLD');
+    const current = await course(await repo.createSemester(newTerm), 'NEW');
+    const orphan = await course(null, 'LEGACY');
+    for (const courseId of [old, current, orphan]) {
+      await db.patterns.add({ courseId, ...slot, units: 1, dayOfWeek: 'MONDAY',
+        effectiveFrom: oldTerm.startDate, effectiveTo: null, cloudId: null, clientUpdatedAt: 1 });
+    }
+    const calendar = new AcademicCalendar({ termStart: '2025-12-29', termEnd: '2026-01-05' });
+    const generate = () => repo.materializeScheduledSessions('2026-01-05', calendar, new Set([old, current, orphan]));
+    await Promise.all([generate(), generate()]);
+    const sessions = await db.sessions.toArray();
+    expect(sessions.map(s => [s.courseId, s.date])).toEqual([[current, '2026-01-05'], [orphan, '2026-01-05']]);
+  });
+
+  it('rolls over atomically, binds orphans to their original term and prunes only invalid drafts', async () => {
+    const term = await repo.createSemester(oldTerm);
+    const old = await course(term, 'OLD');
+    const orphan = await course(null, 'LEGACY');
+    const marked = await extra(old, '2025-08-04');
+    await repo.approveSession(marked);
+    const cancelled = await extra(old, '2025-08-05');
+    await repo.cancelSession(cancelled, 'HOLIDAY');
+    const draft = await extra(old, '2025-08-06');
+    await db.courses.update(old, { cloudId: 'old-course' });
+    await db.sessions.update(draft, { cloudId: 'old-draft', date: newTerm.startDate });
+    const before = await db.sessions.bulkGet([marked, cancelled]);
+    const next = await repo.rollOver(term, newTerm, 42);
+    expect((await db.settings.get('singleton'))?.activeSemesterId).toBe(next);
+    expect(await db.courses.get(orphan)).toMatchObject({ semesterId: term, archived: true });
+    expect(await db.sessions.get(draft)).toBeUndefined();
+    expect(await db.syncTombstones.get('old-draft')).toMatchObject({ table: 'sessions', parentCloudId: 'old-course' });
+    await repo.markSessionAbsent(marked);
+    await repo.reopenSession(cancelled);
+    await repo.deleteSession(marked);
+    expect(await db.sessions.bulkGet([marked, cancelled])).toEqual(before);
+  });
+
+  it('rechecks course, semester and date inside each edit, including stale undo and reschedule', async () => {
+    const term = await repo.createSemester(newTerm);
+    const id = await course(term, 'CURRENT');
+    const draft = await extra(id, newTerm.startDate);
+    await expect(extra(id, '2026-05-16')).rejects.toThrow();
+    await expect(repo.rescheduleSession(draft, '2026-01-04', 10, null)).rejects.toThrow();
+    await db.courses.update(id, { archived: true });
+    await repo.approveSession(draft);
+    await repo.markSessionAbsent(draft);
+    await repo.cancelSession(draft, 'HOLIDAY');
+    await repo.resizeSession(draft, 2);
+    expect(await db.sessions.get(draft)).toMatchObject({ status: 'SCHEDULED', unitsPlanned: 1 });
+    await expect(extra(id, newTerm.startDate)).rejects.toThrow();
+    await expect(repo.createPattern({ courseId: id, ...slot, units: 1, dayOfWeek: 'MONDAY',
+      effectiveFrom: newTerm.startDate })).rejects.toThrow();
+    expect(await db.sessions.count()).toBe(1);
+  });
+
+  it('removes duplicate stored drafts for a marked slot, preserving real same-day extras', async () => {
+    const id = await course(await repo.createSemester(newTerm), 'NEW');
+    const patternId = await repo.createPattern({ courseId: id, ...slot, dayOfWeek: 'MONDAY', units: 1,
+      effectiveFrom: newTerm.startDate });
+    await repo.materializeScheduledSessions(newTerm.startDate, new AcademicCalendar({
+      termStart: newTerm.startDate, termEnd: newTerm.endDate,
+    }));
+    const { id: marked, ...draft } = (await db.sessions.where('patternId').equals(patternId).first())!;
+    await repo.approveSession(marked!, 0);
+    await db.sessions.add(draft);
+    const adhoc = await extra(id, newTerm.startDate);
+    await repo.maintainAttendance();
+    expect((await db.sessions.toArray()).map(s => s.id)).toEqual([marked, adhoc]);
+  });
+
+  it('honors an explicit active selection and never falls back to an archived term', async () => {
+    const first = await repo.createSemester(oldTerm);
+    const id = await course(first, 'SELECTED');
+    const next = await repo.rollOver(first, newTerm);
+    await db.semesters.update(first, { archived: false });
+    await db.courses.update(id, { archived: false });
+    await db.settings.update('singleton', { activeSemesterId: first });
+    expect(await extra(id, oldTerm.startDate)).toBeGreaterThan(0);
+    await db.semesters.update(first, { archived: true });
+    await db.semesters.update(next, { archived: true });
+    await expect(extra(id, oldTerm.startDate)).rejects.toThrow();
+    await repo.maintainAttendance();
+    expect(await db.sessions.count()).toBe(0);
   });
 
   it('enforces strictly monotonic nextWriteMillis even when wall clock jumps backward', async () => {

@@ -132,10 +132,10 @@ export function SettingsPage() {
               <input
                 id="settings-term-start"
                 type="date"
-                value={settings.termStart}
+                value={calendar.termStart}
                 onChange={(e) => {
                   const val = e.target.value as IsoDate;
-                  if (/^\d{4}-\d{2}-\d{2}$/.test(val) && val <= settings.termEnd) {
+                  if (/^\d{4}-\d{2}-\d{2}$/.test(val) && val <= calendar.termEnd) {
                     void updateSettings({ termStart: val });
                     showToast('Term start updated');
                   }
@@ -153,10 +153,10 @@ export function SettingsPage() {
               <input
                 id="settings-term-end"
                 type="date"
-                value={settings.termEnd}
+                value={calendar.termEnd}
                 onChange={(e) => {
                   const val = e.target.value as IsoDate;
-                  if (/^\d{4}-\d{2}-\d{2}$/.test(val) && val >= settings.termStart) {
+                  if (/^\d{4}-\d{2}-\d{2}$/.test(val) && val >= calendar.termStart) {
                     void updateSettings({ termEnd: val });
                     showToast('Term end updated');
                   }
@@ -402,6 +402,7 @@ export function SettingsPage() {
 export function TargetsPage() {
   const {
     settings,
+    calendar,
     courseModels,
     updateSettings,
     applyDefaultTargetToActiveCourses,
@@ -491,8 +492,8 @@ export function TargetsPage() {
               <input
                 id="joined-on-date"
                 type="date"
-                min={settings.termStart}
-                max={settings.termEnd}
+                min={calendar.termStart}
+                max={calendar.termEnd}
                 value={settings.joinedOn ?? ''}
                 onChange={(e) =>
                   void updateSettings({
@@ -503,8 +504,8 @@ export function TargetsPage() {
               />
               {!settings.joinedOn && (
                 <p role="alert" className="text-xs text-[var(--band-awaiting-text)]">
-                  Pick your joining date between {formatShortDate(settings.termStart)} and{' '}
-                  {formatShortDate(settings.termEnd)} so earlier classes are excluded.
+                  Pick your joining date between {formatShortDate(calendar.termStart)} and{' '}
+                  {formatShortDate(calendar.termEnd)} so earlier classes are excluded.
                 </p>
               )}
             </div>
@@ -708,7 +709,7 @@ export function BackupPage() {
     services,
     auth,
     today,
-    allCourseModels,
+    courseModels,
     sessionModels,
     window: attendanceWindow,
     hasSafetySnapshot,
@@ -750,7 +751,7 @@ export function BackupPage() {
     const tally = AttendanceEngine.tallyOf(attendanceWindow.filter(sessionModels));
     const dates = sessionModels.map((s) => s.date).sort();
     return {
-      courses: allCourseModels.length,
+      courses: courseModels.length,
       sessions: sessionModels.length,
       pct: tally.percent ? `${tally.percent.format(2)}%` : '—',
       range:
@@ -758,7 +759,7 @@ export function BackupPage() {
           ? `${formatShortDate(dates[0]!)} – ${formatShortDate(dates[dates.length - 1]!)}`
           : 'No sessions yet',
     };
-  }, [allCourseModels.length, attendanceWindow, sessionModels]);
+  }, [courseModels.length, attendanceWindow, sessionModels]);
 
   async function onFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -798,6 +799,7 @@ export function BackupPage() {
 
       {/* On this browser summary */}
       <GroupedSurface title="On this browser" bodyClassName="p-4">
+        <p className="mb-2 text-xs text-[var(--ink-muted)]">Current semester</p>
         <dl className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
           <div>
             <dt className="text-[var(--ink-muted)]">Courses</dt>

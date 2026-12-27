@@ -88,6 +88,7 @@ export const SessionGenerator = {
     from: IsoDate,
     to: IsoDate,
     calendar: AcademicCalendar,
+    activeCourseIds?: ReadonlySet<number>,
   ): SessionDraft[] {
     if (patterns.length === 0) return [];
 
@@ -95,7 +96,7 @@ export const SessionGenerator = {
     const end = minIsoDate(to, calendar.termEnd);
     if (compareIsoDate(end, start) < 0) return [];
 
-    const existingList = Array.isArray(existing) ? existing : Array.from(existing);
+    const existingList = Array.from(existing).filter(s => !activeCourseIds || activeCourseIds.has(s.courseId));
     const occupied = new Set<string>();
     for (const session of existingList) {
       if (session.patternId !== null) {
@@ -106,6 +107,7 @@ export const SessionGenerator = {
     const patternsById = new Map<number, SessionPattern>();
     const patternsByDay = new Map<string, SessionPattern[]>();
     for (const p of patterns) {
+      if (activeCourseIds && !activeCourseIds.has(p.courseId)) continue;
       patternsById.set(p.id, p);
       const list = patternsByDay.get(p.dayOfWeek);
       if (list) list.push(p);
@@ -142,11 +144,12 @@ export const SessionGenerator = {
     patterns: readonly SessionPattern[],
     existing: Iterable<ClassSession>,
     calendar: AcademicCalendar,
+    activeCourseIds?: ReadonlySet<number>,
   ): DayPlan {
     const stored = Array.from(existing)
-      .filter((s) => s.date === date)
+      .filter(s => s.date === date && calendar.isWithinTerm(date) && (!activeCourseIds || activeCourseIds.has(s.courseId)))
       .sort((a, b) => a.startHour - b.startHour);
-    const missing = SessionGenerator.draftsFor(patterns, stored, date, date, calendar);
+    const missing = SessionGenerator.draftsFor(patterns, stored, date, date, calendar, activeCourseIds);
     const awaitingReview = stored.filter((s) => s.isAwaitingReview);
     const unitsPendingApproval =
       awaitingReview.reduce((sum, s) => sum + s.unitsPlanned, 0) +

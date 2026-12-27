@@ -1,3 +1,4 @@
+import { attendanceScope, pruneDrafts, scopeTables } from './attendanceScope';
 import {
   AcademicCalendar,
   AttendanceCsv,
@@ -76,13 +77,23 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
   const nowMs = options.nowMs ?? (() => Date.now());
 
   async function buildSnapshotFromDb(): Promise<BackupSnapshot> {
-    const [semRows, courseRows, patternRows, sessionRows, settings] = await Promise.all([
-      db.semesters.toArray(),
-      db.courses.toArray(),
-      db.patterns.toArray(),
-      db.sessions.toArray(),
-      db.settings.get('singleton'),
-    ]);
+    const [semRows, courseRows, patternRows, sessionRows, settings] = await db.transaction(
+      'r', [...scopeTables(db), db.sessions], () => Promise.all([
+        db.semesters.toArray(),
+        db.courses.toArray(),
+        db.patterns.toArray(),
+        db.sessions.toArray(),
+        db.settings.get('singleton'),
+      ]),
+    );
+
+    // A full backup includes valid historical courses and marks. Unresolved
+    // foreign keys must not become c0 references or adoptable null semesters.
+    const scope = attendanceScope(semRows, courseRows, patternRows, settings);
+    const validCourses = scope.resolvedCourses;
+    const courseIds = new Set(validCourses.map(c => c.id));
+    const validPatterns = patternRows.filter(p => courseIds.has(p.courseId));
+    const validSessions = sessionRows.filter(s => courseIds.has(s.courseId) && !scope.invalidDraft(s));
 
     const semesters = semRows.map(
       (s) =>
@@ -96,7 +107,7 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
         }),
     );
 
-    const courses = courseRows.map(
+    const courses = validCourses.map(
       (c) =>
         new Course({
           id: c.id ?? 0,
@@ -110,7 +121,7 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
         }),
     );
 
-    const patterns = patternRows.map(
+    const patterns = validPatterns.map(
       (p) =>
         new SessionPattern({
           id: p.id ?? 0,
@@ -125,7 +136,7 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
         }),
     );
 
-    const sessions = sessionRows.map(
+    const sessions = validSessions.map(
       (s) =>
         new ClassSession({
           id: s.id ?? 0,
@@ -457,6 +468,7 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
           cursor: 0, // Reconcile legacy slot IDs even below the incremental overlap.
           lastWriteMillis: Math.max(syncState.lastWriteMillis, ts),
         });
+        await pruneDrafts(db, ts);
       },
     );
   }
@@ -569,10 +581,16 @@ export function createBackupService(options: BackupServiceOptions): BackupServic
       const snapshot = await buildSnapshotFromDb();
       if (scope?.semesterId !== undefined) {
         const sem = snapshot.semesters.find((s) => s.id === scope.semesterId);
-        if (sem) {
-          const window = scope.window ?? snapshot.preferences.attendanceStart.windowIn(sem);
-          return AttendanceCsv.exportForSemester(snapshot, sem, window);
-        }
+        if (!sem || sem.archived) return AttendanceCsv.export(snapshot.copy({ courses: [], sessions: [] }));
+        const window = scope.window ?? snapshot.preferences.attendanceStart.windowIn(sem);
+        return AttendanceCsv.exportForSemester(snapshot, sem, window);
+      }
+      if (scope?.window) {
+        const orphans = snapshot.courses.filter(c => c.semesterId === null && !c.archived);
+        const ids = new Set(orphans.map(c => c.id));
+        return AttendanceCsv.export(snapshot.copy({
+          courses: orphans, sessions: scope.window.filter(snapshot.sessions).filter(s => ids.has(s.courseId)),
+        }));
       }
       return AttendanceCsv.export(snapshot);
     },

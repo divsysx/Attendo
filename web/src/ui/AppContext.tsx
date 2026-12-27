@@ -11,7 +11,6 @@ import {
   Percent,
   Semester,
   SemesterRecordRenderer,
-  SessionGenerator,
   SessionPattern,
   formatIsoDate,
   type CommunityObservation,
@@ -53,6 +52,9 @@ import {
   type SyncEngine,
   type TimetableStore,
 } from '../data';
+import {
+  activeSemesterOf, attendanceScope, DEFAULT_SETTINGS, pruneDrafts, readScope, scopeTables,
+} from '../data/attendanceScope';
 import { downloadBinaryFile } from './components/Primitives';
 
 export type ThemeMode = 'system' | 'dark' | 'light';
@@ -93,9 +95,9 @@ export interface AppContextValue {
   readonly activeSemester: SemesterRecord | null;
   readonly activeSemesterModel: Semester | null;
   readonly courses: CourseRecord[];
-  readonly allCourses: CourseRecord[];
   readonly courseModels: Course[];
-  readonly allCourseModels: Course[];
+  readonly archivedCourseModels: Course[];
+  readonly backlogSessions: ClassSession[];
   readonly patterns: PatternRecord[];
   readonly patternModels: SessionPattern[];
   readonly sessions: SessionRecord[];
@@ -179,7 +181,7 @@ export interface AppContextValue {
     room: string | null;
     effectiveFrom: IsoDate;
   }) => Promise<number>;
-  readonly ensureSessionsForDate: (date: IsoDate) => Promise<void>;
+  readonly ensureSessionsForDate: (date: IsoDate, through?: IsoDate) => Promise<void>;
   readonly materializeSessionsUpTo: (
     upToDate?: IsoDate,
     calendarOverride?: AcademicCalendar,
@@ -188,23 +190,6 @@ export interface AppContextValue {
   readonly triggerPrintSemesterRecord: () => Promise<void>;
   readonly exportSemesterRecordPdf: () => Promise<void>;
 }
-
-const DEFAULT_SETTINGS: SettingsRecord = {
-  id: 'singleton',
-  overallTargetBp: 7500,
-  defaultTargetBp: 7500,
-  termStart: '2026-01-05',
-  termEnd: '2026-05-15',
-  holidays: [],
-  workingSaturdays: [],
-  section: null,
-  batch: null,
-  displayName: null,
-  attendanceBasis: 'UNIVERSITY',
-  joinedOn: null,
-  clientUpdatedAt: null,
-  activeSemesterId: null,
-};
 
 function readLocalStorage(key: string): string | null {
   try {
@@ -357,9 +342,8 @@ export function AppProvider({
   const [loadingData, setLoadingData] = useState(true);
 
   const [semesters, setSemesters] = useState<SemesterRecord[]>([]);
-  const [courses, setCourses] = useState<CourseRecord[]>([]);
-  const [patterns, setPatterns] = useState<PatternRecord[]>([]);
-  const [sessions, setSessions] = useState<SessionRecord[]>([]);
+  const [scope, setScope] = useState(() => attendanceScope([], [], []));
+  const [activeSessions, setActiveSessions] = useState<SessionRecord[]>([]);
   const [settings, setSettings] = useState<SettingsRecord>(DEFAULT_SETTINGS);
   const [timetable, setTimetable] = useState<TimetableBundle | null>(null);
 
@@ -463,14 +447,15 @@ export function AppProvider({
     [],
   );
 
+  const reloadVersion = useRef(0);
   const reload = useCallback(async () => {
+    const version = ++reloadVersion.current;
     const currentAuth = services.authStore.getState();
     // Never render another account's rows when signed out or quarantined in owner_mismatch.
     if (currentAuth.status === 'signed_out' || currentAuth.status === 'owner_mismatch') {
       setSemesters([]);
-      setCourses([]);
-      setPatterns([]);
-      setSessions([]);
+      setScope(attendanceScope([], [], []));
+      setActiveSessions([]);
       setSettings(DEFAULT_SETTINGS);
       setOutbox([]);
       setPendingChanges(0);
@@ -491,7 +476,10 @@ export function AppProvider({
       outboxRows,
       tombstoneCount,
       safetyCount,
-    ] = await Promise.all([
+    ] = await services.db.transaction('r', [
+      ...scopeTables(services.db), services.db.sessions, services.db.syncState, services.db.communityOutbox,
+      services.db.syncTombstones, services.db.safetySnapshot,
+    ], () => Promise.all([
       services.db.semesters.toArray(),
       services.db.courses.toArray(),
       services.db.patterns.toArray(),
@@ -501,12 +489,13 @@ export function AppProvider({
       services.db.communityOutbox.toArray(),
       services.db.syncTombstones.count(),
       services.db.safetySnapshot.count(),
-    ]);
-
+    ]));
+    if (version !== reloadVersion.current) return;
+    const scope = attendanceScope(semRows, courseRows, patternRows, settingsRow ?? DEFAULT_SETTINGS);
+    const activeSessions = sessionRows.filter(scope.includes);
     setSemesters(semRows);
-    setCourses(courseRows);
-    setPatterns(patternRows);
-    setSessions(sessionRows);
+    setScope(scope);
+    setActiveSessions(activeSessions);
     setSettings(settingsRow ?? DEFAULT_SETTINGS);
     setOutbox(outboxRows);
     setLastSyncedAtMs(syncRow?.lastSyncedAtMs ?? null);
@@ -517,9 +506,9 @@ export function AppProvider({
     const lastSyncMs = syncRow?.lastSyncedAtMs ?? 0;
     const unsyncedCount =
       semRows.filter((r) => !r.cloudId || (r.clientUpdatedAt ?? 0) > lastSyncMs).length +
-      courseRows.filter((r) => !r.cloudId || (r.clientUpdatedAt ?? 0) > lastSyncMs).length +
-      patternRows.filter((r) => !r.cloudId || (r.clientUpdatedAt ?? 0) > lastSyncMs).length +
-      sessionRows.filter((r) => !r.cloudId || (r.clientUpdatedAt ?? 0) > lastSyncMs).length +
+      scope.resolvedCourses.filter((r) => !r.cloudId || (r.clientUpdatedAt ?? 0) > lastSyncMs).length +
+      scope.patterns.filter((r) => !r.cloudId || (r.clientUpdatedAt ?? 0) > lastSyncMs).length +
+      activeSessions.filter((r) => !r.cloudId || (r.clientUpdatedAt ?? 0) > lastSyncMs).length +
       tombstoneCount;
     setPendingChanges(syncRow?.cloudClearedPaused ? 0 : unsyncedCount);
     setLoadingData(false);
@@ -621,10 +610,7 @@ export function AppProvider({
         services.db.semesters.toArray(),
         services.db.settings.get('singleton'),
       ]);
-      const activeSem =
-        semRows.find((s) => s.id === settingsRow?.activeSemesterId && !s.archived) ??
-        semRows.find((s) => !s.archived) ??
-        null;
+      const activeSem = activeSemesterOf(semRows, settingsRow?.activeSemesterId);
 
       let rolloverDecision: RolloverDecision | null = null;
       if (activeSem && (options?.allowRolloverOverride || !initialRolloverDecision)) {
@@ -680,9 +666,11 @@ export function AppProvider({
 
   // Bootstrap auth, data, timetable, and background sync listeners ONCE (never re-run on syncNow change)
   useEffect(() => {
+    let disposed = false;
+    let booting = true;
     const unsub = services.authStore.subscribe((next) => {
       setAuth(next);
-      void reload();
+      if (!booting) void reload();
     });
     setAuth(services.authStore.getState());
 
@@ -698,8 +686,14 @@ export function AppProvider({
 
     void (async () => {
       await services.authStore.bootstrap();
+      if (disposed) return;
+      if (services.authStore.getState().status === 'authenticated') {
+        await services.repo.maintainAttendance();
+      }
       let loaded = await services.timetableStore.load();
+      if (disposed) return;
       setTimetable(loaded);
+      booting = false;
       await reload();
 
       // Background rate-limited OTA refresh (6h) if due
@@ -709,7 +703,7 @@ export function AppProvider({
         setTimetable(loaded);
       }
 
-      await evaluateTimetableTransitionsRef.current(loaded);
+      if (!disposed) await evaluateTimetableTransitionsRef.current(loaded);
     })();
 
     const handleOnline = () => {
@@ -728,6 +722,7 @@ export function AppProvider({
     }
 
     return () => {
+      disposed = true;
       unsub();
       unsubDidSync?.();
       unsubCommunity?.();
@@ -740,14 +735,8 @@ export function AppProvider({
   }, [reload, services]);
 
   // Derived domain models
-  const activeSemester = useMemo(() => {
-    return (
-      semesters.find((s) => s.id === settings.activeSemesterId && !s.archived) ??
-      semesters.find((s) => !s.archived) ??
-      semesters[0] ??
-      null
-    );
-  }, [semesters, settings.activeSemesterId]);
+  const activeSemester = scope.semester;
+  const activeCourses = scope.active;
 
   const activeSemesterModel = useMemo(() => {
     if (!activeSemester) return null;
@@ -761,52 +750,20 @@ export function AppProvider({
     });
   }, [activeSemester]);
 
-  const activeCourses = useMemo(() => {
-    if (!activeSemester?.id) return courses.filter((c) => !c.archived);
-    return courses.filter(
-      (c) => !c.archived && (c.semesterId === activeSemester.id || c.semesterId === null),
-    );
-  }, [courses, activeSemester]);
-
-  const allCourseModels = useMemo(
-    () =>
-      courses.map(
-        (c) =>
-          new Course({
-            id: c.id ?? 0,
-            semesterId: c.semesterId,
-            name: c.name,
-            code: c.code,
-            instructor: c.instructor ?? null,
-            targetPercent: Percent.ofBasisPoints(c.targetBasisPoints),
-            colorArgb: c.colorArgb,
-            archived: c.archived,
-          }),
-      ),
-    [courses],
+  // Archived courses are only available to the current term's archive controls.
+  const currentCourseModels = useMemo(
+    () => scope.current.map(c => new Course({
+      ...c, semesterId: c.semesterId ?? activeSemester?.id ?? null,
+      targetPercent: Percent.ofBasisPoints(c.targetBasisPoints),
+    })),
+    [scope, activeSemester],
   );
-
-  const courseModels = useMemo(
-    () =>
-      activeCourses.map(
-        (c) =>
-          new Course({
-            id: c.id ?? 0,
-            semesterId: c.semesterId,
-            name: c.name,
-            code: c.code,
-            instructor: c.instructor ?? null,
-            targetPercent: Percent.ofBasisPoints(c.targetBasisPoints),
-            colorArgb: c.colorArgb,
-            archived: c.archived,
-          }),
-      ),
-    [activeCourses],
-  );
+  const courseModels = useMemo(() => currentCourseModels.filter(c => !c.archived), [currentCourseModels]);
+  const archivedCourseModels = useMemo(() => currentCourseModels.filter(c => c.archived), [currentCourseModels]);
 
   const patternModels = useMemo(
     () =>
-      patterns.map(
+      scope.patterns.map(
         (p) =>
           new SessionPattern({
             id: p.id ?? 0,
@@ -820,12 +777,18 @@ export function AppProvider({
             effectiveTo: p.effectiveTo,
           }),
       ),
-    [patterns],
+    [scope],
   );
 
   const sessionModels = useMemo(
-    () => sessions.map((s) => services.repo.toClassSession(s)),
-    [sessions, services.repo],
+    () => activeSessions.map((s) => services.repo.toClassSession(s)),
+    [activeSessions, services.repo],
+  );
+
+  const backlogSessions = useMemo(
+    () => sessionModels.filter(s => s.isBacklogEligibleOn(nowParts))
+      .sort((a, b) => a.date.localeCompare(b.date) || a.startHour - b.startHour),
+    [sessionModels, nowParts],
   );
 
   const calendar = useMemo(() => {
@@ -856,7 +819,7 @@ export function AppProvider({
   const isPostTerm = today > effectiveTermEnd;
 
   const effectiveTimetable = useMemo(
-    () => services.timetableStore.effectiveForSemester(activeSemesterModel) ?? timetable,
+    () => services.timetableStore.effectiveForSemester(activeSemesterModel),
     [services.timetableStore, activeSemesterModel, timetable],
   );
 
@@ -901,60 +864,37 @@ export function AppProvider({
   const startNewSemester = useCallback(async () => {
     if (!pendingRollover || pendingRollover.kind !== 'RolloverRequired') return;
     const nextSem = pendingRollover.bundled;
-    const nowTs = await services.repo.nextWriteMillis();
-
-    // Archive current active semester + its courses
-    if (activeSemester?.id) {
-      await services.db.semesters.update(activeSemester.id, {
-        archived: true,
-        clientUpdatedAt: nowTs,
-      });
-      const oldCourses = await services.db.courses
-        .where('semesterId')
-        .equals(activeSemester.id)
-        .toArray();
-      for (const c of oldCourses) {
-        if (c.id) {
-          await services.db.courses.update(c.id, { archived: true, clientUpdatedAt: nowTs });
-        }
-      }
-    }
-
-    const newSemId = await services.repo.createSemester({
-      year: nextSem.year,
-      type: nextSem.type,
-      startDate: nextSem.startDate,
-      endDate: nextSem.endDate,
-      archived: false,
-    });
-
-    const existingSettings = (await services.db.settings.get('singleton')) ?? DEFAULT_SETTINGS;
-    await services.db.settings.put({
-      ...existingSettings,
-      id: 'singleton',
-      activeSemesterId: newSemId,
-      termStart: nextSem.startDate,
-      termEnd: nextSem.endDate,
-      appliedTimetableSequence: timetable?.sequence ?? existingSettings.appliedTimetableSequence ?? null,
-      clientUpdatedAt: await services.repo.nextWriteMillis(),
-    });
+    await services.repo.rollOver(pendingRollover.current.id, nextSem, timetable?.sequence);
 
     setPendingRollover(null);
     setRolloverDeferred(false);
     await reload();
     wakeSync();
     showToast(`Started ${nextSem.type} ${nextSem.year}`);
-  }, [activeSemester, pendingRollover, reload, services, showToast, timetable?.sequence, wakeSync]);
+  }, [pendingRollover, reload, services, showToast, timetable?.sequence, wakeSync]);
 
   const updateSettings = useCallback(
     async (patch: Partial<SettingsRecord>) => {
-      const existing = (await services.db.settings.get('singleton')) ?? DEFAULT_SETTINGS;
-      const ts = await services.repo.nextWriteMillis();
-      await services.db.settings.put({
-        ...existing,
-        ...patch,
-        id: 'singleton',
-        clientUpdatedAt: ts,
+      const db = services.db;
+      await db.transaction('rw', [...scopeTables(db), db.sessions, db.syncTombstones, db.syncState], async () => {
+        const existing = (await db.settings.get('singleton')) ?? DEFAULT_SETTINGS;
+        const { semester } = await readScope(db);
+        if (patch.activeSemesterId && patch.activeSemesterId !== semester?.id) return;
+        const ts = await services.repo.nextWriteMillis();
+        const termStart = patch.termStart ?? semester?.startDate ?? existing.termStart;
+        const termEnd = patch.termEnd ?? semester?.endDate ?? existing.termEnd;
+        if (termEnd < termStart) return;
+        await db.settings.put({
+          ...existing, ...patch, termStart, termEnd, id: 'singleton', clientUpdatedAt: ts,
+        });
+        if (patch.termStart || patch.termEnd) {
+          if (semester?.id && (termStart !== semester.startDate || termEnd !== semester.endDate)) {
+            await db.semesters.update(semester.id, {
+              startDate: termStart, endDate: termEnd, clientUpdatedAt: ts,
+            });
+          }
+          await pruneDrafts(db, ts);
+        }
       });
       await reload();
       wakeSync();
@@ -975,7 +915,14 @@ export function AppProvider({
               instructor: patch.instructor?.trim() ? patch.instructor.trim().slice(0, 120) : null,
             }
           : patch;
-      await services.db.courses.update(courseId, { ...normalizedPatch, clientUpdatedAt: ts });
+      const db = services.db;
+      await db.transaction('rw', [...scopeTables(db), db.sessions, db.syncTombstones, db.syncState], async () => {
+        const scope = await readScope(db);
+        const course = scope.current.find(c => c.id === courseId);
+        if (!course || (course.archived && patch.archived !== false)) return;
+        await db.courses.update(courseId, { ...normalizedPatch, clientUpdatedAt: ts });
+        if (patch.archived) await pruneDrafts(db, ts);
+      });
       await reload();
       wakeSync();
     },
@@ -988,9 +935,10 @@ export function AppProvider({
       const ts = await services.repo.nextWriteMillis();
       await services.db.transaction(
         'rw',
-        [services.db.courses, services.db.patterns, services.db.sessions, services.db.syncTombstones],
+        [...scopeTables(services.db), services.db.sessions, services.db.syncTombstones],
         async () => {
-          const course = await services.db.courses.get(courseId);
+          const course = (await readScope(services.db)).current.find(c => c.id === courseId);
+          if (!course) return;
           const pats = await services.db.patterns.where('courseId').equals(courseId).toArray();
           const sess = await services.db.sessions.where('courseId').equals(courseId).toArray();
           const tombs = [
@@ -1044,8 +992,8 @@ export function AppProvider({
     async (targetBp: number): Promise<number> => {
       const ts = await services.repo.nextWriteMillis();
       let count = 0;
-      await services.db.transaction('rw', [services.db.courses], async () => {
-        for (const c of activeCourses) {
+      await services.db.transaction('rw', scopeTables(services.db), async () => {
+        for (const c of (await readScope(services.db)).active) {
           if (c.id !== undefined) {
             await services.db.courses.update(c.id, {
               targetBasisPoints: targetBp,
@@ -1059,13 +1007,19 @@ export function AppProvider({
       wakeSync();
       return count;
     },
-    [activeCourses, reload, services, wakeSync],
+    [reload, services, wakeSync],
   );
 
   const retirePattern = useCallback(
     async (patternId: number, effectiveTo: IsoDate) => {
       const ts = await services.repo.nextWriteMillis();
-      await services.db.patterns.update(patternId, { effectiveTo, clientUpdatedAt: ts });
+      const db = services.db;
+      await db.transaction('rw', [...scopeTables(db), db.sessions, db.syncTombstones, db.syncState], async () => {
+        const pattern = (await readScope(db)).patterns.find(p => p.id === patternId);
+        if (!pattern || effectiveTo < pattern.effectiveFrom) return;
+        await db.patterns.update(patternId, { effectiveTo, clientUpdatedAt: ts });
+        await pruneDrafts(db, ts);
+      });
       await reload();
       wakeSync();
     },
@@ -1090,42 +1044,12 @@ export function AppProvider({
   );
 
   const ensureSessionsForDate = useCallback(
-    async (date: IsoDate) => {
-      const missing = SessionGenerator.draftsFor(
-        patternModels,
-        sessionModels,
-        date,
-        date,
-        calendar,
-      );
-      if (missing.length === 0) return;
-      const ts = await services.repo.nextWriteMillis();
-      for (const draft of missing) {
-        const m = draft.toSession();
-        await services.db.sessions.add({
-          cloudId: null,
-          courseId: m.courseId,
-          patternId: m.patternId,
-          date: m.date,
-          startHour: m.startHour,
-          unitsPlanned: m.unitsPlanned,
-          unitsMaskBits: m.unitsMask.bits,
-          status: m.status,
-          cancellationReason: m.cancellationReason,
-          kind: m.kind,
-          room: m.room,
-          note: m.note,
-          approvedAt: m.approvedAt,
-          lastEditedAt: m.lastEditedAt,
-          movedToSessionId: m.movedToSessionId,
-          movedFromSessionId: m.movedFromSessionId,
-          clientUpdatedAt: ts,
-        });
-      }
-      await reload();
-      wakeSync();
+    async (date: IsoDate, through = date) => {
+      if (loadingData || auth.status !== 'authenticated' || through < calendar.termStart || date > calendar.termEnd) return;
+      const inserted = await services.repo.materializeScheduledSessions(through, calendar, undefined, date);
+      if (inserted) await reload();
     },
-    [calendar, patternModels, reload, services, sessionModels, wakeSync],
+    [auth.status, calendar, loadingData, patternModels, reload, services.repo],
   );
 
   const materializeSessionsUpTo = useCallback(
@@ -1263,7 +1187,7 @@ export function AppProvider({
       });
     const doc = SemesterRecordRenderer.render({
       semester: sem,
-      courses: allCourseModels,
+      courses: courseModels,
       sessions: sessionModels,
       overallTarget: Percent.ofBasisPoints(settings.overallTargetBp),
       start: new AttendanceStart(settings.attendanceBasis, settings.joinedOn),
@@ -1278,7 +1202,7 @@ export function AppProvider({
     const filename = SemesterRecordRenderer.suggestedFileName(sem, today);
     downloadBinaryFile(filename, bytes, SemesterRecordRenderer.MIME_TYPE);
     showToast(`Downloaded ${filename}`);
-  }, [activeSemesterModel, allCourseModels, sessionModels, settings, showToast, today]);
+  }, [activeSemesterModel, courseModels, sessionModels, settings, showToast, today]);
 
   const triggerPrintSemesterRecord = exportSemesterRecordPdf;
 
@@ -1293,12 +1217,12 @@ export function AppProvider({
     activeSemester,
     activeSemesterModel,
     courses: activeCourses,
-    allCourses: courses,
     courseModels,
-    allCourseModels,
-    patterns,
+    archivedCourseModels,
+    backlogSessions,
+    patterns: scope.patterns,
     patternModels,
-    sessions,
+    sessions: activeSessions,
     sessionModels,
     settings,
     calendar,

@@ -6,16 +6,8 @@ import { useApp } from '../AppContext';
 import { GroupedSurface, SessionCard, formatShortDate } from '../components/Primitives';
 
 export function TriagePage() {
-  const { nowParts, courseModels, sessionModels, services, reload, showToast } = useApp();
+  const { courseModels, backlogSessions: queue, services, reload, showToast } = useApp();
   const navigate = useNavigate();
-
-  const queue = useMemo(
-    () =>
-      sessionModels
-        .filter((s) => s.isBacklogEligibleOn(nowParts))
-        .sort((a, b) => a.date.localeCompare(b.date) || a.startHour - b.startHour),
-    [sessionModels, nowParts],
-  );
 
   const daysCount = useMemo(() => new Set(queue.map((s) => s.date)).size, [queue]);
 

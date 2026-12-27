@@ -210,6 +210,134 @@ function createTestServices(options: {
 }
 
 describe('Attendo Web Stage 3 UI', () => {
+  it('isolates every active view and bulk action after rollover and reseeding', async () => {
+    const sample = createSampleBundle();
+    const bundle = { ...sample, bookings: [sample.bookings[0]!] };
+    const { services, repo, db } = createTestServices({ bundle });
+    const previous = { year: 2025, type: 'ODD' as const, startDate: '2025-08-01', endDate: '2025-12-15' };
+    const term = await repo.createSemester(previous);
+    const old = await repo.createCourse({ semesterId: term, code: 'OLD79', name: 'Previous term',
+      targetBasisPoints: 7500, colorArgb: 0 });
+    const slot = { courseId: old, startHour: 9, kind: 'LECTURE' as const, room: 'OLD-ROOM' };
+    const pattern = await repo.createPattern({ ...slot, dayOfWeek: 'MONDAY', units: 2,
+      effectiveFrom: previous.startDate });
+    const history = await repo.createAdhocSession({ ...slot, date: '2025-09-01', unitsPlanned: 2 });
+    await repo.approveSession(history, 1);
+    const original = (await db.sessions.get(history))!;
+    const date = '2026-01-12';
+    const renderRoute = (path: string, decision?: RolloverDecision) => render(
+      <MemoryRouter initialEntries={[path]}>
+        <AttendoApp services={services} todayOverride={date} nowOverride={new Date(2026, 0, 12, 17)}
+          initialRolloverDecision={decision} />
+      </MemoryRouter>,
+    );
+    const clean = () => expect(document.body.textContent).not.toMatch(
+      /OLD79|OLD-ROOM|Previous term|GHOST|Course #|Room #|#99999/,
+    );
+    const first = renderRoute('/', { kind: 'RolloverRequired',
+      current: new Semester({ id: term, ...previous }), bundled: bundle.termHint!.toSemester() });
+    fireEvent.click(await screen.findByRole('button', { name: 'Start new semester' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm & start' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Create 1 courses?/i }));
+    await screen.findByRole('link', { name: 'Open day' });
+    clean();
+    first.unmount();
+    expect((await db.courses.get(old))?.archived).toBe(true);
+    const current = (await db.courses.where('code').equals('CS301').first())!;
+    const activeId = current.id!;
+    // Previously synced marks, a dangling course and an unarchived course in a closed term.
+    const other = await db.courses.add({ ...current, id: undefined, code: 'GHOST', semesterId: term });
+    const stale = { ...original, id: undefined, date, patternId: pattern, unitsMaskBits: 0 };
+    await db.sessions.bulkAdd([
+      stale,
+      { ...stale, courseId: 99999, patternId: null, status: 'SCHEDULED' },
+      { ...stale, courseId: other!, patternId: null, status: 'SCHEDULED' },
+    ]);
+    const dashboard = renderRoute('/');
+    await screen.findByRole('link', { name: 'Open day' });
+    expect(screen.getByText(/2 unreviewed classes/)).toBeInTheDocument();
+    clean();
+    dashboard.unmount();
+    const triage = renderRoute('/triage');
+    await screen.findByText(/1 of 2/);
+    clean();
+    triage.unmount();
+    const grid = renderRoute('/timetable');
+    await screen.findByText('CS301 · Operating Systems');
+    expect(screen.getByText('CS301')).toBeInTheDocument();
+    clean();
+    grid.unmount();
+    const day = renderRoute('/day/' + date);
+    await screen.findByText('CS301 · Operating Systems');
+    clean();
+    fireEvent.click(screen.getByRole('button', { name: 'Mark all present' }));
+    await screen.findByText('Marked all classes present');
+    expect(await db.sessions.get(history)).toEqual(original);
+    const rows = await db.sessions.where('date').equals(date).toArray();
+    expect(rows.filter(r => r.unitsMaskBits === 3).map(r => r.courseId)).toEqual([activeId]);
+    expect(rows.filter(r => r.courseId === old)).toMatchObject([{ status: 'HELD', unitsMaskBits: 0 }]);
+    day.unmount();
+    const next = renderRoute('/day/2026-01-19');
+    await screen.findByText('CS301 · Operating Systems');
+    clean();
+    expect((await db.sessions.where('date').equals('2026-01-19').toArray()).map(r => r.courseId)).toEqual([activeId]);
+    next.unmount();
+    for (const path of ['/courses', '/courses/' + old, '/courses/' + old + '/edit']) {
+      const view = renderRoute(path);
+      await waitFor(() => expect(document.body.textContent).toContain('EVEN 2026'));
+      clean();
+      view.unmount();
+    }
+  });
+
+  it('does not seed the wrong term when a timetable is unavailable for the active semester', async () => {
+    const { services, repo } = createTestServices();
+    await repo.createSemester({ year: 2025, type: 'ODD', startDate: '2025-07-01', endDate: '2025-12-15' });
+    services.timetableStore.effectiveForSemester = () => null;
+    render(
+      <MemoryRouter initialEntries={['/seed']}>
+        <AttendoApp services={services} todayOverride="2025-08-01" />
+      </MemoryRouter>,
+    );
+    await screen.findByText('ODD 2025');
+    expect(screen.queryByRole('button', { name: /Create .+ courses/ })).toBeNull();
+    expect(screen.queryByText(/Operating Systems/)).toBeNull();
+  });
+
+  it('does not display or allow reports against an unjoined room route', async () => {
+    const { services } = createTestServices();
+    render(
+      <MemoryRouter initialEntries={['/rooms/%2399999']}>
+        <AttendoApp services={services} todayOverride="2026-02-10" />
+      </MemoryRouter>,
+    );
+    await screen.findByText('C101');
+    expect(document.body.textContent).not.toContain('Room #99999');
+    expect(screen.queryByRole('button', { name: 'Report' })).toBeNull();
+  });
+
+  it('shortening the active term prunes only future drafts and leaves reviewed history intact', async () => {
+    const { services, repo, db } = createTestServices();
+    const semesterId = await repo.createSemester({
+      year: 2026, type: 'EVEN', startDate: '2026-01-05', endDate: '2026-05-15',
+    });
+    const courseId = await repo.createCourse({ semesterId, code: 'MATH', name: 'Math',
+      colorArgb: 0, targetBasisPoints: 7500 });
+    const slot = { courseId, startHour: 9, unitsPlanned: 1, kind: 'LECTURE' as const, room: null };
+    const held = await repo.createAdhocSession({ ...slot, date: '2026-05-12' });
+    await repo.approveSession(held);
+    await repo.createAdhocSession({ ...slot, date: '2026-05-14' });
+    render(
+      <MemoryRouter initialEntries={['/settings']}>
+        <AttendoApp services={services} todayOverride="2026-02-10" />
+      </MemoryRouter>,
+    );
+    await screen.findByText('EVEN 2026');
+    fireEvent.change(screen.getByLabelText('Term end'), { target: { value: '2026-05-01' } });
+    await waitFor(async () => expect((await db.semesters.get(semesterId))?.endDate).toBe('2026-05-01'));
+    expect((await db.sessions.toArray()).map(s => s.id)).toEqual([held]);
+  });
+
   it('shows GitHub sign-in without the internal account identifier', async () => {
     const { services } = createTestServices({ authState: { status: 'authenticated', userId: '81c1cd04-1234' } });
     render(

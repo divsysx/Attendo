@@ -12,6 +12,18 @@ import {
 import { AttendanceEngine, Tally } from './attendanceEngine';
 
 describe('AttendanceEngine', () => {
+  it('excludes archived and foreign courses and counts legacy marks in the active semester', () => {
+    const semester = new Semester({ id: 1, type: 'ODD', year: 2026, startDate: '2026-08-03', endDate: '2026-08-10' });
+    const active = new Course({ id: 1, semesterId: 1, name: 'Math', code: 'M' });
+    const courses = [active, active.copy({ id: 2, archived: true }), active.copy({ id: 3, semesterId: 2 }),
+      new Course({ id: 4, code: 'LEGACY', name: 'Legacy' })];
+    const sessions = courses.map(c => new ClassSession({ courseId: c.id, date: semester.startDate,
+      startHour: 9, unitsPlanned: 1, status: 'HELD', unitsMask: UnitMask.allPresent(1) }));
+    const stats = AttendanceEngine.semesterStats(semester, courses, sessions);
+    expect(stats.perCourse.map(s => s.course.id)).toEqual([1, 4]);
+    expect(stats.tally.unitsHeld).toBe(2);
+  });
+
   it('computes hour-weighted overall percentage rather than mean of course averages', () => {
     const c1 = new Course({ id: 1, name: 'A', code: 'A' });
     const c2 = new Course({ id: 2, name: 'B', code: 'B' });

@@ -2,6 +2,7 @@ package com.attendo.core.engine
 
 import com.attendo.core.model.AcademicCalendar
 import com.attendo.core.model.ClassSession
+import com.attendo.core.model.Semester
 import com.attendo.core.model.SessionKind
 import com.attendo.core.model.SessionPattern
 import com.attendo.core.model.SessionStatus
@@ -57,8 +58,8 @@ object SessionGenerator {
     }
 
     /**
-     * Sessions missing between [from] and [to] inclusive, clipped to the term and
-     * skipping non-teaching days.
+     * Callers supply the active courses' patterns and sessions. Intersect the
+     * calendar with [semester] because their dates can differ during sync.
      *
      * [existing] is consulted only through the `(patternId, date)` key, so ad-hoc
      * sessions never block generation of a timetabled one.
@@ -69,11 +70,12 @@ object SessionGenerator {
         from: LocalDate,
         to: LocalDate,
         calendar: AcademicCalendar,
+        semester: Semester? = null,
     ): List<Draft> {
-        if (patterns.isEmpty()) return emptyList()
+        if (patterns.isEmpty() || semester?.archived == true) return emptyList()
 
-        val start = maxOf(from, calendar.termStart)
-        val end = minOf(to, calendar.termEnd)
+        val start = maxOf(from, calendar.termStart, semester?.startDate ?: calendar.termStart)
+        val end = minOf(to, calendar.termEnd, semester?.endDate ?: calendar.termEnd)
         if (end.isBefore(start)) return emptyList()
 
         val existingList = existing as? List<ClassSession> ?: existing.toList()
@@ -134,9 +136,13 @@ object SessionGenerator {
         patterns: List<SessionPattern>,
         existing: Iterable<ClassSession>,
         calendar: AcademicCalendar,
+        semester: Semester? = null,
     ): DayPlan {
+        if (!calendar.isWithinTerm(date) || (semester != null && (semester.archived || date !in semester))) {
+            return DayPlan(date, emptyList(), emptyList(), isTeachingDay = false)
+        }
         val stored = existing.filter { it.date == date }
-        val drafts = draftsFor(patterns, stored, date, date, calendar)
+        val drafts = draftsFor(patterns, stored, date, date, calendar, semester)
         return DayPlan(
             date = date,
             stored = stored.sortedBy { it.startHour },

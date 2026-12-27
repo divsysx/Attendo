@@ -250,6 +250,21 @@ class TimetableMigratorTest {
         val heldSession = attendance.sessions.first().first { it.date == LocalDate.of(2026, 9, 28) }
         attendance.markPresent(heldSession)
 
+        // Web rollover can leave a previous course with the same code and an open pattern.
+        val previous = database.semesterDao().insert(
+            Semester(
+                year = 2026, type = SemesterType.EVEN,
+                startDate = LocalDate.of(2026, 1, 5), endDate = LocalDate.of(2026, 5, 15),
+            ).toEntity(),
+        )
+        val previousCourse = attendance.addCourse(Course(name = "Previous ADEC", code = "ADEC", semesterId = previous))
+        val previousSlot = attendance.addPattern(
+            SessionPattern(
+                courseId = previousCourse, dayOfWeek = DayOfWeek.MONDAY, startHour = 9, units = 2,
+                room = "OLD", effectiveFrom = LocalDate.of(2026, 1, 5),
+            ),
+        )
+
         writeActiveBundle(
             sequence = 2,
             revision = "2026-odd-r2",
@@ -283,6 +298,10 @@ class TimetableMigratorTest {
         assertNotNull(plan)
         assertEquals(1, pullCalled)
         assertEquals(2, migrator.appliedSequence)
+
+        val untouched = database.patternDao().forCourse(previousCourse).single()
+        assertEquals(previousSlot, untouched.id)
+        assertNull(untouched.effectiveTo)
 
         // Old pattern retired on 4 Oct, new pattern open from 5 Oct in room 318.
         val patterns = attendance.patterns.first().filter { it.courseId == courseId }

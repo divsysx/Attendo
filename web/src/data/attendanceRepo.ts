@@ -1,3 +1,4 @@
+import { adoptLegacyCourses, DEFAULT_SETTINGS, pruneDrafts, readScope, scopeTables } from './attendanceScope';
 import {
   AcademicCalendar,
   ClassSession,
@@ -9,6 +10,7 @@ import {
   compareIsoDate,
   formatIsoInstant,
   minIsoDate,
+  maxIsoDate,
   type CancellationReason,
   type DayOfWeek,
   type IsoDate,
@@ -70,6 +72,8 @@ export interface CreateAdhocSessionInput {
 
 export interface AttendanceRepo {
   nextWriteMillis(): Promise<number>;
+  rollOver(currentId: number, next: CreateSemesterInput, sequence?: number): Promise<number>;
+  maintainAttendance(): Promise<void>;
   createSemester(input: CreateSemesterInput): Promise<number>;
   promoteOrCreateSemester(input: CreateSemesterInput): Promise<number>;
   createCourse(input: CreateCourseInput): Promise<number>;
@@ -96,6 +100,7 @@ export interface AttendanceRepo {
     upToDate: IsoDate,
     calendar: AcademicCalendar,
     courseIds?: ReadonlySet<number>,
+    fromDate?: IsoDate,
   ): Promise<number>;
   toClassSession(record: SessionRecord): ClassSession;
   dispose(): void;
@@ -120,6 +125,7 @@ export function createAttendanceRepo(
   db: AttendoDb,
   options: AttendanceRepoOptions = {},
 ): AttendanceRepo {
+  const editTables = [...scopeTables(db), db.sessions, db.syncState, db.syncTombstones];
   const nowMs = options.nowMs ?? (() => Date.now());
   const debounceMs = options.debounceMs ?? 1500;
   let wakeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -189,6 +195,45 @@ export function createAttendanceRepo(
 
   return {
     nextWriteMillis,
+
+    async rollOver(currentId, next, sequence) {
+      const id = await db.transaction('rw', editTables, async () => {
+        const scope = await readScope(db);
+        const existing = await db.semesters.where('[year+type]').equals([next.year, next.type]).first();
+        if (scope.semester?.id !== currentId) {
+          if (existing?.id && scope.semester?.id === existing.id) return existing.id;
+          throw new Error('The current semester changed. Refresh before starting a new semester.');
+        }
+        const ts = await nextWriteMillisInTx();
+        await db.semesters.update(currentId, { archived: true, clientUpdatedAt: ts });
+        // Null-semester courses were part of the outgoing term too.
+        await db.courses.bulkPut(scope.current.map(c => ({
+          ...c, semesterId: currentId, archived: true, clientUpdatedAt: ts,
+        })));
+        const nextId = (await db.semesters.put({
+          ...existing, cloudId: existing?.cloudId ?? null, year: next.year, type: next.type,
+          startDate: next.startDate, endDate: next.endDate, archived: false, clientUpdatedAt: ts,
+        }))!;
+        const settings = (await db.settings.get('singleton')) ?? DEFAULT_SETTINGS;
+        await db.settings.put({
+          ...settings, activeSemesterId: nextId, termStart: next.startDate, termEnd: next.endDate,
+          appliedTimetableSequence: sequence ?? settings.appliedTimetableSequence, clientUpdatedAt: ts,
+        });
+        await pruneDrafts(db, ts);
+        return nextId;
+      });
+      scheduleSyncWake();
+      return id;
+    },
+
+    async maintainAttendance() {
+      const changed = await db.transaction('rw', editTables, async () => {
+        const adopted = await adoptLegacyCourses(db, await readScope(db), nextWriteMillisInTx);
+        const pruned = await pruneDrafts(db, nowMs());
+        return pruned > 0 || adopted > 0;
+      });
+      if (changed) scheduleSyncWake();
+    },
 
     async createSemester(input: CreateSemesterInput): Promise<number> {
       const id = await db.transaction('rw', [db.semesters, db.syncState], async () => {
@@ -287,7 +332,8 @@ export function createAttendanceRepo(
       if (!TimeGrid.fits(input.startHour, input.units)) {
         throw new RangeError(`Pattern slot ${input.startHour}+${input.units} outside TimeGrid`);
       }
-      const id = await db.transaction('rw', [db.patterns, db.syncState], async () => {
+      const id = await db.transaction('rw', editTables, async () => {
+        if (!(await readScope(db)).ids.has(input.courseId)) throw new Error('Course is no longer active.');
         const ts = await nextWriteMillisInTx();
         const record: PatternRecord = {
           cloudId: null,
@@ -311,7 +357,11 @@ export function createAttendanceRepo(
       if (!TimeGrid.fits(input.startHour, input.unitsPlanned)) {
         throw new RangeError(`Session slot ${input.startHour}+${input.unitsPlanned} outside TimeGrid`);
       }
-      const id = await db.transaction('rw', [db.sessions, db.syncState], async () => {
+      const id = await db.transaction('rw', editTables, async () => {
+        const scope = await readScope(db);
+        if (!scope.ids.has(input.courseId) || !scope.inTerm(input.date)) {
+          throw new Error('Choose an active course and a date in the current semester.');
+        }
         const ts = await nextWriteMillisInTx();
         const record: SessionRecord = {
           cloudId: null,
@@ -339,9 +389,9 @@ export function createAttendanceRepo(
     },
 
     async approveSession(sessionId: number, attendedMaskBits?: number): Promise<void> {
-      await db.transaction('rw', [db.sessions, db.syncState], async () => {
+      await db.transaction('rw', editTables, async () => {
         const row = await db.sessions.get(sessionId);
-        if (!row) return;
+        if (!row || !(await readScope(db)).includes(row)) return;
         const ts = await nextWriteMillisInTx();
         const nowIso = formatIsoInstant(ts);
         const session = toClassSession(row);
@@ -367,9 +417,9 @@ export function createAttendanceRepo(
     },
 
     async markSessionAbsent(sessionId: number): Promise<void> {
-      await db.transaction('rw', [db.sessions, db.syncState], async () => {
+      await db.transaction('rw', editTables, async () => {
         const row = await db.sessions.get(sessionId);
-        if (!row) return;
+        if (!row || !(await readScope(db)).includes(row)) return;
         const ts = await nextWriteMillisInTx();
         const updated = SessionOps.markAbsent(toClassSession(row), formatIsoInstant(ts));
         await db.sessions.update(sessionId, {
@@ -390,9 +440,9 @@ export function createAttendanceRepo(
       reason: CancellationReason,
       note: string | null = null,
     ): Promise<void> {
-      await db.transaction('rw', [db.sessions, db.syncState], async () => {
+      await db.transaction('rw', editTables, async () => {
         const row = await db.sessions.get(sessionId);
-        if (!row) return;
+        if (!row || !(await readScope(db)).includes(row)) return;
         const ts = await nextWriteMillisInTx();
         const updated = SessionOps.cancel(toClassSession(row), reason, formatIsoInstant(ts), note);
         await db.sessions.update(sessionId, {
@@ -409,9 +459,9 @@ export function createAttendanceRepo(
     },
 
     async resizeSession(sessionId: number, newUnitsPlanned: number): Promise<void> {
-      await db.transaction('rw', [db.sessions, db.syncState], async () => {
+      await db.transaction('rw', editTables, async () => {
         const row = await db.sessions.get(sessionId);
-        if (!row) return;
+        if (!row || !(await readScope(db)).includes(row)) return;
         const ts = await nextWriteMillisInTx();
         const updated = SessionOps.resize(
           toClassSession(row),
@@ -435,10 +485,11 @@ export function createAttendanceRepo(
       targetStartHour: number,
       targetRoom: string | null,
     ): Promise<number> {
-      const targetId = await db.transaction('rw', [db.sessions, db.syncState], async () => {
+      const targetId = await db.transaction('rw', editTables, async () => {
         const sourceRow = await db.sessions.get(sourceSessionId);
-        if (!sourceRow) {
-          throw new Error(`Session ${sourceSessionId} not found`);
+        const scope = await readScope(db);
+        if (!sourceRow || !scope.includes(sourceRow) || !scope.inTerm(targetDate)) {
+          throw new Error('Choose a class and date in the current semester.');
         }
         if (!TimeGrid.fits(targetStartHour, sourceRow.unitsPlanned)) {
           throw new RangeError(
@@ -492,9 +543,10 @@ export function createAttendanceRepo(
     },
 
     async reopenSession(sessionId: number, ownerUserId?: string): Promise<void> {
-      await db.transaction('rw', [db.sessions, db.syncState, db.syncTombstones], async () => {
+      await db.transaction('rw', editTables, async () => {
         const root = await db.sessions.get(sessionId);
-        if (!root) return;
+        const scope = await readScope(db);
+        if (!root || !scope.includes(root)) return;
         const ts = await nextWriteMillisInTx();
         const nowIso = formatIsoInstant(ts);
 
@@ -504,7 +556,7 @@ export function createAttendanceRepo(
         while (cursorId !== null && !visited.has(cursorId)) {
           visited.add(cursorId);
           const nextRow = await db.sessions.get(cursorId);
-          if (!nextRow) break;
+          if (!nextRow || nextRow.courseId !== root.courseId || !scope.includes(nextRow)) break;
           const nextHop = nextRow.movedToSessionId;
           await recordTombstoneIfSynced('sessions', nextRow.cloudId, ts, ownerUserId);
           await db.sessions.delete(cursorId);
@@ -527,15 +579,15 @@ export function createAttendanceRepo(
     },
 
     async deleteSession(sessionId: number, ownerUserId?: string): Promise<void> {
-      await db.transaction('rw', [db.sessions, db.syncState, db.syncTombstones], async () => {
+      await db.transaction('rw', editTables, async () => {
         const row = await db.sessions.get(sessionId);
-        if (!row) return;
+        if (!row || !(await readScope(db)).includes(row)) return;
         const ts = await nextWriteMillisInTx();
 
         // C6: Cycle-safe unlinking of both inbound and outbound reschedule references
         if (row.movedFromSessionId !== null && row.movedFromSessionId !== sessionId) {
           const fromRow = await db.sessions.get(row.movedFromSessionId);
-          if (fromRow && fromRow.movedToSessionId === sessionId) {
+          if (fromRow?.courseId === row.courseId && fromRow.movedToSessionId === sessionId) {
             await db.sessions.update(row.movedFromSessionId, {
               movedToSessionId: null,
               clientUpdatedAt: ts,
@@ -544,7 +596,7 @@ export function createAttendanceRepo(
         }
         if (row.movedToSessionId !== null && row.movedToSessionId !== sessionId) {
           const toRow = await db.sessions.get(row.movedToSessionId);
-          if (toRow && toRow.movedFromSessionId === sessionId) {
+          if (toRow?.courseId === row.courseId && toRow.movedFromSessionId === sessionId) {
             await db.sessions.update(row.movedToSessionId, {
               movedFromSessionId: null,
               clientUpdatedAt: ts,
@@ -559,18 +611,10 @@ export function createAttendanceRepo(
     },
 
     async adoptOrphans(activeSemesterId: number): Promise<number> {
-      const count = await db.transaction('rw', [db.courses, db.syncState], async () => {
-        const allCourses = await db.courses.toArray();
-        const orphans = allCourses.filter((c) => c.semesterId === null && c.id !== undefined);
-        if (orphans.length === 0) return 0;
-        const ts = await nextWriteMillisInTx();
-        for (const course of orphans) {
-          await db.courses.update(course.id!, {
-            semesterId: activeSemesterId,
-            clientUpdatedAt: ts,
-          });
-        }
-        return orphans.length;
+      const count = await db.transaction('rw', editTables, async () => {
+        const scope = await readScope(db);
+        if (scope.semester?.id !== activeSemesterId) return 0;
+        return adoptLegacyCourses(db, scope, nextWriteMillisInTx);
       });
       if (count > 0) scheduleSyncWake();
       return count;
@@ -580,44 +624,23 @@ export function createAttendanceRepo(
       upToDate: IsoDate,
       calendar: AcademicCalendar,
       courseIds?: ReadonlySet<number>,
+      fromDate?: IsoDate,
     ): Promise<number> {
+      let pruned = 0;
       const inserted = await db.transaction(
         'rw',
-        [db.courses, db.patterns, db.sessions, db.syncState],
+        editTables,
         async () => {
-          const [allCourses, allPatterns, allSessions] = await Promise.all([
-            db.courses.toArray(),
-            db.patterns.toArray(),
-            db.sessions.toArray(),
-          ]);
-
-          const activeCourseIds = new Set(
-            allCourses
-              .filter(
-                (c) =>
-                  c.id !== undefined &&
-                  !c.archived &&
-                  (!courseIds || courseIds.has(c.id)),
-              )
-              .map((c) => c.id!),
+          pruned = await pruneDrafts(db, nowMs());
+          const scope = await readScope(db);
+          const relevantPatterns = scope.patterns.filter(p => !courseIds || courseIds.has(p.courseId));
+          if (!relevantPatterns.length) return 0;
+          const earliestFrom = maxIsoDate(
+            fromDate ?? calendar.termStart, scope.semester?.startDate ?? calendar.termStart,
           );
-          if (activeCourseIds.size === 0) return 0;
-
-          const relevantPatterns = allPatterns.filter(
-            (p) => p.id !== undefined && activeCourseIds.has(p.courseId),
-          );
-          if (relevantPatterns.length === 0) return 0;
-
-          let earliestFrom: IsoDate | null = null;
-          for (const p of relevantPatterns) {
-            if (earliestFrom === null || compareIsoDate(p.effectiveFrom, earliestFrom) < 0) {
-              earliestFrom = p.effectiveFrom;
-            }
-          }
-          if (!earliestFrom) return 0;
-
-          const clampedTo = minIsoDate(upToDate, calendar.termEnd);
+          const clampedTo = minIsoDate(upToDate, scope.semester?.endDate ?? calendar.termEnd);
           if (compareIsoDate(clampedTo, earliestFrom) < 0) return 0;
+          const allSessions = await db.sessions.where('date').between(earliestFrom, clampedTo, true, true).toArray();
 
           const patternModels = relevantPatterns.map(
             (p) =>
@@ -633,15 +656,11 @@ export function createAttendanceRepo(
                 effectiveTo: p.effectiveTo,
               }),
           );
-          const sessionModels = allSessions.map(toClassSession);
+          const sessionModels = allSessions.filter(scope.includes).map(toClassSession);
 
-          const drafts = SessionGenerator.draftsFor(
-            patternModels,
-            sessionModels,
-            earliestFrom,
-            clampedTo,
-            calendar,
-          );
+          const drafts = earliestFrom === clampedTo
+            ? SessionGenerator.dayPlan(clampedTo, patternModels, sessionModels, calendar, scope.ids).missing
+            : SessionGenerator.draftsFor(patternModels, sessionModels, earliestFrom, clampedTo, calendar, scope.ids);
           if (drafts.length === 0) return 0;
 
           const ts = await nextWriteMillisInTx();
@@ -671,7 +690,7 @@ export function createAttendanceRepo(
           return records.length;
         },
       );
-      if (inserted > 0) scheduleSyncWake();
+      if (inserted > 0 || pruned > 0) scheduleSyncWake();
       return inserted;
     },
 

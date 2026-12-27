@@ -10,10 +10,10 @@ import {
   Semester,
   SessionPattern,
   compareIsoDate,
-  dayOfWeekOf,
   maxIsoDate,
   minIsoDate,
 } from '../model';
+import { SessionGenerator } from './sessionGenerator';
 
 export class Tally {
   static readonly EMPTY = new Tally(0, 0);
@@ -238,7 +238,7 @@ export const AttendanceEngine = {
     today: IsoDate | null = null,
   ): OverallStats {
     return AttendanceEngine.overallStats(
-      courses.filter((c) => c.isIn(semester)),
+      courses.filter(c => !c.archived && (c.isIn(semester) || c.semesterId === null)),
       sessions,
       overallTarget,
       start.windowIn(semester),
@@ -310,42 +310,19 @@ export const AttendanceEngine = {
     const effectiveCalendar = recurringSaturdays ? calendar.withEverySaturdayWorking() : calendar;
     const termEnd = AttendanceEngine.effectiveTermEnd(effectiveCalendar, semester);
     const end = window.to !== null ? minIsoDate(termEnd, window.to) : termEnd;
-    const start = window.from !== null ? maxIsoDate(today, window.from) : today;
+    const first = maxIsoDate(calendar.termStart, semester?.startDate ?? calendar.termStart);
+    const start = maxIsoDate(first, window.from !== null ? maxIsoDate(today, window.from) : today);
     if (compareIsoDate(start, end) > 0) return 0;
 
-    const occupied = new Set<string>();
+    // Projections and materialization must agree about retired replacements.
+    const existing = Array.from(sessions).filter(s => s.date >= start && s.date <= end);
     let units = 0;
-    for (const session of sessions) {
-      if (session.patternId !== null) {
-        occupied.add(`${session.patternId}|${session.date}`);
-      }
-      if (
-        session.status === 'SCHEDULED' &&
-        compareIsoDate(session.date, start) >= 0 &&
-        compareIsoDate(session.date, end) <= 0
-      ) {
-        units += session.unitsPlanned;
-      }
+    for (const session of existing) {
+      if (session.status === 'SCHEDULED') units += session.unitsPlanned;
     }
-
-    if (patterns.length > 0) {
-      const patternsByDay = new Map<string, SessionPattern[]>();
-      for (const p of patterns) {
-        const list = patternsByDay.get(p.dayOfWeek);
-        if (list) list.push(p);
-        else patternsByDay.set(p.dayOfWeek, [p]);
-      }
-      for (const date of effectiveCalendar.teachingDaysBetween(start, end)) {
-        const dayPatterns = patternsByDay.get(dayOfWeekOf(date));
-        if (!dayPatterns) continue;
-        for (const pattern of dayPatterns) {
-          if (!pattern.isEffectiveOn(date)) continue;
-          if (occupied.has(`${pattern.id}|${date}`)) continue;
-          units += pattern.units;
-        }
-      }
+    for (const draft of SessionGenerator.draftsFor(patterns, existing, start, end, effectiveCalendar)) {
+      units += draft.unitsPlanned;
     }
-
     return units;
   },
 

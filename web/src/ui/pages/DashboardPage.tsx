@@ -29,6 +29,7 @@ export function DashboardPage() {
     courseModels,
     patternModels,
     sessionModels,
+    backlogSessions,
     settings,
     calendar,
     window: attendanceWindow,
@@ -82,11 +83,6 @@ export function DashboardPage() {
     overallTarget,
     effectiveTermEnd,
   ]);
-
-  const backlogSessions = useMemo(
-    () => sessionModels.filter((s) => s.isBacklogEligibleOn(nowParts)),
-    [sessionModels, nowParts],
-  );
 
   const backlogDates = useMemo(() => {
     return Array.from(new Set(backlogSessions.map((s) => s.date))).sort(compareIsoDate);
@@ -531,6 +527,7 @@ export function DashboardPage() {
                   <ul className="divide-y divide-[var(--border-hairline)]">
                     {todaySessions.map((s) => {
                       const c = courseById.get(s.courseId);
+                      if (!c) return null;
                       return (
                         <li key={s.id}>
                           <Link
@@ -539,7 +536,7 @@ export function DashboardPage() {
                           >
                             <div className="min-w-0">
                               <p className="truncate font-medium text-[var(--ink-primary)]">
-                                {c ? c.code : `Course #${s.courseId}`}
+                                {c.code}
                               </p>
                               <p className="tabular-nums text-[var(--ink-muted)]">
                                 {TimeGrid.rangeLabel(s.startHour, s.unitsPlanned)}

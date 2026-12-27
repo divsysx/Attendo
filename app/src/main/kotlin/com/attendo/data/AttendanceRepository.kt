@@ -182,6 +182,12 @@ class AttendanceRepository(
     val activeCourses: Flow<List<Course>> =
         courseDao.observeActive().map { rows -> rows.map { it.toModel() } }
 
+    val activePatterns: Flow<List<SessionPattern>> =
+        patternDao.observeActive().map { rows -> rows.map { it.toModel() } }
+
+    val activeSessions: Flow<List<ClassSession>> =
+        sessionDao.observeActive().map { rows -> rows.map { it.toModel() } }
+
     val patterns: Flow<List<SessionPattern>> =
         patternDao.observeAll().map { rows -> rows.map { it.toModel() } }
 
@@ -225,58 +231,22 @@ class AttendanceRepository(
         through: LocalDate,
         atLeast: Instant? = null,
     ): Int = database.withTransaction {
-        val patterns = patternDao.all().map { it.toModel() }
+        val patterns = patternDao.active().map { it.toModel() }
         if (patterns.isEmpty()) return@withTransaction 0
 
         val from = calendar.termStart
         val to = minOf(through, calendar.termEnd)
         if (to.isBefore(from)) return@withTransaction 0
 
-        val existing = sessionDao.between(from, to).map { it.toModel() }
-        val drafts = SessionGenerator.draftsFor(patterns, existing, from, to, calendar)
-            .filterNot { it.repeatsARetiredClass(existing, patterns) }
+        val existing = sessionDao.activeBetween(from, to).map { it.toModel() }
+        val drafts = SessionGenerator.draftsFor(
+            patterns, existing, from, to, calendar, database.semesterDao().current()?.toModel(),
+        )
         if (drafts.isEmpty()) return@withTransaction 0
 
         val stamp = generationMillis(atLeast)
         sessionDao.insertGenerated(drafts.map { it.toSession().toEntity().owedFromGenerator(stamp) })
             .count { it != -1L }
-    }
-
-    /**
-     * True when this draft would be the second row for a class the student has already marked.
-     *
-     * The generator keys on `(patternId, date)`, which is right for the ordinary run — two live
-     * slots at the same hour are two slots, and merging them is not generation's business. It
-     * leaves one gap, and only one: a *retroactive* mid-semester changeover. The old slot closes
-     * the day before the new one opens and its unreviewed rows go with it, but a day the student
-     * had already marked keeps its row — under the old pattern's id. The new slot then generates
-     * the same lecture again at its new hour, and a two-hour class reads as four hours held.
-     *
-     * Three things have to be true at once, which is what keeps this from suppressing a real
-     * class: the same course already has a **reviewed** class on this date, the slot that produced
-     * it no longer applies on this date, and this draft's own slot opened only once that one had
-     * closed. A second lecture of the same subject that has run all term alongside the moved one
-     * fails the third test — its pattern started at the beginning of term, not at the changeover —
-     * so it still generates.
-     *
-     * Hours are deliberately not compared. The specification's own example moves a lecture from
-     * 9 AM to 11 AM, which does not overlap itself; what makes it one class rather than two is the
-     * slot it came from, not the clock.
-     */
-    private fun SessionGenerator.Draft.repeatsARetiredClass(
-        existing: List<ClassSession>,
-        patterns: List<SessionPattern>,
-    ): Boolean {
-        val opensAt = patterns.firstOrNull { it.id == patternId }?.effectiveFrom ?: return false
-        return existing.any { session ->
-            if (session.courseId != courseId || session.date != date) return@any false
-            if (session.status == SessionStatus.SCHEDULED) return@any false
-            val closed = session.patternId
-                ?.let { id -> patterns.firstOrNull { it.id == id } }
-                ?.effectiveTo
-                ?: return@any false
-            date > closed && opensAt > closed
-        }
     }
 
     /**
@@ -286,11 +256,16 @@ class AttendanceRepository(
      * Drafts are computed rather than inserted, so opening a future day in the review
      * screen shows what is coming without committing anything to the database.
      */
-    suspend fun dayPlan(date: LocalDate, calendar: AcademicCalendar): DayPlan {
-        val patterns = patternDao.all().map { it.toModel() }
-        val stored = sessionDao.on(date).map { it.toModel() }
-        return SessionGenerator.dayPlan(date, patterns, stored, calendar)
-    }
+    suspend fun dayPlan(date: LocalDate, calendar: AcademicCalendar): DayPlan =
+        database.withTransaction {
+            SessionGenerator.dayPlan(
+                date = date,
+                patterns = patternDao.active().map { it.toModel() },
+                existing = sessionDao.activeBetween(date, date).map { it.toModel() },
+                calendar = calendar,
+                semester = database.semesterDao().current()?.toModel(),
+            )
+        }
 
     /**
      * Writes a draft out as a real (still unreviewed) session and returns its id.
@@ -298,13 +273,20 @@ class AttendanceRepository(
      * Idempotent on `(patternId, date)`: if the row already exists — a second tap landing
      * before the flow re-emitted, or a sync running in parallel — its existing id comes
      * back instead of a constraint failure, so the edit that prompted this still lands on
-     * the right row.
+     * the right row. Returns -1 if the course or slot is no longer active.
      */
     suspend fun materialise(draft: SessionGenerator.Draft): Long = database.withTransaction {
+        // The displayed plan may predate a rollover or slot retirement.
+        if (!courseDao.canSchedule(draft.courseId, draft.date)) return@withTransaction -1L
+        val pattern = patternDao.byId(draft.patternId)?.toModel() ?: return@withTransaction -1L
+        if (pattern.courseId != draft.courseId || !pattern.isEffectiveOn(draft.date) ||
+            pattern.dayOfWeek != draft.date.dayOfWeek
+        ) return@withTransaction -1L
         val stamp = nextWriteMillis()
         val inserted = sessionDao.insertIfAbsent(draft.toSession().toEntity().owed(stamp))
         if (inserted != -1L) inserted
-        else sessionDao.byPatternAndDate(draft.patternId, draft.date)?.id ?: -1L
+        else sessionDao.byPatternAndDate(draft.patternId, draft.date)
+            ?.takeIf { it.courseId == draft.courseId }?.id ?: -1L
     }
 
     // ---- marking ------------------------------------------------------------
@@ -389,7 +371,7 @@ class AttendanceRepository(
      */
     suspend fun cancelDayAsHoliday(date: LocalDate): Int = database.withTransaction {
         val instant = now()
-        val cancelled = sessionDao.on(date)
+        val cancelled = sessionDao.activeBetween(date, date)
             .map { it.toModel() }
             .filter { it.isAwaitingReview }
             .map { SessionOps.cancel(it, CancellationReason.HOLIDAY, instant, it.note).toEntity() }
@@ -409,7 +391,7 @@ class AttendanceRepository(
      */
     suspend fun restoreHoliday(date: LocalDate): Int = database.withTransaction {
         val instant = now()
-        val reopened = sessionDao.on(date)
+        val reopened = sessionDao.activeBetween(date, date)
             .map { it.toModel() }
             .filter { it.isCancelled && it.cancellationReason == CancellationReason.HOLIDAY }
             .map { SessionOps.reopen(it, instant).toEntity() }
@@ -419,14 +401,6 @@ class AttendanceRepository(
 
     // ---- bulk actions over the review backlog -------------------------------
 
-    /**
-     * Everything past [through] that is still sitting unreviewed, drafts included.
-     *
-     * This is the raw material for the two bulk actions on the backlog card: the days a
-     * student opens the app after a fortnight and owes decisions on. The window is the
-     * caller's to apply — the dashboard already knows which dates are the student's to
-     * mark and which pre-date their joining.
-     */
     /**
      * The unreviewed classes and still-to-create drafts the backlog actions work on,
      * between [from] and [through] — restricted to what is *eligible* as of [now].
@@ -442,14 +416,16 @@ class AttendanceRepository(
         through: LocalDate,
         calendar: AcademicCalendar,
         now: LocalDateTime,
-    ): Pair<List<ClassSession>, List<SessionGenerator.Draft>> {
-        val patterns = patternDao.all().map { it.toModel() }
-        val existing = sessionDao.between(from, through).map { it.toModel() }
+    ): Pair<List<ClassSession>, List<SessionGenerator.Draft>> = database.withTransaction {
+        val start = maxOf(from, calendar.termStart)
+        val end = minOf(through, calendar.termEnd)
+        val existing = sessionDao.activeBetween(start, end).map { it.toModel() }
         val pending = existing.filter { it.isBacklogEligibleOn(now) }
-        val drafts = SessionGenerator.draftsFor(patterns, existing, from, through, calendar)
-            .filterNot { it.repeatsARetiredClass(existing, patterns) }
-            .filter { it.toSession().isBacklogEligibleOn(now) }
-        return pending to drafts
+        val drafts = SessionGenerator.draftsFor(
+            patternDao.active().map { it.toModel() }, existing, start, end, calendar,
+            database.semesterDao().current()?.toModel(),
+        ).filter { it.toSession().isBacklogEligibleOn(now) }
+        pending to drafts
     }
 
     /**
@@ -521,6 +497,7 @@ class AttendanceRepository(
      * enforce on its own.
      */
     suspend fun reopen(session: ClassSession) = database.withTransaction {
+        if (!isActive(session)) return@withTransaction
         val stamp = nextWriteMillis(now().toEpochMilli())
         val at = Instant.ofEpochMilli(stamp)
         val chain = collectReplacementChain(session.movedToSessionId).filter { it.id != session.id }
@@ -548,6 +525,7 @@ class AttendanceRepository(
         newUnits: Int = session.unitsPlanned,
         note: String? = null,
     ) = database.withTransaction {
+        if (!isActive(session) || !courseDao.canSchedule(session.courseId, newDate)) return@withTransaction
         val stamp = nextWriteMillis(now().toEpochMilli())
         val instant = Instant.ofEpochMilli(stamp)
         val staleChain = collectReplacementChain(session.movedToSessionId).filter { it.id != session.id }
@@ -579,6 +557,7 @@ class AttendanceRepository(
         room: String? = null,
         note: String? = null,
     ): Long = database.withTransaction {
+        if (!courseDao.canSchedule(courseId, date)) return@withTransaction -1L
         val stamp = nextWriteMillis()
         sessionDao.insert(
             SessionOps.adhoc(courseId, date, startHour, unitsPlanned, kind, room, note)
@@ -640,11 +619,10 @@ class AttendanceRepository(
      * [updateCourses], so every affected row is stamped dirty and carries its cloud
      * identity forward: a bulk target change syncs exactly like six individual ones.
      */
-    suspend fun setTargetForActiveCourses(target: Percent): Int {
+    suspend fun setTargetForActiveCourses(target: Percent): Int = database.withTransaction {
         val rows = courseDao.active()
-        if (rows.isEmpty()) return 0
         updateCourses(rows.map { it.copy(targetBasisPoints = target.basisPoints) })
-        return rows.size
+        rows.size
     }
 
     suspend fun setArchived(course: Course, archived: Boolean) =
@@ -664,7 +642,7 @@ class AttendanceRepository(
         syncStore.recordDeleted(
             AttendanceSyncStore.DeletedRows(
                 courses = listOfNotNull(courseDao.byId(course.id)),
-                patterns = patternDao.all().filter { it.courseId == course.id },
+                patterns = patternDao.forCourse(course.id),
                 sessions = sessionDao.forCourse(course.id),
             ),
             at,
@@ -760,7 +738,14 @@ class AttendanceRepository(
         proposals.size
     }
 
-    private suspend fun save(session: ClassSession) = updateSessions(listOf(session.toEntity()))
+    private suspend fun isActive(session: ClassSession): Boolean {
+        val stored = sessionDao.activeById(session.id) ?: return false
+        return stored.courseId == session.courseId && stored.date == session.date && stored.patternId == session.patternId
+    }
+
+    private suspend fun save(session: ClassSession) = database.withTransaction {
+        if (isActive(session)) updateSessions(listOf(session.toEntity()))
+    }
 
     // ---- timetable revisions ------------------------------------------------
 
@@ -786,40 +771,42 @@ class AttendanceRepository(
         var changed = 0
         var addedAny = false
         plan.changes.filterNot { it.isEmpty }.forEach { change ->
-            val course = courseDao.byId(change.courseId) ?: return@forEach
-            if (change.renamed) {
-                updateCourses(
-                    listOf(course.copy(code = change.toCode, name = change.toName)),
-                )
-            }
-            // Insert replacement patterns first so same-slot reviewed sessions on
-            // date >= plan.effectiveFrom can be cleanly re-pointed to the new pattern.
-            val insertedBySlot = mutableMapOf<SlotKey, SessionPattern>()
-            if (change.added.isNotEmpty()) {
-                val stamp = nextWriteMillis()
-                change.added.forEach { pattern ->
-                    val newId = patternDao.insert(
-                        pattern.copy(id = 0L, courseId = change.courseId).toEntity().owed(stamp),
-                    )
-                    insertedBySlot[pattern.slotKey()] = pattern.copy(id = newId, courseId = change.courseId)
-                }
-                addedAny = true
-            }
-            change.retired.forEach { oldPattern ->
-                val replacement = insertedBySlot[oldPattern.slotKey()]
-                if (replacement != null) {
-                    repointReviewedSessionsOnOrAfter(
-                        oldPatternId = oldPattern.id,
-                        replacement = replacement,
-                        effectiveFrom = plan.effectiveFrom,
+            database.withTransaction {
+                val course = courseDao.activeById(change.courseId) ?: return@withTransaction
+                if (change.renamed) {
+                    updateCourses(
+                        listOf(course.copy(code = change.toCode, name = change.toName)),
                     )
                 }
-                // Clamped so a slot added after the revision date closes on the day it opened
-                // rather than before it — SessionPattern rejects an end before its start, and a
-                // pattern the student added last week is not one this revision can un-happen.
-                retirePattern(oldPattern, maxOf(plan.effectiveFrom.minusDays(1), oldPattern.effectiveFrom))
+                // Insert replacement patterns first so same-slot reviewed sessions on
+                // date >= plan.effectiveFrom can be cleanly re-pointed to the new pattern.
+                val insertedBySlot = mutableMapOf<SlotKey, SessionPattern>()
+                if (change.added.isNotEmpty()) {
+                    val stamp = nextWriteMillis()
+                    change.added.forEach { pattern ->
+                        val newId = patternDao.insert(
+                            pattern.copy(id = 0L, courseId = change.courseId).toEntity().owed(stamp),
+                        )
+                        insertedBySlot[pattern.slotKey()] = pattern.copy(id = newId, courseId = change.courseId)
+                    }
+                    addedAny = true
+                }
+                change.retired.forEach { oldPattern ->
+                    val replacement = insertedBySlot[oldPattern.slotKey()]
+                    if (replacement != null) {
+                        repointReviewedSessionsOnOrAfter(
+                            oldPatternId = oldPattern.id,
+                            replacement = replacement,
+                            effectiveFrom = plan.effectiveFrom,
+                        )
+                    }
+                    // Clamped so a slot added after the revision date closes on the day it opened
+                    // rather than before it — SessionPattern rejects an end before its start, and a
+                    // pattern the student added last week is not one this revision can un-happen.
+                    retirePattern(oldPattern, maxOf(plan.effectiveFrom.minusDays(1), oldPattern.effectiveFrom))
+                }
+                changed++
             }
-            changed++
         }
         if (addedAny) {
             onLocalWrite()

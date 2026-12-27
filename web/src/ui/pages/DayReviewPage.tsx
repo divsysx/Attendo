@@ -35,6 +35,7 @@ export function DayReviewPage() {
   const date: IsoDate = paramDate && /^\d{4}-\d{2}-\d{2}$/.test(paramDate) ? paramDate : today;
   const isFutureDay = date > today;
   const isAfterTermEnd = date > effectiveTermEnd;
+  const inTerm = calendar.isWithinTerm(date);
 
   const [addOpen, setAddOpen] = useState(false);
   const [extraCourseId, setExtraCourseId] = useState<number>(() => courseModels[0]?.id ?? 0);
@@ -49,8 +50,8 @@ export function DayReviewPage() {
   }, [date, ensureSessionsForDate]);
 
   useEffect(() => {
-    if (extraCourseId === 0 && courseModels[0]) {
-      setExtraCourseId(courseModels[0].id);
+    if (!courseModels.some(c => c.id === extraCourseId)) {
+      setExtraCourseId(courseModels[0]?.id ?? 0);
     }
   }, [courseModels, extraCourseId]);
 
@@ -108,7 +109,7 @@ export function DayReviewPage() {
   }, [date, navigate, today]);
 
   async function handleBulkDay(mode: 'present' | 'absent' | 'cancel') {
-    if (daySessions.length === 0 || isFutureDay || bulkBusy) return;
+    if (!inTerm || daySessions.length === 0 || isFutureDay || bulkBusy) return;
     setBulkBusy(true);
     try {
       for (const s of daySessions) {
@@ -212,7 +213,7 @@ export function DayReviewPage() {
                 <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">{nonTeachingReason}</p>
               )}
             </div>
-            {courseModels.length > 0 && (
+            {inTerm && courseModels.length > 0 && (
               <button
                 type="button"
                 onClick={() => setAddOpen(true)}
@@ -298,7 +299,7 @@ export function DayReviewPage() {
       </div>
 
       {/* Add extra class modal (only reachable when !isAfterTermEnd) */}
-      {addOpen && !isAfterTermEnd && (
+      {addOpen && inTerm && extraCourseId !== 0 && (
         <div
           role="dialog"
           aria-modal="true"
@@ -324,7 +325,7 @@ export function DayReviewPage() {
               className="mt-4 space-y-3"
               onSubmit={async (e) => {
                 e.preventDefault();
-                if (!extraCourseId) return;
+                if (!courseById.has(extraCourseId)) return;
                 await services.repo.createAdhocSession({
                   courseId: extraCourseId,
                   date,

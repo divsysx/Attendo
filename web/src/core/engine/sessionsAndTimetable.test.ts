@@ -20,6 +20,20 @@ import {
 } from './index';
 
 describe('SessionGenerator & SessionOps', () => {
+  it('limits stored rows and drafts to the same day-plan scope', () => {
+    const calendar = new AcademicCalendar({ termStart: '2026-08-03', termEnd: '2026-08-10' });
+    const pattern = new SessionPattern({ id: 1, courseId: 1, dayOfWeek: 'MONDAY', startHour: 9,
+      units: 1, effectiveFrom: calendar.termStart });
+    const patterns = [pattern, pattern.copy({ id: 2, courseId: 2 })];
+    const old = new ClassSession({ courseId: 3, date: calendar.termStart, startHour: 11, unitsPlanned: 1 });
+    const ids = new Set([2]);
+    const plan = SessionGenerator.dayPlan(calendar.termStart, patterns, [old], calendar, ids);
+    expect(plan.stored).toHaveLength(0);
+    expect(plan.missing.map(d => d.courseId)).toEqual([2]);
+    const outside = old.copy({ courseId: 2, date: '2026-07-01' });
+    expect(SessionGenerator.dayPlan(outside.date, patterns, [outside], calendar, ids).hasAnything).toBe(false);
+  });
+
   it('generates drafts idempotently without resurrecting cancelled sessions', () => {
     const cal = new AcademicCalendar({
       termStart: '2026-08-03',

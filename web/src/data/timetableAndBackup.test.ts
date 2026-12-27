@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Semester, TimetableBundleCodec } from '../core';
+import { BackupCodec, Semester, TimetableBundleCodec } from '../core';
 import { createAttendoDb, type AttendoDb } from './db';
 import { createTimetableStore } from './timetableStore';
 import { createBackupService } from './backupService';
@@ -176,6 +176,28 @@ describe('BackupService (v1/v2 import/export, SafetySnapshot undo, tombstones, C
 
   afterEach(async () => {
     await db.delete();
+  });
+
+  it('keeps historical marks but discards archived drafts and broken joins across backup and CSV', async () => {
+    const sem = await db.semesters.add({ cloudId: null, year: 2025, type: 'ODD', archived: true,
+      startDate: '2025-08-01', endDate: '2025-12-01', clientUpdatedAt: 1 });
+    const id = await db.courses.add({ semesterId: sem!, code: 'PAST', name: 'Archived course',
+      colorArgb: 0, targetBasisPoints: 7500, archived: true, clientUpdatedAt: 1, cloudId: null });
+    const row = { courseId: id!, cloudId: null, patternId: null, date: '2025-09-01', startHour: 9,
+      unitsPlanned: 1, unitsMaskBits: 1, status: 'HELD' as const, kind: 'LECTURE' as const,
+      cancellationReason: null, approvedAt: null, lastEditedAt: null, room: null, note: null,
+      movedFromSessionId: null, movedToSessionId: null, clientUpdatedAt: 1 };
+    const backup = createBackupService({ db });
+    await db.sessions.bulkAdd([row, { ...row, status: 'SCHEDULED' }]);
+    const imported = await backup.exportBackupJson();
+    await db.sessions.add({ ...row, courseId: 999, note: 'detached' });
+    const exported = await backup.exportBackupJson();
+    expect((await BackupCodec.decode(exported)).ok).toBe(true);
+    expect(exported).not.toContain('detached');
+    expect(await backup.exportCsv({ semesterId: 999 })).not.toContain('PAST');
+    expect((await backup.importBackupJson(imported)).ok).toBe(true);
+    expect((await db.sessions.toArray()).map(r => r.status)).toEqual(['HELD']);
+    expect(await backup.exportCsv()).toContain('PAST');
   });
 
   it('exports v2 JSON, tombstones replaced cloud rows on import, bumps merge timestamp, wakes sync, and supports single-step SafetySnapshot undo', async () => {

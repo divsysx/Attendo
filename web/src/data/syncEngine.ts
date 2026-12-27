@@ -1,3 +1,4 @@
+import { adoptLegacyCourses, pruneDrafts, readScope, scopeTables } from './attendanceScope';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   ALL_DAYS_OF_WEEK,
@@ -350,8 +351,10 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     patternIds: ReadonlyMap<number, string>,
     courseIds: ReadonlyMap<number, string>,
   ): Promise<SessionRecord[]> {
-    return db.transaction('rw', [db.sessions, db.syncState], async () => {
-      const rows = await db.sessions.toArray();
+    return db.transaction('rw', [...scopeTables(db), db.sessions, db.syncState], async () => {
+      // Read again after the parent uploads. A rollover can finish while they are in flight.
+      const scope = await readScope(db);
+      const rows = (await db.sessions.toArray()).filter(scope.includes);
       const slots = new Map<string, SessionRecord>();
       const aliases = new Map<number, SessionRecord>();
       for (const row of rows) {
@@ -418,6 +421,9 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
 
     // C9: track remote tombstoned course cloudIds so orphaned child patterns/sessions never wedge cursor
     const remoteDeletedCourses = new Set<string>();
+    const deletedSemesters = new Set<string>();
+    const deletedPatterns = new Set<string>();
+    const semesterAliases = new Map<string, number>();
     const progress: TableProgress[] = [];
 
     // 1. Semesters
@@ -442,6 +448,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
           const decision = AttendanceSyncPolicy.decisionFor(remoteTs, deleted, effectiveLocalTs);
 
           if (decision === 'DELETE') {
+            deletedSemesters.add(row.id);
             if (existingByCloud?.id !== undefined) {
               await db.semesters.delete(existingByCloud.id);
             }
@@ -501,9 +508,13 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
                 archived: row.archived,
                 clientUpdatedAt: remoteTs,
               });
-              if (oldCloudId) await recordTombstone('semesters', oldCloudId, userId, ts);
+              if (oldCloudId) {
+                semesterAliases.set(oldCloudId, termOccupant.id);
+                await recordTombstone('semesters', oldCloudId, userId, ts);
+              }
             } else if (placement === 'KEEP_LOCAL') {
               const ts = await nextLocalTs();
+              if (termOccupant?.id) semesterAliases.set(row.id, termOccupant.id);
               await recordTombstone('semesters', row.id, userId, ts);
             }
           }
@@ -522,6 +533,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     {
       let after = floor;
       let highestApplied: number | null = null;
+      let firstDeferred: number | null = null;
       let exhausted = false;
       for (let page = 0; page < 20; page++) {
         const rows = await transport.pullCourses(after, pageLimit);
@@ -548,11 +560,23 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
             }
             if (localTomb) await db.syncTombstones.delete(row.id);
           } else if (decision === 'APPLY') {
-            if (localTomb) await db.syncTombstones.delete(row.id);
             const sem = row.semester_id
               ? await db.semesters.where('cloudId').equals(row.semester_id).first()
               : undefined;
-            const localSemId = sem?.id ?? null;
+            const localSemId = row.semester_id ? sem?.id ?? semesterAliases.get(row.semester_id) ?? null : null;
+            // An explicit semester UUID must resolve. Treating it as a legacy
+            // null would adopt a different semester's courses into this one.
+            if (row.semester_id && localSemId === null) {
+              after = rev;
+              if (deletedSemesters.has(row.semester_id)) {
+                remoteDeletedCourses.add(row.id);
+                highestApplied = Math.max(highestApplied ?? 0, rev);
+              } else {
+                firstDeferred ??= rev;
+              }
+              continue;
+            }
+            if (localTomb) await db.syncTombstones.delete(row.id);
 
             const allCourses = await db.courses.toArray();
             const lowerCode = row.code.toLowerCase();
@@ -642,7 +666,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
           break;
         }
       }
-      progress.push({ highestApplied, firstDeferred: null, exhausted });
+      progress.push({ highestApplied, firstDeferred, exhausted });
     }
 
     // 3. Patterns (C7 slot dedup + C9 deleted-course orphan skip)
@@ -667,6 +691,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
           const decision = AttendanceSyncPolicy.decisionFor(remoteTs, deleted, effectiveLocalTs);
 
           if (decision === 'DELETE') {
+            deletedPatterns.add(row.id);
             if (existingByCloud?.id !== undefined) await db.patterns.delete(existingByCloud.id);
             if (localTomb) await db.syncTombstones.delete(row.id);
           } else if (decision === 'APPLY') {
@@ -804,6 +829,22 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
           const pattern = !deleted && row.pattern_id
             ? await db.patterns.where('cloudId').equals(row.pattern_id).first()
             : undefined;
+          // Do not reinterpret a missing recurring slot as an extra class,
+          // or let another course claim the local slot by pattern UUID.
+          if (pattern && (await db.courses.get(pattern.courseId))?.cloudId !== row.course_id) {
+            highestApplied = Math.max(highestApplied ?? 0, rev);
+            after = rev;
+            continue;
+          }
+          if (!deleted && row.status === 'SCHEDULED' && row.pattern_id && !pattern && !localTomb) {
+            after = rev;
+            if (deletedPatterns.has(row.pattern_id) || remoteDeletedCourses.has(row.course_id)) {
+              highestApplied = Math.max(highestApplied ?? 0, rev);
+            } else {
+              firstDeferred ??= rev;
+            }
+            continue;
+          }
           const localPatternId = pattern?.id ?? null;
           const slotOccupant = !existingByCloud && localPatternId !== null
             ? await db.sessions.where('[patternId+date]').equals([localPatternId, row.date]).first()
@@ -936,11 +977,21 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
       }
     }
 
+    // Keep Android's reviewed history in the mirror. Delete only obsolete
+    // drafts, after all remote table pages have had a chance to supply marks.
+    await maintainAttendance();
     const updatedCursor = AttendanceSyncPolicy.cursorAfterPass(state.cursor, progress);
     const latestState = await loadOrInitState();
     await db.syncState.put({
       ...latestState,
       cursor: updatedCursor,
+    });
+  }
+
+  async function maintainAttendance() {
+    await db.transaction('rw', [...scopeTables(db), db.sessions, db.syncState, db.syncTombstones], async () => {
+      await adoptLegacyCourses(db, await readScope(db), nextLocalTs);
+      await pruneDrafts(db, nowMs());
     });
   }
 
@@ -1006,6 +1057,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     const courseRows: CourseWireRow[] = [];
     const courseSentAt = new Map<string, { localId: number; sentAt: number }>();
     for (const c of courses) {
+      if (c.semesterId !== null && !semCloudMap.has(c.semesterId)) continue;
       const cloudId = c.cloudId ?? AttendanceSyncPolicy.newCloudId();
       const ts = c.clientUpdatedAt ?? (await nextLocalTs());
       if (!c.cloudId || c.clientUpdatedAt === null) {
@@ -1042,11 +1094,11 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
 
     const courseCloudMap = new Map<number, string>();
     for (const c of await db.courses.toArray()) {
-      if (c.id !== undefined && c.cloudId) courseCloudMap.set(c.id, c.cloudId);
+      if (c.id !== undefined && c.cloudId && courseSentAt.has(c.cloudId)) courseCloudMap.set(c.id, c.cloudId);
     }
 
     // 3. Patterns
-    const patterns = await db.patterns.toArray();
+    const patterns = (await readScope(db)).patterns;
     const patternRows: PatternWireRow[] = [];
     const patternSentAt = new Map<string, { localId: number; sentAt: number }>();
     for (const p of patterns) {
@@ -1129,7 +1181,22 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
         deleted_at: null,
       });
     }
-    for (const chunk of chunkArray(sessionRows, chunkSize)) {
+    for (const [index, batch] of chunkArray(sessionRows, chunkSize).entries()) {
+      // A preceding request may have spanned a rollover, archive or another
+      // tab's edits. Do not upload stale rows from the earlier snapshot.
+      let chunk = batch;
+      if (index > 0) {
+        chunk = await db.transaction('r', [...scopeTables(db), db.sessions], async () => {
+          const scope = await readScope(db);
+          const rows = await db.sessions.bulkGet(batch.map(r => sessionSentAt.get(r.id)!.localId));
+          return batch.filter((r, i) => {
+            const local = rows[i];
+            return local?.cloudId === r.id && local.clientUpdatedAt === sessionSentAt.get(r.id)!.sentAt &&
+              scope.includes(local);
+          });
+        });
+        if (!chunk.length) continue;
+      }
       let acks: PushAckRow[];
       try {
         acks = await transport.upsertSessions(chunk);
@@ -1188,10 +1255,18 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     const live = {
       semesters: semSentAt, courses: courseSentAt, patterns: patternSentAt, sessions: sessionSentAt,
     };
+    // Filtered history is still live locally. An old self-tombstone must
+    // never delete a retained mark merely because this pass did not send it.
+    const retainedIds = new Set<string>();
+    if (pending.length) {
+      for (const table of [db.courses, db.patterns, db.sessions]) {
+        for (const row of await table.toArray()) if (row.cloudId) retainedIds.add(row.cloudId);
+      }
+    }
     const pushableTombs: SyncTombstoneRecord[] = [];
     for (const tomb of pending) {
       if (!AttendanceSyncPolicy.tombstonePushableBy(tomb.userId, userId)) continue;
-      if (live[tomb.table].has(tomb.cloudId)) {
+      if (live[tomb.table].has(tomb.cloudId) || retainedIds.has(tomb.cloudId)) {
         await acknowledgeDeletions([tomb.cloudId]);
       } else {
         pushableTombs.push(tomb);
@@ -1363,6 +1438,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     async pushOnlyForTest(userId: string): Promise<void> {
       const allowed = await checkOwnership(userId);
       if (!allowed) throw new Error('ownership_refused');
+      await maintainAttendance();
       await runPush(userId);
     },
 

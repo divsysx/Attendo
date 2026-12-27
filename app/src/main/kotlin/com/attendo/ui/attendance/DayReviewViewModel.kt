@@ -97,12 +97,12 @@ class DayReviewViewModel(
 
     val state: StateFlow<DayReviewUiState> = combine(
         date,
-        attendance.courses,
-        attendance.patterns,
-        attendance.sessions,
+        attendance.activeCourses,
+        attendance.activePatterns,
+        attendance.activeSessions,
         settingsAndSemester,
     ) { day, courses, patterns, sessions, (appSettings, semester, loadedTimetable) ->
-        val active = courses.filterNot { it.archived }
+        val active = courses.filter { semester == null || it.semesterId == null || it.isIn(semester) }
         val activeIds = active.mapTo(mutableSetOf()) { it.id }
         val ownSessions = sessions.filter { it.courseId in activeIds }
         val recurringOverride = if (timetables != null) {
@@ -117,6 +117,7 @@ class DayReviewViewModel(
             patterns = patterns.filter { it.courseId in activeIds },
             existing = ownSessions,
             calendar = effectiveCalendar,
+            semester = semester,
         )
         DayReviewUiState(
             date = day,
@@ -124,9 +125,13 @@ class DayReviewViewModel(
             loaded = true,
             plan = plan,
             rows = plan.rows(),
-            day = AttendanceEngine.dayAttendance(day, ownSessions),
-            courseById = courses.associateBy { it.id },
-            addableCourses = active,
+            day = AttendanceEngine.dayAttendance(day, plan.stored),
+            courseById = active.associateBy { it.id },
+            addableCourses = if (effectiveCalendar.isWithinTerm(day) && (semester == null || day in semester)) {
+                active
+            } else {
+                emptyList()
+            },
             calendar = effectiveCalendar,
             termEnd = effectiveTermEnd,
         )
@@ -235,7 +240,7 @@ class DayReviewViewModel(
         kind: SessionKind,
         room: String?,
     ) {
-        if (date.value.isAfter(state.value.termEnd)) return
+        if (state.value.addableCourses.none { it.id == courseId }) return
         viewModelScope.launch {
             attendance.addAdhoc(
                 courseId = courseId,
@@ -251,8 +256,7 @@ class DayReviewViewModel(
     /**
      * The stored session behind [row], writing the draft out first if it has none.
      *
-     * Returns null only if the insert lost a race with another writer, which in a
-     * single-process app means the row already existed and the caller's edit is stale.
+     * A rollover or slot retirement can invalidate the draft before the tap lands.
      */
     private suspend fun materialised(row: DayRow): ClassSession? = when (row) {
         is DayRow.Stored -> row.session

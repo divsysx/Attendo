@@ -141,6 +141,9 @@ class TimetableMigrator(
         // Pull latest cloud state first when signed into a linked GitHub account so multiple
         // devices do not race duplicate pattern migrations.
         runCatching { pullBeforeMigration() }
+        // The pull itself can roll over the semester. Don't apply the old
+        // bundle to a newly active course that happens to share its code.
+        if (semesters?.currentSemester()?.id != currentSemester?.id) return@withLock null
 
         val applicableCutovers = timetable.migrations
             .filter { it.sequence > lastApplied && it.sequence <= timetable.sequence }
@@ -150,8 +153,8 @@ class TimetableMigrator(
 
         val plan = if (section != null) {
             TimetableMigration.plan(
-                courses = attendance.courses.first(),
-                patterns = attendance.patterns.first(),
+                courses = attendance.activeCourses.first(),
+                patterns = attendance.activePatterns.first(),
                 incoming = SectionSeeder.plan(
                     bookings = timetable.bookings,
                     section = section,

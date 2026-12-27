@@ -3,6 +3,8 @@ package com.attendo.core.engine
 import com.attendo.core.model.AcademicCalendar
 import com.attendo.core.model.CancellationReason
 import com.attendo.core.model.ClassSession
+import com.attendo.core.model.Semester
+import com.attendo.core.model.SemesterType
 import com.attendo.core.model.SessionKind
 import com.attendo.core.model.SessionPattern
 import com.attendo.core.model.SessionStatus
@@ -57,6 +59,21 @@ class SessionGeneratorTest {
     private val firstWednesday: LocalDate = LocalDate.of(2026, 8, 5)
 
     // ---- basic materialisation ---------------------------------------------
+
+    @Test
+    fun `a narrower semester bounds both drafts and stored rows and an archived one offers no review`() {
+        val term = Semester(year = 2026, type = SemesterType.ODD, startDate = firstMonday, endDate = firstMonday)
+        val patterns = listOf(mondayBlock)
+        val later = firstMonday.plusWeeks(1)
+        val extra = SessionOps.adhoc(ADEC_ID, later, 11, 1)
+        val drafts = SessionGenerator.draftsFor(patterns, emptyList(), termStart, later, calendar, term)
+        assertEquals(listOf(firstMonday), drafts.map { it.date })
+        assertFalse(SessionGenerator.dayPlan(later, patterns, listOf(extra), calendar, term).hasAnything)
+
+        val archived = term.copy(archived = true)
+        assertTrue(SessionGenerator.draftsFor(patterns, emptyList(), termStart, later, calendar, archived).isEmpty())
+        assertFalse(SessionGenerator.dayPlan(firstMonday, patterns, emptyList(), calendar, archived).hasAnything)
+    }
 
     @Test
     fun `patterns produce one session per matching weekday`() {

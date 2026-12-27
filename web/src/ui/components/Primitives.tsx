@@ -388,6 +388,7 @@ export function SessionCard({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [cancelModalOpen]);
 
+  if (!course || course.archived || course.id !== session.courseId) return null;
   const isCancelled = session.status === 'CANCELLED';
   const isHeld = session.status === 'HELD';
   const attendedCount = session.unitsAttended;
@@ -427,11 +428,11 @@ export function SessionCard({
               onClick={onCourseClick}
               className="text-left text-sm font-semibold text-[var(--ink-primary)] underline-offset-2 hover:underline"
             >
-              {course ? `${course.code} · ${course.name}` : `Course #${session.courseId}`}
+              {course.code} · {course.name}
             </button>
           ) : (
             <p className="text-sm font-semibold text-[var(--ink-primary)]">
-              {course ? `${course.code} · ${course.name}` : `Course #${session.courseId}`}
+              {course.code} · {course.name}
             </p>
           )}
           <p className="tabular-nums mt-0.5 text-xs text-[var(--ink-muted)]">
@@ -459,7 +460,7 @@ export function SessionCard({
       {/* Full-width Present / Absent / Cancel segmented control */}
       <div
         role="group"
-        aria-label={`Attendance actions for ${course?.code ?? 'session'}`}
+        aria-label={`Attendance actions for ${course.code}`}
         className="mt-3 grid grid-cols-3 gap-1.5 rounded-lg bg-[var(--bg-surface-subtle)] p-1"
       >
         <button
