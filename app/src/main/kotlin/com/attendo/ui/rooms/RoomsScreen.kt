@@ -80,7 +80,6 @@ import com.attendo.ui.fullLabel
 import com.attendo.ui.hours
 import com.attendo.ui.rooms
 import com.attendo.ui.shortLabel
-import com.attendo.ui.theme.LocalIsDarkTheme
 import com.attendo.ui.theme.LocalReducedMotion
 import com.attendo.ui.theme.bands
 import java.time.DayOfWeek
@@ -475,11 +474,10 @@ internal const val ROOM_TIMELINE_EXPLANATION: String =
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun RoomTimelineLegend(modifier: Modifier = Modifier) {
-    val isDark = LocalIsDarkTheme.current
-    val freeFill = bands.fullFg.copy(alpha = if (isDark) 0.40f else 0.28f)
-    val freeBorder = bands.fullFg.copy(alpha = 0.45f)
-    val bookedFill = MaterialTheme.colorScheme.surfaceVariant
-    val bookedBorder = MaterialTheme.colorScheme.outlineVariant
+    val freeFill = bands.fullFg
+    val freeBorder = bands.fullFg
+    val bookedFill = bands.cancelled
+    val bookedBorder = bands.onCancelled
     val selectedOutline = MaterialTheme.colorScheme.primary
 
     FlowRow(
@@ -550,11 +548,10 @@ internal fun RoomTimelineStrip(
     activeHour: Int?,
     modifier: Modifier = Modifier,
 ) {
-    val isDark = LocalIsDarkTheme.current
-    val freeColor = bands.fullFg.copy(alpha = if (isDark) 0.40f else 0.28f)
-    val freeBorder = bands.fullFg.copy(alpha = 0.45f)
-    val bookedColor = MaterialTheme.colorScheme.surfaceVariant
-    val bookedStroke = MaterialTheme.colorScheme.outlineVariant
+    val freeColor = bands.fullFg
+    val freeBorder = bands.fullFg
+    val bookedColor = bands.cancelled
+    val bookedStroke = bands.onCancelled
     val selectedOutline = MaterialTheme.colorScheme.primary
     val slotHours = TimeGrid.startHours
     val freeCount = slotHours.count { it !in busyHours }
@@ -626,7 +623,7 @@ private fun LiveCommunityDot() {
     } else {
         val transition = rememberInfiniteTransition(label = "liveCommunityDot")
         val animated by transition.animateFloat(
-            initialValue = 0.45f,
+            initialValue = 0.75f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
                 animation = tween(1200, easing = FastOutSlowInEasing),

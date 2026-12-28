@@ -51,10 +51,12 @@
 
   --band-cancelled-bg: #22262E;
   --band-cancelled-fg: #B0B7C3;
+  --band-cancelled-text: #9AA1AC;
   --band-cancelled-hatch: rgba(176, 183, 195, 0.16);
 
   --band-not-counted-bg: #1B1F26;
   --band-not-counted-fg: #9AA1AC;
+  --band-not-counted-text: #8E95A0;
 
   --band-no-class-bg: transparent;
   --band-no-class-fg: #8E95A0;
@@ -64,21 +66,21 @@
   color-scheme: light;
 
   /* Warm Paper surfaces & text */
-  --bg-canvas: #F7F6F2;
+  --bg-canvas: #F2F0EA;
   --bg-surface: #FFFFFF;
-  --bg-surface-subtle: #EFECE5;
-  --bg-surface-interactive: #F2F0E9;
+  --bg-surface-subtle: #E4E0D6;
+  --bg-surface-interactive: #EAE7DF;
 
   --ink-primary: #121417;
-  --ink-muted: #5C626B;
+  --ink-muted: #474D56;
 
-  --border-hairline: #E3E1DA;
-  --border-strong: #767B84;
+  --border-hairline: #D3CFC5;
+  --border-strong: #5D636D;
   --border-edge-highlight: rgba(18, 20, 23, 0.04);
 
   --accent-primary: #121417;
   --accent-on-primary: #FFFFFF;
-  --accent-tint: #E8E6DF;
+  --accent-tint: #DFDCD2;
   --accent-on-tint: #121417;
   --focus-ring: #121417;
 
@@ -87,31 +89,33 @@
   --error-on-container: #7A1C15;
 
   /* Semantic BandColors (status only) */
-  --band-full-bg: #DCFCE7;
-  --band-full-fg: #14532D;
-  --band-full-text: #156335;
+  --band-full-bg: #B9EAD3;
+  --band-full-fg: #06432D;
+  --band-full-text: #065D3C;
 
-  --band-partial-bg: #FEF0D5;
-  --band-partial-fg: #7C3E00;
-  --band-partial-text: #8A4600;
+  --band-partial-bg: #FFDC9F;
+  --band-partial-fg: #653200;
+  --band-partial-text: #794000;
 
-  --band-absent-bg: #FEE2E2;
-  --band-absent-fg: #991B1B;
-  --band-absent-text: #B42318;
+  --band-absent-bg: #FFC9D2;
+  --band-absent-fg: #850E32;
+  --band-absent-text: #A21337;
 
-  --band-awaiting-bg: #DBEAFE;
-  --band-awaiting-fg: #1E40AF;
-  --band-awaiting-text: #1D4ED8;
+  --band-awaiting-bg: #C4D9FF;
+  --band-awaiting-fg: #143685;
+  --band-awaiting-text: #1645AC;
 
-  --band-cancelled-bg: #ECEAE3;
-  --band-cancelled-fg: #47505B;
-  --band-cancelled-hatch: rgba(71, 80, 91, 0.14);
+  --band-cancelled-bg: #D6DBE3;
+  --band-cancelled-fg: #303945;
+  --band-cancelled-text: #474D56;
+  --band-cancelled-hatch: rgba(48, 57, 69, 0.14);
 
-  --band-not-counted-bg: #E5E3DC;
-  --band-not-counted-fg: #555961;
+  --band-not-counted-bg: #E4E0D6;
+  --band-not-counted-fg: #424B58;
+  --band-not-counted-text: #474D56;
 
   --band-no-class-bg: transparent;
-  --band-no-class-fg: #5C626B;
+  --band-no-class-fg: #474D56;
 }
 
 *,
@@ -132,6 +136,39 @@ body {
   overflow-x: hidden;
 }
 
+/* Hairlines separate surfaces. Interactive outlines need stronger contrast. */
+:where(button, a, input, select, textarea, label) {
+  --border-hairline: var(--border-strong);
+}
+
+::placeholder {
+  color: var(--ink-muted);
+  opacity: 1;
+}
+
+/* The date column isolates the rail from both cards and adjacent columns. */
+.time-rail {
+  position: absolute;
+  inset-inline: 0;
+  z-index: 0;
+  height: 1.5px;
+  transform: translateY(-50%);
+  background: var(--border-strong);
+  pointer-events: none;
+}
+
+.time-rail::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 6px;
+  height: 6px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: inherit;
+}
+
 /* Numeric ledger alignment */
 .tabular-nums {
   font-variant-numeric: tabular-nums;
@@ -141,6 +178,12 @@ body {
 :focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
+}
+
+/* File pickers and seed checkboxes put focus on a visually hidden input. */
+label:has(input.sr-only:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }
 
 button,
@@ -214,6 +257,27 @@ textarea,
 .band-no-class {
   background-color: var(--band-no-class-bg);
   color: var(--band-no-class-fg);
+}
+
+/* A swatch without a text label needs its own contrasting edge. */
+.room-hour,
+.calendar-key {
+  outline: 1px solid currentColor;
+  outline-offset: -1px;
+}
+
+.room-hour.band-full, .calendar-key.band-full { background-color: var(--band-full-text); }
+.calendar-key.band-partial { background-color: var(--band-partial-text); }
+.calendar-key.band-absent { background-color: var(--band-absent-text); }
+.calendar-key.band-awaiting { background-color: var(--band-awaiting-text); }
+
+button[aria-pressed="true"]:is(.band-full, .band-absent, .band-cancelled) {
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
+.target-notch {
+  background-color: var(--ink-primary);
+  box-shadow: 0 0 0 1px var(--bg-canvas);
 }
 
 /* Gauge fill animation */

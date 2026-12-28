@@ -166,6 +166,34 @@ test.describe('Attendo Web E2E — Layout, A11y & Flows', () => {
     }
   });
 
+  test('current time stays behind the class label and out of the mobile schedule', async ({ page, isMobile }) => {
+    // Monday at 09:15 places the rail directly across the fixture's first course title.
+    await page.clock.setFixedTime(new Date(2026, 8, 14, 9, 15));
+    await installAuthenticatedMock(page);
+    await importValidBackupViaOnboarding(page);
+    await page.goto('/timetable');
+    const rail = page.locator('.time-rail');
+    if (isMobile) {
+      await expect(page.getByRole('button', { name: /EC-301 · Signals and Systems/ })).toBeVisible();
+      await expect(rail).toBeHidden();
+      return;
+    }
+
+    const card = page.getByRole('button', { name: 'EC-301 204', exact: true });
+    await expect(card).toBeVisible();
+    await expect(rail).toHaveCSS('height', '1.5px');
+    expect(await rail.evaluate(el => getComputedStyle(el, '::before').width)).toBe('6px');
+    const label = card.getByText('EC-301', { exact: true });
+    const title = await label.boundingBox();
+    const line = await rail.boundingBox();
+    expect(line!.y).toBeGreaterThanOrEqual(title!.y);
+    expect(line!.y).toBeLessThan(title!.y + title!.height);
+    // The label's pixels must be identical with and without the overlay.
+    const visible = await label.screenshot({ animations: 'disabled' });
+    const hidden = await label.screenshot({ animations: 'disabled', style: '.time-rail { visibility: hidden }' });
+    expect(visible.equals(hidden)).toBe(true);
+  });
+
   test('2. Full interactive backup import, DayReview Split/Cancel/Reopen, CourseDetail What-If, Seed clashes, Rooms, Settings & Shortcuts', async ({
     page,
   }, testInfo) => {
@@ -242,6 +270,13 @@ test.describe('Attendo Web E2E — Layout, A11y & Flows', () => {
     if (await firstBatchBtn.isVisible()) {
       await firstBatchBtn.click();
     }
+    // The visible row must show keyboard focus for its screen-reader-only input.
+    const firstChoice = page.getByRole('checkbox').first();
+    await firstChoice.focus();
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Tab');
+    await expect(firstChoice).toBeFocused();
+    await expect(page.locator('label:has(input.sr-only:focus-visible)')).toHaveCSS('outline-style', 'solid');
     // Uncheck first course checkbox and verify button count decrements
     const createBtn = page.getByRole('button', { name: /Create \d+ courses/i });
     const beforeCreateLabel = await createBtn.textContent();

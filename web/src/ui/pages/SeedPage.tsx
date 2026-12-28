@@ -352,7 +352,7 @@ export function SeedPage() {
               >
                 All
               </button>
-              <span className="text-[var(--border-strong)]">·</span>
+              <span className="text-[var(--ink-muted)]">·</span>
               <button
                 type="button"
                 onClick={() =>
@@ -404,7 +404,7 @@ export function SeedPage() {
                     />
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        <p className="truncate text-sm font-medium text-[var(--ink-primary)]">
+                        <p className="min-w-0 text-pretty text-sm font-medium [overflow-wrap:anywhere] text-[var(--ink-primary)]">
                           {proposal.course.code} · {proposal.course.name}
                         </p>
                         {alreadyTracked && (

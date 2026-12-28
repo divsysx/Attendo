@@ -3,22 +3,22 @@ package com.attendo.ui.theme
 import androidx.compose.ui.graphics.Color
 
 // ---- Light Mode — "Warm Paper" ---------------------------------------------
-// Grouped tonal calm: cards float on Warm Paper (#F7F6F2) via pure white surfaces
+// Grouped tonal calm: cards float on Warm Paper (#F2F0EA) via pure white surfaces
 // (#FFFFFF) rather than outer border cages. Monochrome Ink (#121417) owns all
 // interactive UI chrome while BandColors are reserved strictly for domain status meaning.
 
-internal val WarmPaperCanvas = Color(0xFFF7F6F2)
+internal val WarmPaperCanvas = Color(0xFFF2F0EA)
 internal val WarmPaperSurface = Color(0xFFFFFFFF)
-internal val WarmPaperSurfaceSubtle = Color(0xFFEFECE5)
-internal val WarmPaperSurfaceInteractive = Color(0xFFF2F0E9)
+internal val WarmPaperSurfaceSubtle = Color(0xFFE4E0D6)
+internal val WarmPaperSurfaceInteractive = Color(0xFFEAE7DF)
 internal val WarmPaperInkPrimary = Color(0xFF121417)
-internal val WarmPaperInkMuted = Color(0xFF5C626B)
-internal val WarmPaperHairline = Color(0xFFE3E1DA)
-internal val WarmPaperBorderStrong = Color(0xFF767B84)
+internal val WarmPaperInkMuted = Color(0xFF474D56)
+internal val WarmPaperHairline = Color(0xFFD3CFC5)
+internal val WarmPaperBorderStrong = Color(0xFF5D636D)
 
 internal val MonochromePrimaryLight = Color(0xFF121417)
 internal val MonochromeOnPrimaryLight = Color(0xFFFFFFFF)
-internal val MonochromeTintLight = Color(0xFFE8E6DF)
+internal val MonochromeTintLight = Color(0xFFDFDCD2)
 internal val MonochromeOnTintLight = Color(0xFF121417)
 
 internal val ErrorLight = Color(0xFFB42318)
@@ -52,49 +52,49 @@ internal val OnErrorContainerDark = Color(0xFFFECACA)
 // Each DayMark defines a container/onContainer pair for pills & calendar cells,
 // plus fgOnSurface for gauges and status text drawn directly on canvas/surface.
 
-internal val FullContainerLight = Color(0xFFDCFCE7)
-internal val FullOnContainerLight = Color(0xFF14532D)
-internal val FullFgLight = Color(0xFF156335)
+internal val FullContainerLight = Color(0xFFB9EAD3)
+internal val FullOnContainerLight = Color(0xFF06432D)
+internal val FullFgLight = Color(0xFF065D3C)
 
 internal val FullContainerDark = Color(0xFF102E1D)
 internal val FullOnContainerDark = Color(0xFF6EE7A0)
 internal val FullFgDark = Color(0xFF5CE092)
 
-internal val PartialContainerLight = Color(0xFFFEF0D5)
-internal val PartialOnContainerLight = Color(0xFF7C3E00)
-internal val PartialFgLight = Color(0xFF8A4600)
+internal val PartialContainerLight = Color(0xFFFFDC9F)
+internal val PartialOnContainerLight = Color(0xFF653200)
+internal val PartialFgLight = Color(0xFF794000)
 
 internal val PartialContainerDark = Color(0xFF362205)
 internal val PartialOnContainerDark = Color(0xFFFCD37D)
 internal val PartialFgDark = Color(0xFFFBBF49)
 
-internal val AbsentContainerLight = Color(0xFFFEE2E2)
-internal val AbsentOnContainerLight = Color(0xFF991B1B)
-internal val AbsentFgLight = Color(0xFFB42318)
+internal val AbsentContainerLight = Color(0xFFFFC9D2)
+internal val AbsentOnContainerLight = Color(0xFF850E32)
+internal val AbsentFgLight = Color(0xFFA21337)
 
 internal val AbsentContainerDark = Color(0xFF3B1215)
 internal val AbsentOnContainerDark = Color(0xFFFCA5A5)
 internal val AbsentFgDark = Color(0xFFF87171)
 
-internal val PendingContainerLight = Color(0xFFDBEAFE)
-internal val PendingOnContainerLight = Color(0xFF1E40AF)
-internal val PendingFgLight = Color(0xFF1D4ED8)
+internal val PendingContainerLight = Color(0xFFC4D9FF)
+internal val PendingOnContainerLight = Color(0xFF143685)
+internal val PendingFgLight = Color(0xFF1645AC)
 
 internal val PendingContainerDark = Color(0xFF132544)
 internal val PendingOnContainerDark = Color(0xFF93C5FD)
 internal val PendingFgDark = Color(0xFF7DB4FC)
 
-internal val CancelledContainerLight = Color(0xFFECEAE3)
-internal val CancelledOnContainerLight = Color(0xFF47505B)
-internal val CancelledFgLight = Color(0xFF5C626B)
+internal val CancelledContainerLight = Color(0xFFD6DBE3)
+internal val CancelledOnContainerLight = Color(0xFF303945)
+internal val CancelledFgLight = Color(0xFF474D56)
 
 internal val CancelledContainerDark = Color(0xFF22262E)
 internal val CancelledOnContainerDark = Color(0xFFB0B7C3)
 internal val CancelledFgDark = Color(0xFF9AA1AC)
 
-internal val NotCountedContainerLight = Color(0xFFE5E3DC)
-internal val NotCountedOnContainerLight = Color(0xFF555961)
-internal val NotCountedFgLight = Color(0xFF5C626B)
+internal val NotCountedContainerLight = Color(0xFFE4E0D6)
+internal val NotCountedOnContainerLight = Color(0xFF424B58)
+internal val NotCountedFgLight = Color(0xFF474D56)
 
 internal val NotCountedContainerDark = Color(0xFF1B1F26)
 internal val NotCountedOnContainerDark = Color(0xFF9AA1AC)

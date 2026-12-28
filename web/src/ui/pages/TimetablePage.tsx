@@ -232,8 +232,8 @@ export function TimetablePage() {
 
       {/* Desktop / Tablet Mon–Sat 9 AM–6 PM Weekly Matrix */}
       <div
-        className={`hidden md:grid md:gap-4 ${
-          selectedSession ? 'md:grid-cols-[1fr_320px]' : 'md:grid-cols-1'
+        className={`hidden md:grid md:grid-cols-1 md:gap-4 ${
+          selectedSession ? 'xl:grid-cols-[minmax(0,1fr)_320px]' : ''
         }`}
       >
         <GroupedSurface className="overflow-hidden p-3">
@@ -280,12 +280,12 @@ export function TimetablePage() {
               return (
                 <div
                   key={d}
-                  className="relative grid grid-rows-9 gap-1.5 rounded-lg bg-[var(--bg-canvas)]/50 p-1"
+                  className="relative isolate grid auto-cols-fr grid-rows-9 gap-1.5 rounded-lg bg-[var(--bg-canvas)]/50 p-1"
                 >
                   {showHairline && (
                     <div
                       aria-hidden="true"
-                      className="pointer-events-none absolute right-0 left-0 z-10 h-0.5 bg-[var(--ink-primary)]"
+                      className="time-rail"
                       style={{ top: `${hairlineTopPct}%` }}
                     />
                   )}
@@ -303,14 +303,14 @@ export function TimetablePage() {
                         type="button"
                         onClick={() => setSelectedSessionId(s.id)}
                         style={{ gridRow: `${rowStart} / span ${span}` }}
-                        className={`flex flex-col justify-between rounded-lg p-2 text-left text-xs transition-all ${sessionBandClass(
+                        className={`relative z-[1] flex min-w-0 flex-col justify-between rounded-lg p-2 text-left text-xs transition-colors ${sessionBandClass(
                           s,
                         )} ${isSelected ? 'ring-2 ring-[var(--focus-ring)]' : ''}`}
                       >
-                        <div className="truncate font-semibold">
+                        <div className="min-w-0 text-balance font-semibold leading-tight [overflow-wrap:anywhere]">
                           {course.code}
                         </div>
-                        <div className="tabular-nums truncate text-[10px]">
+                        <div className="tabular-nums min-w-0 text-[10px] leading-tight [overflow-wrap:anywhere]">
                           {s.room ?? TimeGrid.rangeLabel(s.startHour, s.unitsPlanned)}
                         </div>
                       </button>

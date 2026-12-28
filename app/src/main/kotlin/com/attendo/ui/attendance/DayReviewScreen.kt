@@ -528,9 +528,9 @@ internal fun SessionCard(
                     startHour = row.startHour,
                     unitsPlanned = row.unitsPlanned,
                     spineColor = if (cancelled) {
-                        MaterialTheme.colorScheme.outlineVariant
+                        MaterialTheme.colorScheme.outline
                     } else {
-                        bands.fgOnSurfaceFor(mark).copy(alpha = 0.55f)
+                        bands.fgOnSurfaceFor(mark)
                     },
                 )
 

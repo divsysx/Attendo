@@ -109,7 +109,7 @@ fun WorkingSaturdaysScreen(
                                 border = FilterChipDefaults.filterChipBorder(
                                     enabled = true,
                                     selected = isWorking,
-                                    borderColor = MaterialTheme.colorScheme.outlineVariant,
+                                    borderColor = MaterialTheme.colorScheme.outline,
                                     borderWidth = 0.5.dp,
                                 ),
                                 label = {

@@ -402,7 +402,7 @@ export function AppProvider({
       document.documentElement.dataset.theme = resolved;
       const meta = document.querySelector('meta[name="theme-color"]');
       if (meta) {
-        meta.setAttribute('content', resolved === 'dark' ? '#0B0D10' : '#F7F6F2');
+        meta.setAttribute('content', resolved === 'dark' ? '#0B0D10' : '#F2F0EA');
       }
     };
     applyTheme();

@@ -234,8 +234,8 @@ export function TargetMarginGauge({
         />
         <div
           aria-hidden="true"
-          className="absolute top-0 bottom-0 w-0.5 bg-[var(--ink-primary)] opacity-75"
-          style={{ left: `${targetMarker}%` }}
+          className="target-notch absolute top-0 bottom-0 w-0.5"
+          style={{ left: `clamp(0px, ${targetMarker}%, 100% - 2px)` }}
         />
       </div>
 
@@ -805,19 +805,19 @@ export function MonthCalendar({
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-1 text-[11px] text-[var(--ink-muted)]">
         <span className="inline-flex items-center gap-1">
-          <span className="band-full inline-block h-2.5 w-2.5 rounded-sm" /> Full
+          <span className="band-full calendar-key inline-block h-2.5 w-2.5 rounded-sm" /> Full
         </span>
         <span className="inline-flex items-center gap-1">
-          <span className="band-partial inline-block h-2.5 w-2.5 rounded-sm" /> Partial
+          <span className="band-partial calendar-key inline-block h-2.5 w-2.5 rounded-sm" /> Partial
         </span>
         <span className="inline-flex items-center gap-1">
-          <span className="band-absent inline-block h-2.5 w-2.5 rounded-sm" /> Absent
+          <span className="band-absent calendar-key inline-block h-2.5 w-2.5 rounded-sm" /> Absent
         </span>
         <span className="inline-flex items-center gap-1">
-          <span className="band-awaiting inline-block h-2.5 w-2.5 rounded-sm" /> Awaiting
+          <span className="band-awaiting calendar-key inline-block h-2.5 w-2.5 rounded-sm" /> Awaiting
         </span>
         <span className="inline-flex items-center gap-1">
-          <span className="band-cancelled inline-block h-2.5 w-2.5 rounded-sm" /> Cancelled
+          <span className="band-cancelled calendar-key inline-block h-2.5 w-2.5 rounded-sm" /> Cancelled
         </span>
         <span className="inline-flex items-center gap-1">
           <span className="band-not-counted inline-block h-2.5 w-2.5 rounded-sm" /> Not counted

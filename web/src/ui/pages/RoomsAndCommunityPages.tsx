@@ -423,7 +423,7 @@ export function RoomsPage() {
                   <span
                     key={h}
                     title={`${TimeGrid.hourLabel(h)}: ${booked ? 'Booked' : 'Free'}`}
-                    className={`h-2.5 rounded-full ${booked ? 'band-cancelled' : 'band-full'} ${
+                    className={`room-hour h-2.5 rounded-full ${booked ? 'band-cancelled' : 'band-full'} ${
                       isCurrentHour
                         ? 'ring-2 ring-[var(--ink-primary)] ring-offset-1 ring-offset-[var(--bg-surface)]'
                         : ''
@@ -490,10 +490,10 @@ export function RoomsPage() {
       {legendOpen && (
         <div className="flex flex-wrap items-center gap-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs text-[var(--ink-muted)]">
           <span className="inline-flex items-center gap-1.5">
-            <span className="band-full inline-block h-2.5 w-5 rounded-full" /> Free
+            <span className="room-hour band-full inline-block h-2.5 w-5 rounded-full" /> Free
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="band-cancelled inline-block h-2.5 w-5 rounded-full" /> Booked
+            <span className="room-hour band-cancelled inline-block h-2.5 w-5 rounded-full" /> Booked
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="inline-block h-2.5 w-5 rounded-full border-2 border-[var(--ink-primary)]" />{' '}

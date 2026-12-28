@@ -303,7 +303,7 @@ export function DashboardPage() {
       )}
 
       {/* Focused 2-pane Desktop split */}
-      <div className="grid gap-5 lg:grid-cols-[1fr_340px] lg:items-start">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
         {/* Primary left pane: Overall gauge + Courses */}
         <div className="space-y-5">
           <GroupedSurface className="p-5">
@@ -346,7 +346,7 @@ export function DashboardPage() {
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
-                            <p className="truncate text-sm font-medium text-[var(--ink-primary)]">
+                            <p className="min-w-0 text-pretty text-sm font-medium [overflow-wrap:anywhere] text-[var(--ink-primary)]">
                               {course.code}{' '}
                               <span className="font-normal text-[var(--ink-muted)]">
                                 · {course.name}
@@ -385,8 +385,8 @@ export function DashboardPage() {
                         />
                         <div
                           aria-hidden="true"
-                          className="absolute top-0 bottom-0 w-0.5 bg-[var(--ink-primary)] opacity-60"
-                          style={{ left: `${targetMarker}%` }}
+                          className="target-notch absolute top-0 bottom-0 w-0.5"
+                          style={{ left: `clamp(0px, ${targetMarker}%, 100% - 2px)` }}
                         />
                       </div>
 

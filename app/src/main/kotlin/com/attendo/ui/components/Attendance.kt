@@ -74,6 +74,7 @@ import com.attendo.core.model.SessionKind
 import com.attendo.ui.display
 import com.attendo.ui.hours
 import com.attendo.ui.initial
+import com.attendo.ui.theme.LocalIsDarkTheme
 import com.attendo.ui.theme.LocalReducedMotion
 import com.attendo.ui.theme.bands
 import java.time.LocalDate
@@ -277,7 +278,8 @@ fun AttendanceBar(
         else -> bands.absentFg
     }
     val track = MaterialTheme.colorScheme.surfaceVariant
-    val notch = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
+    val notch = MaterialTheme.colorScheme.onSurface
+    val notchEdge = MaterialTheme.colorScheme.background
 
     Canvas(
         modifier = modifier
@@ -294,15 +296,20 @@ fun AttendanceBar(
             )
         }
         if (target.basisPoints > 0) {
-            drawTargetNotch(target.asFraction, notch)
+            drawTargetNotch(target.asFraction, notch, notchEdge)
         }
     }
 }
 
-private fun DrawScope.drawTargetNotch(fraction: Float, color: Color) {
+private fun DrawScope.drawTargetNotch(fraction: Float, color: Color, edge: Color) {
     val width = 2.dp.toPx()
     val x = (size.width * fraction.coerceIn(0f, 1f) - width / 2f)
         .coerceIn(0f, size.width - width)
+    // Keep the marker readable over both the neutral track and a filled bar.
+    val stroke = 1.dp.toPx()
+    val left = (x - stroke).coerceAtLeast(0f)
+    val right = (x + width + stroke).coerceAtMost(size.width)
+    drawRect(color = edge, topLeft = Offset(left, 0f), size = Size(right - left, size.height))
     drawRoundRect(
         color = color,
         topLeft = Offset(x, 0f),
@@ -440,12 +447,7 @@ fun UnitToggles(
                 attended -> bands.full
                 else -> MaterialTheme.colorScheme.surfaceVariant
             }
-            val content = when {
-                !enabled && attended -> bands.onFull.copy(alpha = 0.65f)
-                !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
-                attended -> bands.onFull
-                else -> MaterialTheme.colorScheme.onSurfaceVariant
-            }
+            val content = if (attended) bands.onFull else MaterialTheme.colorScheme.onSurfaceVariant
             Surface(
                 modifier = Modifier
                     .heightIn(min = 48.dp)
@@ -500,9 +502,9 @@ fun MarkSwatch(
     modifier: Modifier = Modifier,
     size: Dp = 10.dp,
 ) {
-    val outlineVariant = MaterialTheme.colorScheme.outlineVariant
-    val notCountedStroke = bands.onNotCounted.copy(alpha = 0.85f)
-    val cancelledStroke = bands.onCancelled.copy(alpha = 0.45f)
+    val emptyOutline = MaterialTheme.colorScheme.outline
+    val notCountedStroke = bands.onNotCounted
+    val cancelledStroke = bands.onCancelled
     Box(
         modifier = modifier
             .size(size)
@@ -518,7 +520,7 @@ fun MarkSwatch(
             .drawBehind {
                 when (mark) {
                     DayMark.NO_CLASS -> drawCircle(
-                        color = outlineVariant,
+                        color = emptyOutline,
                         style = Stroke(width = 1.dp.toPx()),
                     )
 
@@ -652,8 +654,8 @@ private fun DayCell(
     } else {
         bands.contentFor(mark)
     }
-    val cancelledHairline = bands.onCancelled.copy(alpha = 0.25f)
-    val notCountedBorder = bands.onNotCounted.copy(alpha = 0.85f)
+    val cancelledHairline = bands.onCancelled.copy(alpha = if (LocalIsDarkTheme.current) 0.16f else 0.14f)
+    val notCountedBorder = bands.onNotCounted
     val markLabel = when (mark) {
         DayMark.FULL -> "Full attendance"
         DayMark.PARTIAL -> "Partial attendance"

@@ -86,7 +86,7 @@ fun <T> ChipChoice(
                 border = FilterChipDefaults.filterChipBorder(
                     enabled = enabled(option),
                     selected = isSelected,
-                    borderColor = MaterialTheme.colorScheme.outlineVariant,
+                    borderColor = MaterialTheme.colorScheme.outline,
                     borderWidth = 0.5.dp,
                 ),
                 label = {
@@ -293,8 +293,8 @@ fun PercentPicker(
                     thumbColor = MaterialTheme.colorScheme.primary,
                     activeTrackColor = MaterialTheme.colorScheme.primary,
                     inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant,
-                    activeTickColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.25f),
-                    inactiveTickColor = MaterialTheme.colorScheme.outlineVariant,
+                    activeTickColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.55f),
+                    inactiveTickColor = MaterialTheme.colorScheme.outline,
                 ),
                 modifier = Modifier
                     .weight(1f)

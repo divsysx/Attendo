@@ -160,7 +160,7 @@ export function CoursesPage() {
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-medium text-[var(--ink-primary)]">
+                        <p className="min-w-0 text-pretty text-sm font-medium [overflow-wrap:anywhere] text-[var(--ink-primary)]">
                           {course.code} · {course.name}
                         </p>
                         <p className="tabular-nums mt-0.5 text-xs text-[var(--ink-muted)]">

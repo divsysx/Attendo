@@ -34,6 +34,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.attendo.core.data.SeedClash
 import com.attendo.core.data.SeedProposal
+import com.attendo.core.engine.DayMark
 import com.attendo.ui.AttendoIcons
 import com.attendo.ui.components.AttendoPrimaryButton
 import com.attendo.ui.components.AttendoTopBar
@@ -218,9 +219,9 @@ private fun SeedContent(
             state.clashes.takeIf { it.isNotEmpty() }?.let { clashes ->
                 item(key = "clashes-banner") {
                     TonalAlertBanner(
-                        accentColor = bands.partialFg,
-                        containerColor = bands.partial.copy(alpha = 0.55f),
-                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        accentColor = bands.fgOnSurfaceFor(DayMark.PARTIAL),
+                        containerColor = bands.containerFor(DayMark.PARTIAL),
+                        contentColor = bands.contentFor(DayMark.PARTIAL),
                     ) {
                         Text(
                             text = "Overlapping classes",
@@ -236,7 +237,6 @@ private fun SeedContent(
                         Text(
                             text = clashHint,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
