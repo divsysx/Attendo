@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, Plus, X } from 'lucide-react';
 import {
@@ -33,6 +33,13 @@ export function DayReviewPage() {
   } = useApp();
 
   const date: IsoDate = paramDate && /^\d{4}-\d{2}-\d{2}$/.test(paramDate) ? paramDate : today;
+  const heading = useRef<HTMLHeadingElement>(null);
+  // Start a dedicated review at the top. Keep focus in the date control when changing days.
+  useLayoutEffect(() => {
+    window.scrollTo(0, 0);
+    heading.current?.focus({ preventScroll: true });
+  }, []);
+
   const isFutureDay = date > today;
   const isAfterTermEnd = date > effectiveTermEnd;
   const inTerm = calendar.isWithinTerm(date);
@@ -136,15 +143,15 @@ export function DayReviewPage() {
 
   return (
     <div className="mx-auto max-w-2xl space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex min-w-0 w-full max-w-full box-border flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-[var(--ink-primary)]">
+          <h1 ref={heading} tabIndex={-1} className="text-xl font-semibold tracking-tight text-[var(--ink-primary)]">
             {formatShortDate(date)}
           </h1>
           <p className="tabular-nums text-xs text-[var(--ink-muted)]">{date}</p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="grid min-w-0 w-full max-w-full box-border grid-cols-[2.5rem_minmax(0,1fr)_2.5rem] items-center gap-1.5 sm:w-auto sm:grid-cols-[11rem_2.5rem_auto_2.5rem]">
           <input
             type="date"
             aria-label="Jump to date"
@@ -154,7 +161,7 @@ export function DayReviewPage() {
                 navigate(`/day/${e.target.value}`);
               }
             }}
-            className="min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--ink-primary)]"
+            className="col-span-full min-h-[40px] min-w-0 w-full max-w-full box-border rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--ink-primary)] sm:col-auto"
           />
           <button
             type="button"

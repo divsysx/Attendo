@@ -50,18 +50,6 @@ const DEFAULT_TERM_HINT = {
 
 const DEFAULT_STEM_EXCEPTIONS = ['ECA-A', 'ECA-B'];
 
-const DEFAULT_RECURRING_SATURDAYS = [
-  '1st Yr CSE-A',
-  '1st Yr CSE-B',
-  '1st Yr ECE-A',
-  '1st Yr ECE-B',
-  '1st Yr EE-A',
-  '1st Yr EE-B',
-  '4th Yr ECE-A',
-  '4th Yr ECE-B',
-  '4th Yr EE',
-];
-
 const DEFAULT_MIGRATIONS = [
   {
     sequence: 1,
@@ -511,7 +499,7 @@ function cmdBuild(args) {
 
   const recurringSaturdaySections = args['recurring-saturdays'] !== undefined
     ? args['recurring-saturdays'].split(',').map((s) => s.trim()).filter(Boolean)
-    : DEFAULT_RECURRING_SATURDAYS;
+    : [...new Set(bookings.filter(b => b.day === 'SAT').map(b => b.section))].sort();
 
   const migrations = normalizeMigrations(
     args.migrations

@@ -420,7 +420,7 @@ class AttendanceRepository(
         val start = maxOf(from, calendar.termStart)
         val end = minOf(through, calendar.termEnd)
         val existing = sessionDao.activeBetween(start, end).map { it.toModel() }
-        val pending = existing.filter { it.isBacklogEligibleOn(now) }
+        val pending = existing.filter { calendar.includesSession(it) && it.isBacklogEligibleOn(now) }
         val drafts = SessionGenerator.draftsFor(
             patternDao.active().map { it.toModel() }, existing, start, end, calendar,
             database.semesterDao().current()?.toModel(),

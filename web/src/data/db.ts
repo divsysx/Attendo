@@ -80,6 +80,7 @@ export interface SyncStateRecord {
   lastAccountPushedAt: number | null;
   lastAccountRemoteAt: number | null;
   cloudClearedPaused?: boolean;
+  restorePending?: boolean;
 }
 
 export interface SyncTombstoneRecord {
@@ -133,6 +134,7 @@ export interface CommunityCacheRecord {
 
 export interface TimetableCacheRecord {
   id: 'latest';
+  saturdayTransitions?: ReadonlyMap<string, IsoDate>;
   rawJson: string;
   etag: string | null;
   sequence: number;

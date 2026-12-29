@@ -238,7 +238,7 @@ class SeedViewModel(
                 val effective = timetables.effectiveForSemester(loaded, activeSemester)
                 timetableMigration?.markApplied(effective.sequence)
                 attendance.syncSessions(
-                    settings.current.effectiveCalendar(effective.recurringSaturdaySections),
+                    settings.current.effectiveCalendar(effective),
                     clock(),
                 )
                 created.value = count

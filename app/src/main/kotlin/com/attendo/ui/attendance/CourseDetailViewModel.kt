@@ -18,7 +18,6 @@ import com.attendo.core.engine.TermTargetAdvice
 import com.attendo.core.model.AttendanceWindow
 import com.attendo.core.model.Course
 import com.attendo.core.model.Percent
-import com.attendo.core.model.RecurringSaturdays
 import com.attendo.core.model.Semester
 import com.attendo.core.model.SessionKind
 import com.attendo.core.model.SessionPattern
@@ -127,7 +126,7 @@ class CourseDetailViewModel(
         attendance.sessionsForCourse(courseId),
         attendance.patternsForCourse(courseId),
         context,
-    ) { shownMonth, course, sessions, patterns, (appSettings, allSemesters, loadedTimetable) ->
+    ) { shownMonth, course, storedSessions, patterns, (appSettings, allSemesters, loadedTimetable) ->
         if (course == null) {
             return@combine CourseDetailUiState(loaded = true, month = shownMonth)
         }
@@ -138,15 +137,14 @@ class CourseDetailViewModel(
         // `today` bounds the unmarked count alone: this screen tells the student how many
         // classes still need marking, and a future one they tried a what-if on is not among
         // them. Every figure on the screen is otherwise unchanged by it.
-        val stats = AttendanceEngine.courseStats(course, sessions, window, today)
         val effectiveTimetable = if (semester != null && timetables != null) {
             timetables.effectiveForSemester(loadedTimetable, semester)
         } else {
             loadedTimetable
         }
-        val recurringOverride = effectiveTimetable.recurringSaturdaySections
-        val effectiveCalendar = appSettings.effectiveCalendar(recurringOverride)
-        val recurringSaturdays = RecurringSaturdays.appliesTo(appSettings.section, recurringOverride)
+        val effectiveCalendar = appSettings.effectiveCalendar(effectiveTimetable)
+        val sessions = storedSessions.filter(effectiveCalendar::includesSession)
+        val stats = AttendanceEngine.courseStats(course, sessions, window, today)
         val termEnd = AttendanceEngine.effectiveTermEnd(effectiveCalendar, semester)
         // Remaining unreviewed/future scheduled hours through min(semester.endDate, calendar.termEnd).
         val remaining = AttendanceEngine.remainingScheduledUnits(
@@ -156,7 +154,6 @@ class CourseDetailViewModel(
             calendar = effectiveCalendar,
             semester = semester,
             window = window,
-            recurringSaturdays = recurringSaturdays,
         )
         val termAdvice = AttendanceEngine.adviseForTerm(
             advice = stats.target,

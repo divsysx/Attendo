@@ -1,15 +1,17 @@
 import {
   Course,
+  RecurringSaturdays,
   SectionSeeder,
   Semester,
   SessionPattern,
   TimetableBundleCodec,
   TimetableMigration,
   detectRollover,
+  type IsoDate,
   type RolloverDecision,
   type TimetableBundle,
 } from '../core';
-import { readScope, scopeTables } from './attendanceScope';
+import { initialSettings, readScope, scopeTables } from './attendanceScope';
 import type { AttendoDb } from './db';
 
 const RATE_LIMIT_MS = 6 * 3600 * 1000;
@@ -69,7 +71,7 @@ export function createTimetableStore(options: TimetableStoreOptions): TimetableS
       await db.timetableCache.delete('latest');
       return null;
     }
-    return decoded.bundle;
+    return { ...decoded.bundle, saturdayTransitions: cached.saturdayTransitions };
   }
 
   async function loadFallback(): Promise<TimetableBundle | null> {
@@ -155,6 +157,7 @@ export function createTimetableStore(options: TimetableStoreOptions): TimetableS
         await db.timetableCache.put({
           id: 'latest',
           rawJson: cached?.rawJson ?? raw,
+          saturdayTransitions: cached?.saturdayTransitions,
           etag: etag ?? cached?.etag ?? null,
           sequence: currentSeq,
           fetchedAtMs: now,
@@ -162,15 +165,30 @@ export function createTimetableStore(options: TimetableStoreOptions): TimetableS
         return { kind: 'up_to_date', sequence: currentSeq };
       }
 
+      // An established course can move to Saturday without a subject introduction.
+      // Retain that observed change across refreshes, scoped to this semester only.
+      const next = decoded.bundle;
+      const saturdayTransitions = new Map<string, IsoDate>();
+      if (currentBundle && currentBundle.termHint?.year === next.termHint?.year &&
+          currentBundle.termHint?.type === next.termHint?.type) {
+        const previous = currentBundle;
+        const change = next.migrations.find(m => m.sequence > previous.sequence)?.effectiveFrom;
+        const oldSections = RecurringSaturdays.sectionsOf(previous.bookings);
+        for (const section of RecurringSaturdays.sectionsOf(next.bookings)) {
+          const start = oldSections.has(section) ? previous.saturdayTransitions?.get(section) : change;
+          if (start) saturdayTransitions.set(section, start);
+        }
+      }
       await db.timetableCache.put({
         id: 'latest',
         rawJson: raw,
+        saturdayTransitions,
         etag,
         sequence: decoded.bundle.sequence,
         fetchedAtMs: now,
       });
-      currentBundle = decoded.bundle;
-      return { kind: 'updated', bundle: decoded.bundle };
+      currentBundle = { ...next, saturdayTransitions };
+      return { kind: 'updated', bundle: currentBundle };
     },
 
     // H6: term-aware bundle gating
@@ -245,23 +263,23 @@ export function createTimetableStore(options: TimetableStoreOptions): TimetableS
               effectiveTo: p.effectiveTo,
             }),
         );
+        const firstEffective = pendingCutovers[0]!.effectiveFrom;
         const seedPlan = SectionSeeder.plan(
           currentBundle.bookings,
           input.section,
-          currentBundle.termHint?.startDate ?? '2026-07-28',
+          firstEffective,
           input.batch ?? null,
           currentBundle.subjects,
           undefined,
-          undefined,
+          code => TimetableMigration.effectiveFromFor(code, firstEffective, pendingCutovers),
           currentBundle.stemExceptions,
         );
         const composedRenames = TimetableMigration.composeRenames(pendingCutovers);
-        const latestEffective = pendingCutovers[pendingCutovers.length - 1]!.effectiveFrom;
         const plan = TimetableMigration.plan(
           courses,
           patterns,
           seedPlan.proposals,
-          latestEffective,
+          firstEffective,
           composedRenames,
         );
         if (!plan.isEmpty) {
@@ -384,20 +402,9 @@ export function createTimetableStore(options: TimetableStoreOptions): TimetableS
         await db.settings.update('singleton', { appliedTimetableSequence: currentBundle.sequence });
       } else {
         await db.settings.put({
-          id: 'singleton',
-          overallTargetBp: 7500,
-          defaultTargetBp: 7500,
-          termStart: currentBundle.termHint?.startDate ?? '2026-07-28',
-          termEnd: currentBundle.termHint?.endDate ?? '2026-12-01',
-          holidays: [],
-          workingSaturdays: [],
+          ...initialSettings(currentBundle),
           section: input.section,
           batch: input.batch ?? null,
-          displayName: null,
-          attendanceBasis: 'UNIVERSITY',
-          joinedOn: null,
-          clientUpdatedAt: null,
-          activeSemesterId: null,
           appliedTimetableSequence: currentBundle.sequence,
           dismissedMigrationNoticeKey: null,
         });
@@ -421,20 +428,7 @@ export function createTimetableStore(options: TimetableStoreOptions): TimetableS
         await db.settings.put({ ...existing, dismissedMigrationNoticeKey: noticeKey });
       } else {
         await db.settings.put({
-          id: 'singleton',
-          overallTargetBp: 7500,
-          defaultTargetBp: 7500,
-          termStart: '2026-07-28',
-          termEnd: '2026-12-01',
-          holidays: [],
-          workingSaturdays: [],
-          section: null,
-          batch: null,
-          displayName: null,
-          attendanceBasis: 'UNIVERSITY',
-          joinedOn: null,
-          clientUpdatedAt: null,
-          activeSemesterId: null,
+          ...initialSettings(currentBundle),
           appliedTimetableSequence: currentBundle?.sequence ?? null,
           dismissedMigrationNoticeKey: noticeKey,
         });

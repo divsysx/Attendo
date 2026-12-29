@@ -144,7 +144,7 @@ The shape of the term the file's sessions were generated inside.
 | `termStart` | date | required | — |
 | `termEnd` | date | required | MUST NOT be before `termStart`. |
 | `holidays` | array of date | `[]` | Dates on which no class is generated. |
-| `workingSaturdays` | array of date | `[]` | Saturdays on which classes *are* generated. |
+| `workingSaturdays` | array of date | `[]` | Manually selected Saturdays. Attendo derives recurring Saturdays from the active timetable and its effective dates when the section has Saturday classes. |
 
 ### 3.3 `semesters`
 

@@ -9,6 +9,7 @@ import com.attendo.data.update.HttpClient
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -48,6 +49,7 @@ class TimetableRepositoryTest {
         revision: String,
         room: String = "204",
         signer: KeyPair = keyPair,
+        day: String = "MON",
     ): String {
         val payload = """
             {
@@ -74,7 +76,7 @@ class TimetableRepositoryTest {
               "faculty": { "RHS": "Dr. R.H. Sharma" },
               "bookings": [
                 {
-                  "day": "MON",
+                  "day": "$day",
                   "startHour": 9,
                   "units": 2,
                   "room": "$room",
@@ -158,6 +160,20 @@ class TimetableRepositoryTest {
         val tt = repo.timetable()
         assertEquals(1, tt.sequence)
         assertEquals(TimetableSource.BUNDLED, tt.source)
+    }
+
+    @Test
+    fun `a weekday course moved to Saturday starts on the OTA date even after a restart`() = runBlocking {
+        val update = signedBundle(sequence = 2, revision = "moved", day = "SAT")
+        fun open() = TimetableRepository(context, publicKeySpki = publicKeySpki,
+            fetchRemote = { _, _ -> ConditionalTextResponse.Modified(update, null) })
+        val repo = open()
+        assertTrue(repo.refreshIfDue(force = true) is TimetableRefreshResult.Updated)
+        for (edition in listOf(repo.timetable(), open().timetable())) {
+            val calendar = AppSettings(section = "2nd Yr CSE-A").effectiveCalendar(edition)
+            assertFalse(calendar.isTeachingDay(java.time.LocalDate.parse("2026-10-03")))
+            assertTrue(calendar.isTeachingDay(java.time.LocalDate.parse("2026-10-10")))
+        }
     }
 
     @Test

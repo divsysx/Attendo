@@ -305,7 +305,7 @@ export function DashboardPage() {
       {/* Focused 2-pane Desktop split */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
         {/* Primary left pane: Overall gauge + Courses */}
-        <div className="space-y-5">
+        <div className="contents lg:block lg:space-y-5">
           <GroupedSurface className="p-5">
             <TargetMarginGauge
               attendedUnits={overallTally.unitsAttended}
@@ -318,6 +318,7 @@ export function DashboardPage() {
 
           <GroupedSurface
             title="Courses"
+            className="order-last"
             action={
               <Link
                 to="/courses"
@@ -431,7 +432,7 @@ export function DashboardPage() {
                       ? `Review ${formatShortDate(backlogTargetDate)}`
                       : 'Review backlog'
                   }
-                  className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-[var(--accent-primary)] px-3 text-xs font-semibold text-[var(--accent-on-primary)]"
+                  className="inline-flex min-h-11 items-center gap-1 rounded-lg bg-[var(--accent-primary)] px-3 text-xs font-semibold text-[var(--accent-on-primary)] lg:min-h-9"
                 >
                   Review
                   <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -493,12 +494,21 @@ export function DashboardPage() {
             <GroupedSurface
               title={`Today · ${formatShortDate(today)}`}
               action={
-                <Link
-                  to={`/day/${today}`}
-                  className="text-xs font-medium text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
-                >
-                  Open day
-                </Link>
+                <>
+                  <Link
+                    to={`/day/${today}`}
+                    aria-label="Review today"
+                    className="inline-flex min-h-11 items-center gap-1 rounded-lg bg-[var(--accent-primary)] px-3 text-xs font-semibold text-[var(--accent-on-primary)] lg:hidden"
+                  >
+                    Review <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Link>
+                  <Link
+                    to={`/day/${today}`}
+                    className="hidden text-xs font-medium text-[var(--ink-muted)] hover:text-[var(--ink-primary)] lg:inline"
+                  >
+                    Open day
+                  </Link>
+                </>
               }
             >
               {todaySessions.length === 0 ? (
@@ -506,56 +516,62 @@ export function DashboardPage() {
                   No classes scheduled for today.
                 </p>
               ) : (
-                <>
-                  {todayScheduled.length > 0 ? (
-                    <div className="border-b border-[var(--border-hairline)] px-4 py-2.5">
-                      <button
-                        type="button"
-                        disabled={bulkBusy}
-                        onClick={() => void handleMarkTodayPresent()}
-                        className="inline-flex min-h-[36px] w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3 text-xs font-semibold text-[var(--accent-on-primary)] disabled:opacity-60"
-                      >
-                        <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                        Mark all present ({todayScheduled.length})
-                      </button>
-                    </div>
-                  ) : (
-                    <p className="border-b border-[var(--border-hairline)] px-4 py-2 text-xs text-[var(--band-full-text)]">
-                      All caught up for today
-                    </p>
-                  )}
-                  <ul className="divide-y divide-[var(--border-hairline)]">
-                    {todaySessions.map((s) => {
-                      const c = courseById.get(s.courseId);
-                      if (!c) return null;
-                      return (
-                        <li key={s.id}>
-                          <Link
-                            to={`/day/${today}`}
-                            className="flex items-center justify-between gap-3 px-4 py-3 text-xs hover:bg-[var(--bg-surface-interactive)]"
-                          >
-                            <div className="min-w-0">
-                              <p className="truncate font-medium text-[var(--ink-primary)]">
-                                {c.code}
-                              </p>
-                              <p className="tabular-nums text-[var(--ink-muted)]">
-                                {TimeGrid.rangeLabel(s.startHour, s.unitsPlanned)}
-                                {s.room ? ` · ${s.room}` : ''}
-                              </p>
-                            </div>
-                            <span className="shrink-0 text-[11px] text-[var(--ink-muted)]">
-                              {s.status === 'SCHEDULED'
-                                ? 'Review'
-                                : s.status === 'CANCELLED'
-                                  ? 'Cancelled'
-                                  : `${s.unitsAttended}/${s.unitsPlanned}h`}
-                            </span>
-                          </Link>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </>
+                <div>
+                  <p className="px-4 py-3 text-xs text-[var(--ink-muted)] lg:hidden">
+                    {todayScheduled.length === 0 ? 'All caught up for today' :
+                      `${todayScheduled.length} ${todayScheduled.length === 1 ? 'class' : 'classes'} to review`}
+                  </p>
+                  <div className="hidden lg:block">
+                    {todayScheduled.length > 0 ? (
+                      <div className="border-b border-[var(--border-hairline)] px-4 py-2.5">
+                        <button
+                          type="button"
+                          disabled={bulkBusy}
+                          onClick={() => void handleMarkTodayPresent()}
+                          className="inline-flex min-h-[36px] w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3 text-xs font-semibold text-[var(--accent-on-primary)] disabled:opacity-60"
+                        >
+                          <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                          Mark all present ({todayScheduled.length})
+                        </button>
+                      </div>
+                    ) : (
+                      <p className="border-b border-[var(--border-hairline)] px-4 py-2 text-xs text-[var(--band-full-text)]">
+                        All caught up for today
+                      </p>
+                    )}
+                    <ul className="divide-y divide-[var(--border-hairline)]">
+                      {todaySessions.map((s) => {
+                        const c = courseById.get(s.courseId);
+                        if (!c) return null;
+                        return (
+                          <li key={s.id}>
+                            <Link
+                              to={`/day/${today}`}
+                              className="flex items-center justify-between gap-3 px-4 py-3 text-xs hover:bg-[var(--bg-surface-interactive)]"
+                            >
+                              <div className="min-w-0">
+                                <p className="truncate font-medium text-[var(--ink-primary)]">
+                                  {c.code}
+                                </p>
+                                <p className="tabular-nums text-[var(--ink-muted)]">
+                                  {TimeGrid.rangeLabel(s.startHour, s.unitsPlanned)}
+                                  {s.room ? ` · ${s.room}` : ''}
+                                </p>
+                              </div>
+                              <span className="shrink-0 text-[11px] text-[var(--ink-muted)]">
+                                {s.status === 'SCHEDULED'
+                                  ? 'Review'
+                                  : s.status === 'CANCELLED'
+                                    ? 'Cancelled'
+                                    : `${s.unitsAttended}/${s.unitsPlanned}h`}
+                              </span>
+                            </Link>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                </div>
               )}
             </GroupedSurface>
           )}

@@ -12,14 +12,18 @@ import com.attendo.core.engine.RoomStatus
 import com.attendo.core.engine.RoomWeek
 import com.attendo.core.engine.SlotQuery
 import com.attendo.core.engine.roomNowClaim
+import com.attendo.data.SemesterRepository
 import com.attendo.data.SettingsStore
 import com.attendo.data.TimetableRepository
 import com.attendo.ui.container
 import com.attendo.ui.notTeachingReason
+import com.attendo.ui.roomEndNotice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.DayOfWeek
@@ -37,6 +41,7 @@ data class RoomDetailUiState(
      * is a pattern, not a claim about today, and keeps rendering whatever the day is.
      */
     val isNonTeachingToday: Boolean = false,
+    val semesterEnded: Boolean = false,
     /** Why today does not teach, when [isNonTeachingToday] holds; empty otherwise. */
     val nonTeachingReason: String = "",
     /** The room's state in the current slot; null outside teaching hours. */
@@ -69,6 +74,7 @@ class RoomDetailViewModel(
     private val room: String,
     private val timetables: TimetableRepository,
     private val settings: SettingsStore,
+    semesters: SemesterRepository? = null,
     private val clock: () -> LocalDateTime = { LocalDateTime.now(java.time.ZoneId.of("Asia/Kolkata")) },
 ) : ViewModel() {
 
@@ -78,16 +84,25 @@ class RoomDetailViewModel(
     init {
         viewModelScope.launch { timetables.ensureLoaded() }
         viewModelScope.launch {
-            timetables.timetable.collect { timetable ->
-                if (!timetable.isLoaded) return@collect
+            combine(timetables.timetable, settings.settings, semesters?.current ?: flowOf(null)) {
+                loaded, appSettings, semester -> Triple(loaded, appSettings, semester)
+            }.collect { (loaded, appSettings, semester) ->
+                if (!loaded.isLoaded) return@collect
                 // A week of free runs for one room, off the main thread: this coroutine is
                 // started while the screen is still animating in, and the arithmetic is the
                 // only thing standing between the tap and the first frame.
                 _state.value = withContext(Dispatchers.Default) {
+                    val timetable = timetables.effectiveForSemester(loaded, semester)
                     val bookings = timetable.bookings
                     val days = RoomAvailability.weekdaysFor(bookings)
                     val now = clock()
-                    val calendar = settings.current.effectiveCalendar(timetable.recurringSaturdaySections)
+                    val calendar = appSettings.effectiveCalendar(timetable)
+                    calendar.roomEndNotice(now.toLocalDate(), semester)?.let { notice ->
+                        return@withContext RoomDetailUiState(
+                            loaded = true, room = room, today = now.dayOfWeek,
+                            semesterEnded = true, isNonTeachingToday = true, nonTeachingReason = notice,
+                        )
+                    }
                     val claim = roomNowClaim(now, calendar, days)
 
                     RoomDetailUiState(
@@ -111,7 +126,7 @@ class RoomDetailViewModel(
 
     companion object {
         fun factory(room: String): ViewModelProvider.Factory = viewModelFactory {
-            initializer { RoomDetailViewModel(room, container.timetable, container.settings) }
+            initializer { RoomDetailViewModel(room, container.timetable, container.settings, container.semesters) }
         }
     }
 }

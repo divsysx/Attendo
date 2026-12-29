@@ -76,6 +76,8 @@ data class AttendanceSyncStateEntity(
      * how a change is found without threading sync through every screen that can make one.
      */
     val accountsFingerprint: String? = null,
+    /** An empty phone found cloud attendance. Keep writes paused across process death and local edits. */
+    @ColumnInfo(defaultValue = "0") val restorePending: Boolean = false,
 )
 
 /**
@@ -223,6 +225,16 @@ data class AttendanceSyncOwnerEntity(
 
 @Dao
 interface AttendanceSyncDao {
+
+    // A pristine term supplied by the bundled timetable is not a student's attendance.
+    @Query("""
+        SELECT NOT EXISTS (SELECT 1 FROM courses)
+           AND NOT EXISTS (SELECT 1 FROM patterns)
+           AND NOT EXISTS (SELECT 1 FROM sessions)
+           AND NOT EXISTS (SELECT 1 FROM semesters
+                           WHERE cloudId IS NOT NULL OR clientUpdatedAt IS NOT NULL OR dirty = 1 OR archived = 1)
+    """)
+    suspend fun emptyAttendance(): Boolean
 
     // ------------------------------------------------------------------- state
 

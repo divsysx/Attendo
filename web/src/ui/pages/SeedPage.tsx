@@ -33,8 +33,10 @@ function isCodeSelected(code: string, sel: SelectionOverrides): boolean {
 export function SeedPage() {
   const {
     today,
+    loadingData,
     effectiveTimetable,
     activeSemester,
+    calendar,
     courseModels,
     patternModels,
     settings,
@@ -65,8 +67,7 @@ export function SeedPage() {
     [courseModels],
   );
 
-  const termStart =
-    activeSemester?.startDate ?? effectiveTimetable?.termHint?.startDate ?? settings.termStart;
+  const { termStart, termEnd } = calendar;
 
   const plan = useMemo(() => {
     if (!effectiveTimetable || !effectiveSection) return null;
@@ -160,14 +161,12 @@ export function SeedPage() {
     try {
       let semesterId = activeSemester?.id ?? null;
       const hint = effectiveTimetable.termHint;
-      const seedTermStart = activeSemester?.startDate ?? hint?.startDate ?? settings.termStart;
-      const seedTermEnd = activeSemester?.endDate ?? hint?.endDate ?? settings.termEnd;
       if (semesterId === null) {
         semesterId = await services.repo.promoteOrCreateSemester({
           year: hint?.year ?? 2026,
           type: hint?.type ?? 'EVEN',
-          startDate: seedTermStart,
-          endDate: seedTermEnd,
+          startDate: termStart,
+          endDate: termEnd,
         });
       }
 
@@ -197,18 +196,18 @@ export function SeedPage() {
       await updateSettings({
         section: effectiveSection,
         batch,
-        termStart: seedTermStart,
-        termEnd: seedTermEnd,
+        termStart,
+        termEnd,
         activeSemesterId: semesterId,
         appliedTimetableSequence: effectiveTimetable.sequence,
       });
 
-      const seedCalendar = new AcademicCalendar({
-        termStart: seedTermStart,
-        termEnd: seedTermEnd,
+      const seedCalendar = TimetableMigration.calendarForSection(new AcademicCalendar({
+        termStart,
+        termEnd,
         holidays: new Set(settings.holidays),
         workingSaturdays: new Set(settings.workingSaturdays),
-      });
+      }), effectiveSection, effectiveTimetable);
       await services.repo.materializeScheduledSessions(today, seedCalendar, createdCourseIds);
 
       await reload();
@@ -219,6 +218,7 @@ export function SeedPage() {
     }
   }
 
+  if (loadingData) return null;
   if (!effectiveTimetable || sections.length === 0) {
     return (
       <div className="mx-auto max-w-2xl py-10">

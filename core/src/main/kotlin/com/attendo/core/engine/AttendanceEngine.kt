@@ -452,6 +452,7 @@ object AttendanceEngine {
                 occupied += patternId to session.date
             }
             if (session.status == SessionStatus.SCHEDULED &&
+                effectiveCalendar.includesSession(session) &&
                 !session.date.isBefore(start) &&
                 !session.date.isAfter(end)
             ) {

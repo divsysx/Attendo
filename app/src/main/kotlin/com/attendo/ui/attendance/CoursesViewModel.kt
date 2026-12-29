@@ -13,7 +13,6 @@ import com.attendo.core.model.AttendanceStart
 import com.attendo.core.model.ClassSession
 import com.attendo.core.model.Course
 import com.attendo.core.model.Percent
-import com.attendo.core.model.RecurringSaturdays
 import com.attendo.core.model.Semester
 import com.attendo.core.model.SessionPattern
 import com.attendo.data.AttendanceRepository
@@ -114,8 +113,8 @@ class CoursesViewModel(
         // Read once per emission rather than per group: the rows carry an unmarked count, and
         // a class that has not happened yet is not one of the things left to mark.
         val today = clock()
-        val recurringOverride = if (timetables != null) {
-            timetables.effectiveForSemester(loadedTimetable, current).recurringSaturdaySections
+        val effectiveTimetable = if (timetables != null) {
+            timetables.effectiveForSemester(loadedTimetable, current)
         } else {
             null
         }
@@ -127,17 +126,17 @@ class CoursesViewModel(
             current == null || it.semesterId == null || it.isIn(current)
         }
 
+        val calendar = appSettings.effectiveCalendar(effectiveTimetable)
         CoursesUiState(
             loaded = true,
             current = group(
                 semester = current,
                 courses = currentCourses,
                 patterns = patterns,
-                sessions = sessions,
+                sessions = sessions.filter(calendar::includesSession),
                 start = start,
                 overallTarget = appSettings.overallTarget,
-                calendar = appSettings.effectiveCalendar(recurringOverride),
-                recurringSaturdays = RecurringSaturdays.appliesTo(appSettings.section, recurringOverride),
+                calendar = calendar,
                 today = today,
                 isCurrent = true,
             ),
@@ -165,7 +164,6 @@ class CoursesViewModel(
         start: AttendanceStart,
         overallTarget: Percent,
         calendar: AcademicCalendar,
-        recurringSaturdays: Boolean,
         today: LocalDate,
         isCurrent: Boolean,
     ): SemesterGroup {
@@ -189,7 +187,6 @@ class CoursesViewModel(
                 calendar = calendar,
                 semester = semester,
                 window = window,
-                recurringSaturdays = recurringSaturdays,
             )
             courseStats.course.id to AttendanceEngine.adviseForTerm(
                 advice = courseStats.target,

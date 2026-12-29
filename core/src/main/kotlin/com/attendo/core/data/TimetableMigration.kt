@@ -1,6 +1,8 @@
 package com.attendo.core.data
 
 import com.attendo.core.model.Course
+import com.attendo.core.model.RecurringSaturdays
+import com.attendo.core.model.RoomBooking
 import com.attendo.core.model.SessionPattern
 import java.time.LocalDate
 
@@ -109,6 +111,18 @@ data class MigrationPlan(
  * right about exactly when the revision changed.
  */
 object TimetableMigration {
+    /** The earliest Saturday subject opens the section's sixth day. Later subjects
+     * still have their own pattern start dates. Roomless and split-batch slots count. */
+    fun saturdayStarts(
+        bookings: List<RoomBooking>,
+        cutovers: List<TimetableCutover>,
+        subjects: Glossary = Glossary.EMPTY,
+        stemExceptions: Set<String> = emptySet(),
+    ): Map<String, LocalDate> = RecurringSaturdays.startsBySection(bookings) { slot ->
+        val code = SectionSeeder.baseCode(slot.subject, subjects, stemExceptions)
+        effectiveFromFor(code, LocalDate.MIN, cutovers)
+    }
+
 
     /**
      * The date the 17 September 2026 timetable takes effect.

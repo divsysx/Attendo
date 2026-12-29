@@ -23,6 +23,7 @@ import com.attendo.data.RolloverRepository
 import com.attendo.data.SemesterRecordPdf
 import com.attendo.data.SemesterRepository
 import com.attendo.data.SettingsStore
+import com.attendo.data.TimetableRepository
 import com.attendo.ui.classes
 import com.attendo.ui.container
 import com.attendo.ui.courses
@@ -103,6 +104,7 @@ class BackupViewModel(
     private val semesters: SemesterRepository? = null,
     private val appScope: CoroutineScope? = null,
     private val quarantine: AttendanceQuarantineStore? = null,
+    private val timetables: TimetableRepository? = null,
     private val clock: () -> LocalDate = LocalDate::now,
 ) : ViewModel() {
 
@@ -363,7 +365,9 @@ class BackupViewModel(
                 // replaced inside write() before this branch runs, so this calendar is the
                 // restored one.
                 attendance.syncSessions(
-                    calendar = settings.current.effectiveCalendar,
+                    calendar = settings.current.effectiveCalendar(timetables?.let {
+                        it.effectiveForSemester(it.ensureLoaded(), semesters?.currentSemester())
+                    }),
                     through = clock(),
                     atLeast = result.restoredAt.takeIf { it > java.time.Instant.EPOCH },
                 )
@@ -425,6 +429,7 @@ class BackupViewModel(
                     semesters = app.semesters,
                     appScope = app.appScope,
                     quarantine = app.attendanceQuarantine,
+                    timetables = app.timetable,
                 )
             }
         }

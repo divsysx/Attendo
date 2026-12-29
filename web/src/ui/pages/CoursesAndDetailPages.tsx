@@ -804,7 +804,7 @@ export function CourseDetailPage() {
         </div>
       </div>
 
-      <div className="grid gap-5 lg:grid-cols-[1fr_340px] lg:items-start">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-start">
         <div className="space-y-5">
           <GroupedSurface className="space-y-5 p-5">
             <TargetMarginGauge
@@ -814,23 +814,6 @@ export function CourseDetailPage() {
               advice={advice}
               label={`${course.code} attendance`}
             />
-
-            {remainingUnits > 0 && (
-              <div className="grid grid-cols-2 gap-3 border-t border-[var(--border-hairline)] pt-4 text-xs">
-                <div className="rounded-lg bg-[var(--bg-canvas)] p-3">
-                  <p className="text-[var(--ink-muted)]">Attend all remaining ({remainingUnits}h)</p>
-                  <p className="tabular-nums mt-1 text-sm font-semibold text-[var(--band-full-text)]">
-                    {attendAllPct ? `${attendAllPct.format(2)}%` : '—'}
-                  </p>
-                </div>
-                <div className="rounded-lg bg-[var(--bg-canvas)] p-3">
-                  <p className="text-[var(--ink-muted)]">Miss all remaining ({remainingUnits}h)</p>
-                  <p className="tabular-nums mt-1 text-sm font-semibold text-[var(--ink-primary)]">
-                    {missAllPct ? `${missAllPct.format(2)}%` : '—'}
-                  </p>
-                </div>
-              </div>
-            )}
 
             <div className="space-y-2.5 border-t border-[var(--border-hairline)] pt-4">
               <PercentPicker
@@ -861,6 +844,23 @@ export function CourseDetailPage() {
                 </div>
               )}
             </div>
+
+            {remainingUnits > 0 && (
+              <div className="grid grid-cols-2 gap-3 border-t border-[var(--border-hairline)] pt-4 text-xs">
+                <div className="rounded-lg bg-[var(--bg-canvas)] p-3">
+                  <p className="text-[var(--ink-muted)]">Attend all remaining ({remainingUnits}h)</p>
+                  <p className="tabular-nums mt-1 text-sm font-semibold text-[var(--band-full-text)]">
+                    {attendAllPct ? `${attendAllPct.format(2)}%` : '—'}
+                  </p>
+                </div>
+                <div className="rounded-lg bg-[var(--bg-canvas)] p-3">
+                  <p className="text-[var(--ink-muted)]">Miss all remaining ({remainingUnits}h)</p>
+                  <p className="tabular-nums mt-1 text-sm font-semibold text-[var(--ink-primary)]">
+                    {missAllPct ? `${missAllPct.format(2)}%` : '—'}
+                  </p>
+                </div>
+              </div>
+            )}
           </GroupedSurface>
 
           {/* Weekly slots with retire-don't-mutate disclosure */}
@@ -926,59 +926,58 @@ export function CourseDetailPage() {
               </ul>
             )}
           </GroupedSurface>
-
-          {/* Chronological log grouped by month with running % */}
-          <GroupedSurface title="Attendance log">
-            {logGroups.length === 0 ? (
-              <p className="p-4 text-xs text-[var(--ink-muted)]">No sessions recorded yet.</p>
-            ) : (
-              <div className="divide-y divide-[var(--border-hairline)]">
-                {logGroups.map((group) => (
-                  <div key={group.ym}>
-                    <p className="bg-[var(--bg-surface-subtle)] px-4 py-1.5 text-[11px] font-medium text-[var(--ink-muted)]">
-                      {group.label}
-                    </p>
-                    <ul className="divide-y divide-[var(--border-hairline)]">
-                      {group.items.map(({ session, att, cond, runningPct }) => (
-                        <li key={session.id}>
-                          <Link
-                            to={`/day/${session.date}`}
-                            className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs hover:bg-[var(--bg-surface-interactive)]"
-                          >
-                            <div>
-                              <p className="font-medium text-[var(--ink-primary)]">
-                                {formatShortDate(session.date)} ·{' '}
-                                {TimeGrid.rangeLabel(session.startHour, session.unitsPlanned)}
-                              </p>
-                              <p className="tabular-nums text-[var(--ink-muted)]">
-                                {session.status === 'HELD'
-                                  ? `${att}/${cond}h`
-                                  : session.status === 'CANCELLED'
-                                    ? 'Cancelled'
-                                    : 'Awaiting review'}
-                              </p>
-                            </div>
-                            <span className="tabular-nums w-[64px] text-right font-semibold text-[var(--ink-primary)]">
-                              {runningPct}
-                            </span>
-                          </Link>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ))}
-              </div>
-            )}
-          </GroupedSurface>
         </div>
 
-        {/* Right pane: MonthCalendar */}
-        <GroupedSurface title="Monthly calendar" bodyClassName="p-4">
+        <GroupedSurface title="Monthly calendar" className="lg:col-start-2 lg:row-start-1 lg:row-span-2" bodyClassName="p-4">
           <MonthCalendar
             sessions={courseSessions}
             initialMonthIso={today}
             onSelectDate={(d) => navigate(`/day/${d}`)}
           />
+        </GroupedSurface>
+
+        {/* Chronological log grouped by month with running % */}
+        <GroupedSurface title="Attendance log">
+          {logGroups.length === 0 ? (
+            <p className="p-4 text-xs text-[var(--ink-muted)]">No sessions recorded yet.</p>
+          ) : (
+            <div className="divide-y divide-[var(--border-hairline)]">
+              {logGroups.map((group) => (
+                <div key={group.ym}>
+                  <p className="bg-[var(--bg-surface-subtle)] px-4 py-1.5 text-[11px] font-medium text-[var(--ink-muted)]">
+                    {group.label}
+                  </p>
+                  <ul className="divide-y divide-[var(--border-hairline)]">
+                    {group.items.map(({ session, att, cond, runningPct }) => (
+                      <li key={session.id}>
+                        <Link
+                          to={`/day/${session.date}`}
+                          className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs hover:bg-[var(--bg-surface-interactive)]"
+                        >
+                          <div>
+                            <p className="font-medium text-[var(--ink-primary)]">
+                              {formatShortDate(session.date)} ·{' '}
+                              {TimeGrid.rangeLabel(session.startHour, session.unitsPlanned)}
+                            </p>
+                            <p className="tabular-nums text-[var(--ink-muted)]">
+                              {session.status === 'HELD'
+                                ? `${att}/${cond}h`
+                                : session.status === 'CANCELLED'
+                                  ? 'Cancelled'
+                                  : 'Awaiting review'}
+                            </p>
+                          </div>
+                          <span className="tabular-nums w-[64px] text-right font-semibold text-[var(--ink-primary)]">
+                            {runningPct}
+                          </span>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          )}
         </GroupedSurface>
       </div>
 

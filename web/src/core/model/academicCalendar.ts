@@ -1,3 +1,4 @@
+import type { RoomBooking } from './roomBooking';
 import {
   type IsoDate,
   addDays,
@@ -12,6 +13,7 @@ export interface AcademicCalendarInit {
   termEnd: IsoDate;
   holidays?: ReadonlySet<IsoDate> | readonly IsoDate[];
   workingSaturdays?: ReadonlySet<IsoDate> | readonly IsoDate[];
+  recurringSaturdayFrom?: IsoDate | null;
 }
 
 export class AcademicCalendar {
@@ -24,6 +26,7 @@ export class AcademicCalendar {
   readonly termEnd: IsoDate;
   readonly holidays: ReadonlySet<IsoDate>;
   readonly workingSaturdays: ReadonlySet<IsoDate>;
+  readonly recurringSaturdayFrom: IsoDate | null;
 
   constructor(init: AcademicCalendarInit) {
     this.termStart = requireIsoDate(init.termStart);
@@ -32,6 +35,7 @@ export class AcademicCalendar {
       throw new Error(`termEnd ${this.termEnd} precedes termStart ${this.termStart}`);
     }
     this.holidays = new Set(init.holidays ? Array.from(init.holidays, requireIsoDate) : []);
+    this.recurringSaturdayFrom = init.recurringSaturdayFrom ?? null;
     this.workingSaturdays = new Set(
       init.workingSaturdays ? Array.from(init.workingSaturdays, requireIsoDate) : [],
     );
@@ -76,12 +80,17 @@ export class AcademicCalendar {
     return result;
   }
 
-  withEverySaturdayWorking(): AcademicCalendar {
-    const merged = new Set(this.workingSaturdays);
-    for (const sat of this.saturdaysInTerm()) {
-      merged.add(sat);
-    }
-    return this.copy({ workingSaturdays: merged });
+  withEverySaturdayWorking(from: IsoDate = this.recurringSaturdayFrom ?? this.termStart): AcademicCalendar {
+    return this.copy({
+      workingSaturdays: this.saturdaysInTerm().filter(date => date >= from),
+      recurringSaturdayFrom: from,
+    });
+  }
+
+  // Old generated drafts can arrive from another device. Keep reviewed and ad-hoc history.
+  includesSession(session: { status: string; patternId: number | null; date: IsoDate }): boolean {
+    return session.status !== 'SCHEDULED' || session.patternId === null ||
+      dayOfWeekOf(session.date) !== 'SATURDAY' || this.isTeachingDay(session.date);
   }
 
   copy(overrides: Partial<AcademicCalendarInit>): AcademicCalendar {
@@ -90,39 +99,19 @@ export class AcademicCalendar {
       termEnd: overrides.termEnd ?? this.termEnd,
       holidays: overrides.holidays ?? this.holidays,
       workingSaturdays: overrides.workingSaturdays ?? this.workingSaturdays,
+      recurringSaturdayFrom: overrides.recurringSaturdayFrom === undefined
+        ? this.recurringSaturdayFrom : overrides.recurringSaturdayFrom,
     });
   }
 }
 
-const FIRST_YEAR_PREFIX = '1st Yr ';
-
-const NAMED_SECTIONS: ReadonlySet<string> = new Set([
-  '4th Yr EE',
-  '4th Yr ECE-A',
-  '4th Yr ECE-B',
-]);
-
 export const RecurringSaturdays = {
-  namedSections: NAMED_SECTIONS,
+  sectionsOf(bookings: readonly RoomBooking[]): ReadonlySet<string> {
+    return new Set(bookings.filter(b => b.dayOfWeek === 'SATURDAY').map(b => b.section.trim()).filter(Boolean));
+  },
 
-  DEFAULT_SECTIONS: new Set<string>([
-    '1st Yr CSE-A',
-    '1st Yr CSE-B',
-    '1st Yr ECE-A',
-    '1st Yr ECE-B',
-    '1st Yr EE-A',
-    '1st Yr EE-B',
-    '4th Yr ECE-A',
-    '4th Yr ECE-B',
-    '4th Yr EE',
-  ]) as ReadonlySet<string>,
-
-  appliesTo(section: string | null | undefined, overrideSections?: ReadonlySet<string> | null): boolean {
-    const name = (section ?? '').trim();
-    if (name.length === 0) return false;
-    if (overrideSections !== undefined && overrideSections !== null) {
-      return overrideSections.has(name);
-    }
-    return name.startsWith(FIRST_YEAR_PREFIX) || NAMED_SECTIONS.has(name);
+  appliesTo(section: string | null | undefined, sections?: ReadonlySet<string> | null): boolean {
+    const name = section?.trim();
+    return Boolean(name && sections?.has(name));
   },
 } as const;

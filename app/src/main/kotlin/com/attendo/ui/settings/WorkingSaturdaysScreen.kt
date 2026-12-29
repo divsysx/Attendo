@@ -16,6 +16,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -39,6 +40,10 @@ fun WorkingSaturdaysScreen(
     viewModel: SettingsViewModel = viewModel(factory = SettingsViewModel.Factory),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    if (state.loaded && state.saturdayIsRecurring) {
+        LaunchedEffect(Unit) { onBack() }
+        return
+    }
     val listState = rememberLazyListState()
     val scrolled by remember {
         derivedStateOf {

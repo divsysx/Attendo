@@ -42,6 +42,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.attendo.core.model.AttendanceBasis
@@ -49,6 +50,7 @@ import com.attendo.data.ThemePreference
 import com.attendo.ui.AttendoIcons
 import com.attendo.ui.components.AttendoDatePickerDialog
 import com.attendo.ui.components.AttendoTopBar
+import com.attendo.ui.components.BriefMessage
 import com.attendo.ui.components.ChipChoice
 import com.attendo.ui.components.ExplanationToggleButton
 import com.attendo.ui.components.GroupedTonalCard
@@ -199,6 +201,19 @@ private fun SettingsContent(
 ) {
     val calendar = state.calendar
     val context = LocalContext.current
+    var linkError by remember { mutableStateOf<String?>(null) }
+    val result = state.timetableCheckStatus?.takeUnless { state.timetableChecking }
+    (linkError ?: result)?.let { message ->
+        Popup(alignment = Alignment.BottomCenter) {
+            BriefMessage(
+                message,
+                onDismiss = {
+                    if (linkError != null) linkError = null else viewModel.dismissTimetableStatus()
+                },
+                modifier = Modifier.padding(16.dp),
+            )
+        }
+    }
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val appearance by viewModel.appearance.collectAsStateWithLifecycle()
     val accountState by accountViewModel.state.collectAsStateWithLifecycle()
@@ -318,7 +333,7 @@ private fun SettingsContent(
                 InternalRowDivider()
                 SettingRow(
                     label = "Check for timetable update",
-                    value = state.timetableCheckStatus
+                    value = state.timetableCheckStatus?.takeIf { state.timetableChecking }
                         ?: state.timetableRevision.ifBlank { "Check" },
                     explanation = "Check for timetable changes or a new semester without updating the app.",
                     onClick = viewModel::checkForTimetableUpdate,
@@ -507,7 +522,7 @@ private fun SettingsContent(
                     label = "Enjoying Attendo? Star the project on GitHub",
                     subtitle = "View source code. Attendo uses the MIT licence.",
                     value = "GitHub",
-                    onClick = { context.openUrl(GITHUB_REPO_URL) },
+                    onClick = { linkError = context.openUrl(GITHUB_REPO_URL) },
                 )
                 InternalRowDivider()
                 SettingLinkRow(
@@ -516,7 +531,7 @@ private fun SettingsContent(
                     subtitle = "Attendo is free, with no ads or paid plans. A coffee is a " +
                         "one-time contribution.",
                     value = "Buy me a coffee",
-                    onClick = { context.openUrl(SUPPORT_URL) },
+                    onClick = { linkError = context.openUrl(SUPPORT_URL) },
                 )
             }
         }

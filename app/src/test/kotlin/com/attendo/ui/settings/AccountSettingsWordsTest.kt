@@ -54,6 +54,7 @@ class AccountSettingsWordsTest {
         assertEquals("Not signed in", accountValueLabel(noSession))
         assertEquals("Not signed in", accountValueLabel(anonymous))
         assertEquals("Signed in with GitHub", accountValueLabel(linked))
+        assertEquals("Signed in with GitHub · @octo-cat", accountValueLabel(linked.copy(githubUsername = "octo-cat")))
     }
 
     @Test

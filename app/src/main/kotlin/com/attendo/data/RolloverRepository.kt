@@ -329,7 +329,7 @@ class RolloverRepository(
         // Idempotent backfill: the new term has no patterns yet (they were cleared), so this is a
         // no-op until the student re-seeds — but running it mirrors a restore, so the new semester
         // starts in the same state a fresh install would.
-        attendance.syncSessions(settings.current.effectiveCalendar, clock())
+        attendance.syncSessions(settings.current.calendar, clock())
 
         return RolloverResult.Done
     }

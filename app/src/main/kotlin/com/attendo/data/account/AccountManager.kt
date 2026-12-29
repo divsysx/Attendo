@@ -35,6 +35,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -956,7 +958,7 @@ internal fun accountStateOf(status: SessionStatus): AccountState = when (status)
         // An anonymous user has no OAuth identities; linking is what adds the first one.
         val linked = !user?.identities.isNullOrEmpty()
         when {
-            linked -> AccountState.Linked(uid)
+            linked -> AccountState.Linked(uid, githubUsername(user?.userMetadata, uid))
             uid.isNotEmpty() -> AccountState.Anonymous(uid)
             // A session whose user object never arrived: authenticated, but to nothing
             // we can name. Read as no session rather than guessed at.
@@ -968,6 +970,18 @@ internal fun accountStateOf(status: SessionStatus): AccountState = when (status)
     // now" — the community write path already re-signs-in on exactly that reading.
     else -> AccountState.NoSession
 }
+
+private val githubLogin = Regex("[a-zA-Z0-9][a-zA-Z0-9_-]{0,38}")
+private val uuidPattern = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", RegexOption.IGNORE_CASE)
+
+/** Only a handle may reach the account headline, even if the metadata is malformed. */
+private fun githubUsername(metadata: JsonObject?, uid: String): String? =
+    listOf("user_name", "preferred_username").firstNotNullOfOrNull { key ->
+        val value = metadata?.get(key) as? JsonPrimitive
+        value?.takeIf { it.isString }?.content?.trim()?.takeIf {
+            githubLogin.matches(it) && !uuidPattern.matches(it) && !it.equals(uid, ignoreCase = true)
+        }
+    }
 
 /** Where the install stands with its account. */
 sealed interface AccountState {
@@ -983,5 +997,7 @@ sealed interface AccountState {
      * existing account's UID restored to a phone that had lost or never held its
      * session (the sign-in path — its reporter history came back with it).
      */
-    data class Linked(val uid: String) : AccountState
+    data class Linked(val uid: String, val githubUsername: String? = null) : AccountState {
+        override fun toString(): String = "Linked"
+    }
 }

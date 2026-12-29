@@ -465,16 +465,65 @@ class AttendanceSyncStore(
         database.courseDao().deleteAll()
         database.semesterDao().deleteAll()
         syncDao.deleteTombstonesForUser(userId)
+        syncDao.deleteTombstonesForUser("")
         syncDao.clearLoggedOutEditsMarker()
         val state = ensureState(userId)
         syncDao.putState(
             state.copy(
                 cursor = 0L,
                 initialPushDone = true,
+                restorePending = false,
                 accountsClientUpdatedAt = null,
                 accountsFingerprint = null,
             ),
         )
+    }
+
+    suspend fun emptyAttendance(): Boolean = syncDao.emptyAttendance()
+
+    /** Commit the result only if the same account still owns an empty mirror. */
+    suspend fun recordCloudCheck(userId: String, hasAttendance: Boolean): Boolean = database.withTransaction {
+        val owner = attendanceOwner()
+        if (owner?.userId != userId || owner.terminated || !emptyAttendance()) return@withTransaction false
+        if (hasAttendance) {
+            syncDao.putState(ensureState(userId).copy(restorePending = true))
+        } else {
+            syncDao.deleteTombstonesForUser(userId)
+            syncDao.deleteTombstonesForUser("")
+        }
+        true
+    }
+
+    /** Recheck under the write lock so a stale confirmation cannot discard newly entered data. */
+    suspend fun applyCloudRestore(
+        userId: String,
+        semesters: List<SemesterRow>,
+        courses: List<CourseRow>,
+        patterns: List<PatternRow>,
+        sessions: List<SessionRow>,
+        at: Instant,
+    ): Boolean = database.withTransaction {
+        val owner = attendanceOwner()
+        if (owner?.userId != userId || owner.terminated) return@withTransaction false
+        if (emptyAttendance()) {
+            restoreRemote(userId)
+        } else {
+            // Preserve anything recorded since Cancel and reconcile it with the downloaded rows.
+            val state = ensureState(userId)
+            if (!state.restorePending) return@withTransaction false
+            syncDao.deleteTombstonesForUser(userId)
+            syncDao.deleteTombstonesForUser("")
+            syncDao.putState(state.copy(cursor = 0L, restorePending = false))
+        }
+        val terms = applySemesters(semesters)
+        val subjects = applyCourses(courses, terms.supersededSemesters)
+        val slots = applyPatterns(patterns, subjects.supersededCourses)
+        val marks = applySessions(sessions, subjects.supersededCourses, slots.supersededPatterns)
+        val progress = listOf(terms, subjects, slots, marks).map {
+            AttendanceSyncPolicy.TableProgress(it.revisions.maxOrNull(), it.firstDeferred, exhausted = true)
+        }
+        advanceCursor(userId, AttendanceSyncPolicy.cursorAfterPass(0L, progress), at)
+        true
     }
 
     // ------------------------------------------------------------------- push

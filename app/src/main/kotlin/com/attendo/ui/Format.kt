@@ -1,7 +1,9 @@
 package com.attendo.ui
 
+import com.attendo.core.engine.AttendanceEngine
 import com.attendo.core.model.AcademicCalendar
 import com.attendo.core.model.Percent
+import com.attendo.core.model.Semester
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -43,6 +45,14 @@ fun LocalDate.longLabel(): String = format(LONG_DAY)
 
 /** "18 Aug 2026" — for dates far from today, where the weekday is no help. */
 fun LocalDate.fullLabel(): String = format(FULL_DATE)
+
+/** A deferred timetable change leaves the current semester's end in force. */
+internal fun AcademicCalendar.roomEndNotice(date: LocalDate, semester: Semester?): String? {
+    val end = AttendanceEngine.effectiveTermEnd(this, semester)
+    return if (date > end) end.semesterEndedLabel() else null
+}
+
+private fun LocalDate.semesterEndedLabel() = "Semester ended on ${fullLabel()}."
 
 /**
  * "Today", "Yesterday", "Tomorrow", or [shortLabel]. The review screen leans on this:
@@ -118,7 +128,8 @@ fun hourLabel(hour24: Int): String {
  * Sundays, and working Saturdays, so this adds no calendar rule of its own.
  */
 internal fun AcademicCalendar.notTeachingReason(date: LocalDate): String = when {
-    !isWithinTerm(date) -> "Outside semester"
+    date > termEnd -> termEnd.semesterEndedLabel()
+    date < termStart -> "Semester has not started"
     date in holidays -> "Holiday"
     date.dayOfWeek == DayOfWeek.SUNDAY -> "Sunday"
     date.dayOfWeek == DayOfWeek.SATURDAY -> "Non-working Saturday"

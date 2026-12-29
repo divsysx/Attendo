@@ -32,6 +32,8 @@ import java.time.Instant
  * Account transitions requiring explicit student choice/confirmation.
  */
 sealed interface AccountTransitionPrompt {
+    data class RestoreFromCloud(val userId: String) : AccountTransitionPrompt
+
     /**
      * Account B attempting to use a device whose local attendance belongs to Account A.
      * Must ask for destructive replacement approval before wiping Account A's local rows
@@ -107,6 +109,18 @@ class AccountViewModel(
     private val cloudClearResult = MutableStateFlow<CloudClearResult?>(null)
 
     init {
+        syncEngine?.let { engine ->
+            viewModelScope.launch {
+                engine.restoreRequiredFor.collect { uid ->
+                    if (uid != null && !syncing.value) {
+                        transitionPrompt.value = AccountTransitionPrompt.RestoreFromCloud(uid)
+                        syncResult.value = AccountSyncResult.Paused
+                    } else if (uid == null && transitionPrompt.value is AccountTransitionPrompt.RestoreFromCloud) {
+                        transitionPrompt.value = null
+                    }
+                }
+            }
+        }
         // The browser round-trip ends without a second press: the callback either
         // carried a session (state turns Linked on its own — see the state collector
         // below) or came back without one, and the without-one verdicts arrive as
@@ -165,6 +179,7 @@ class AccountViewModel(
 
         val linkedUserId = account.uid
         val owner = sync.attendanceOwner()
+        if (sync.restoreRequiredFor.value == linkedUserId) return
         when (AttendanceSyncPolicy.accountTransition(owner, linkedUserId)) {
             AccountTransition.FIRST_CLAIM -> {
                 transitionPrompt.value = null
@@ -323,7 +338,21 @@ class AccountViewModel(
      * [SyncPassResult.AccountGone] is not a generic failure. The existing
      * lifecycle ([AccountUiState.accountRemoved]) owns that sentence.
      */
-    fun syncNow() {
+    fun syncNow() = runSync()
+
+    fun cancelRestore() {
+        if (transitionPrompt.value !is AccountTransitionPrompt.RestoreFromCloud) return
+        transitionPrompt.value = null
+        syncResult.value = AccountSyncResult.Paused
+    }
+
+    fun restoreFromCloud() {
+        val prompt = transitionPrompt.value as? AccountTransitionPrompt.RestoreFromCloud ?: return
+        transitionPrompt.value = null
+        runSync(restoreFor = prompt.userId)
+    }
+
+    private fun runSync(restoreFor: String? = null) {
         if (syncing.value || signingOut.value || linking.value || signingIn.value) return
         viewModelScope.launch {
             syncing.value = true
@@ -335,9 +364,13 @@ class AccountViewModel(
                     syncResult.value = AccountSyncResult.Unavailable
                     return@launch
                 }
-                val passResult = engine.syncNow()
+                val passResult = engine.syncNow(restoreFor)
                 Log.d(TAG, "operation: AccountViewModel.syncNow(), result: $passResult")
                 syncResult.value = when (passResult) {
+                    is SyncPassResult.RestoreRequired -> {
+                        transitionPrompt.value = AccountTransitionPrompt.RestoreFromCloud(passResult.userId)
+                        AccountSyncResult.Paused
+                    }
                     SyncPassResult.Completed -> AccountSyncResult.Synced
                     SyncPassResult.Unreachable -> AccountSyncResult.Unreachable
                     SyncPassResult.Refused -> AccountSyncResult.Refused
@@ -630,6 +663,8 @@ sealed interface CloudClearResult {
 
 /** The one-line answers a Sync now press can get. Not an [AccountMessage]. */
 sealed interface AccountSyncResult {
+    data object Paused : AccountSyncResult
+
     /** Attendance pass completed. */
     data object Synced : AccountSyncResult
 

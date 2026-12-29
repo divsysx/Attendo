@@ -8,10 +8,8 @@ import java.time.temporal.TemporalAdjusters
  * The teaching calendar for one semester: when it runs, and which days are
  * actually working days.
  *
- * The college runs Monday–Friday with occasional working Saturdays, so Saturday is
- * treated as a holiday *unless* explicitly listed in [workingSaturdays]. That
- * inversion matters: a Saturday pattern must not quietly generate a class on every
- * Saturday of the term.
+ * The stored calendar contains manual Saturday choices. A timetable can supply
+ * a derived set starting when the section's Saturday teaching begins.
  *
  * Defaults match the 2026-27 session in the supplied timetable (w.e.f. 28 July 2026).
  */
@@ -22,6 +20,8 @@ data class AcademicCalendar(
     val holidays: Set<LocalDate> = emptySet(),
     /** The specific Saturdays that *are* working days. */
     val workingSaturdays: Set<LocalDate> = emptySet(),
+    /** Derived from this edition only. Never part of the stored preferences. */
+    val recurringSaturdayFrom: LocalDate? = null,
 ) {
     init {
         require(!termEnd.isBefore(termStart)) { "termEnd $termEnd precedes termStart $termStart" }
@@ -57,7 +57,8 @@ data class AcademicCalendar(
     }
 
     /**
-     * The same calendar with every Saturday in the term promoted to a working day.
+     * Promote Saturdays from the first applicable slot. Reapplying the rule in
+     * a projection must preserve the revision boundary.
      *
      * This is how a section that is timetabled on Saturday every week is expressed without
      * a second calendar, a new stored field, or a change to what the account syncs: the
@@ -68,8 +69,16 @@ data class AcademicCalendar(
      * which sections get it, and note that a holiday still wins over it, because
      * [isWorkingDay] checks [holidays] before it looks at the day of the week.
      */
-    fun withEverySaturdayWorking(): AcademicCalendar =
-        copy(workingSaturdays = workingSaturdays + saturdaysInTerm())
+    fun withEverySaturdayWorking(from: LocalDate = recurringSaturdayFrom ?: termStart): AcademicCalendar =
+        copy(
+            workingSaturdays = saturdaysInTerm().filterTo(mutableSetOf()) { it >= from },
+            recurringSaturdayFrom = maxOf(from, termStart),
+        )
+
+    /** Suppress stale generated drafts only. Never hide marks, cancellations or extra classes. */
+    fun includesSession(session: ClassSession): Boolean =
+        !session.isAwaitingReview || session.patternId == null ||
+            session.date.dayOfWeek != DayOfWeek.SATURDAY || isTeachingDay(session.date)
 
     companion object {
         /**

@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BackupCodec, Semester, TimetableBundleCodec } from '../core';
+import { AcademicCalendar, BackupCodec, RoomBooking, Semester, TimetableBundleCodec, TimetableMigration } from '../core';
 import { createAttendoDb, type AttendoDb } from './db';
 import { createTimetableStore } from './timetableStore';
 import { createBackupService } from './backupService';
@@ -22,6 +22,41 @@ describe('TimetableStore (ETag, H5/H6/H7, downgrade, fresh-install)', () => {
 
   afterEach(async () => {
     await db.delete();
+  });
+
+  it('uses the verified latest.json term hint when a notice creates the first settings row', async () => {
+    const store = createTimetableStore({ db, remoteUrl: 'https://example.org/latest.json',
+      fetcher: async () => new Response(LATEST_BUNDLE_RAW) });
+    const hint = (await store.load())!.termHint!;
+    await store.dismissMigrationNotice('first');
+    expect(await db.settings.get('singleton')).toMatchObject({
+      termStart: hint.startDate, termEnd: hint.endDate,
+    });
+  });
+
+  it('remembers when an existing weekday course first moved to Saturday across reloads', async () => {
+    const verified = await TimetableBundleCodec.decodeAndVerify(LATEST_BUNDLE_RAW);
+    if (!verified.valid) throw new Error(verified.reason);
+    const section = '2nd Yr ECE-A';
+    const edit = { sequence: 2, effectiveFrom: '2026-10-05', introduced: new Set<string>(), renames: {} };
+    const next = { ...verified.bundle, sequence: 2, migrations: [edit], bookings: [
+      new RoomBooking({ section, dayOfWeek: 'SATURDAY', startHour: 9, units: 2, subject: 'SNKT', room: null }),
+    ] };
+    const open = () => createTimetableStore({ db, remoteUrl: 'https://example.org/latest.json',
+      fetcher: async () => new Response(LATEST_BUNDLE_RAW) });
+    const store = open();
+    await store.load();
+    const decode = vi.spyOn(TimetableBundleCodec, 'decodeAndVerify').mockResolvedValue({ valid: true, bundle: next });
+    try {
+      expect((await store.refreshIfDue(true)).kind).toBe('updated');
+      for (const bundle of [store.getCurrent(), await open().load()]) {
+        const cal = TimetableMigration.calendarForSection(AcademicCalendar.DEFAULT_2026_27, section, bundle);
+        expect(cal.isTeachingDay('2026-10-03')).toBe(false);
+        expect(cal.isTeachingDay('2026-10-10')).toBe(true);
+      }
+    } finally {
+      decode.mockRestore();
+    }
   });
 
   it('loads fallback bundle, verifies ECDSA P-256, caches with ETag, and respects 6h rate limit + force', async () => {

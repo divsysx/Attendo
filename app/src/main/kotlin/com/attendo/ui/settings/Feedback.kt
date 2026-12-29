@@ -4,7 +4,6 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.widget.Toast
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,9 +15,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.attendo.ui.components.BriefMessage
 
 /** Where feedback emails go. No feedback backend — just the mail app the student already has. */
 private const val FEEDBACK_EMAIL = "divyanshssharma1@gmail.com"
@@ -57,11 +61,12 @@ internal fun FeedbackSection(appVersion: String, onDismiss: () -> Unit) {
 @Composable
 private fun FeedbackDialog(
     appVersion: String,
-    onReportBug: () -> Unit,
-    onSuggest: () -> Unit,
-    onOpenIssues: () -> Unit,
+    onReportBug: () -> String?,
+    onSuggest: () -> String?,
+    onOpenIssues: () -> String?,
     onDismiss: () -> Unit,
 ) {
+    var error by remember { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
@@ -70,10 +75,10 @@ private fun FeedbackDialog(
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("What would you like to share?", style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(16.dp))
-                TextButton(onClick = onReportBug, modifier = Modifier.fillMaxWidth()) {
+                TextButton(onClick = { error = onReportBug() }, modifier = Modifier.fillMaxWidth()) {
                     Text("Report a bug", modifier = Modifier.fillMaxWidth())
                 }
-                TextButton(onClick = onSuggest, modifier = Modifier.fillMaxWidth()) {
+                TextButton(onClick = { error = onSuggest() }, modifier = Modifier.fillMaxWidth()) {
                     Text("Suggest an improvement", modifier = Modifier.fillMaxWidth())
                 }
                 Spacer(Modifier.height(16.dp))
@@ -82,9 +87,10 @@ private fun FeedbackDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                TextButton(onClick = onOpenIssues) {
+                TextButton(onClick = { error = onOpenIssues() }) {
                     Text("Open GitHub issues")
                 }
+                error?.let { BriefMessage(it, onDismiss = { error = null }) }
             }
         },
         confirmButton = {},
@@ -141,7 +147,7 @@ private data class FeedbackEmail(val subject: String, val body: String)
  * apps' mail activities on Android 11 and up; without it every phone would be reported
  * as having no mail app.
  */
-private fun Context.sendFeedbackEmail(email: FeedbackEmail) {
+private fun Context.sendFeedbackEmail(email: FeedbackEmail): String? {
     val intent = Intent(Intent.ACTION_SENDTO).apply {
         data = Uri.parse("mailto:")
         putExtra(Intent.EXTRA_EMAIL, arrayOf(FEEDBACK_EMAIL))
@@ -149,16 +155,16 @@ private fun Context.sendFeedbackEmail(email: FeedbackEmail) {
         putExtra(Intent.EXTRA_TEXT, email.body)
     }
     if (intent.resolveActivity(packageManager) == null) {
-        Toast.makeText(this, NO_MAIL_APP_MESSAGE, Toast.LENGTH_LONG).show()
-        return
+        return NO_MAIL_APP_MESSAGE
     }
     try {
         startActivity(intent)
     } catch (_: ActivityNotFoundException) {
         // The check above can pass and the launch still miss — a mail app deactivated
         // between the two, for instance. Same sentence, same reasoning.
-        Toast.makeText(this, NO_MAIL_APP_MESSAGE, Toast.LENGTH_LONG).show()
+        return NO_MAIL_APP_MESSAGE
     }
+    return null
 }
 
 /** What the student is told when the phone cannot send the email at all. */
@@ -180,12 +186,13 @@ internal val NO_BROWSER_MESSAGE: String =
  * page that asks for a GitHub login, a surface that can lie about where it is — the system
  * browser keeps its own address bar and the student's own session.
  */
-internal fun Context.openUrl(url: String) {
+internal fun Context.openUrl(url: String): String? {
     try {
         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
     } catch (_: ActivityNotFoundException) {
         // A phone with no browser at all — rare, but a tap that silently does nothing reads
         // as a broken row. Same reasoning as the email path above.
-        Toast.makeText(this, NO_BROWSER_MESSAGE, Toast.LENGTH_LONG).show()
+        return NO_BROWSER_MESSAGE
     }
+    return null
 }

@@ -1,6 +1,10 @@
 package com.attendo.data
 
 import com.attendo.core.model.AcademicCalendar
+import com.attendo.core.data.Glossary
+import com.attendo.core.model.RoomBooking
+import com.attendo.ui.settings.SettingsUiState
+import java.time.DayOfWeek
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -20,6 +24,17 @@ import java.time.LocalDate
  * what to say is not.
  */
 class AppSettingsTest {
+    @Test
+    fun `a fourth semester Saturday booking hides the picker even without a declared section list`() {
+        val section = "2nd Yr ECE-A"
+        val book = RoomBooking(DayOfWeek.SATURDAY, 9, 1, null, "SNKT", section)
+        val timetable = Timetable(listOf(book), Glossary.EMPTY, Glossary.EMPTY, sequence = 1)
+        val settings = AppSettings(section = section)
+        val state = SettingsUiState(settings = settings, recurringSaturdaySections = timetable.recurringSaturdaySections)
+        assertTrue(state.saturdayIsRecurring)
+        assertFalse(state.copy(settings = settings.copy(section = "1st Yr EE-A")).saturdayIsRecurring)
+    }
+
 
     @Test
     fun `a student who has set a name is greeted by it`() {
@@ -69,9 +84,9 @@ class AppSettingsTest {
             batch = "A2",
         )
 
-        assertEquals(TERM.saturdaysInTerm().toSet(), settings.effectiveCalendar.workingSaturdays)
+        assertEquals(TERM.saturdaysInTerm().toSet(), settings.effectiveCalendar(TIMETABLE).workingSaturdays)
         TERM.saturdaysInTerm().forEach { saturday ->
-            assertTrue(saturday.toString(), settings.effectiveCalendar.isTeachingDay(saturday))
+            assertTrue(saturday.toString(), settings.effectiveCalendar(TIMETABLE).isTeachingDay(saturday))
         }
     }
 
@@ -80,15 +95,15 @@ class AppSettingsTest {
         // The whole of the change, for everyone else: the stored calendar, unaltered.
         val settings = AppSettings(calendar = TERM, section = "3rd Yr CSE-A", batch = "A1")
 
-        assertEquals(TERM, settings.effectiveCalendar)
+        assertEquals(TERM, settings.effectiveCalendar(TIMETABLE))
     }
 
     @Test
     fun `a student who has not chosen a section is not enrolled on Saturdays`() {
         // A fresh install has no section, and its Saturdays must stay holidays until the
         // timetable says otherwise — which it cannot until a section is chosen.
-        assertEquals(TERM, AppSettings(calendar = TERM).effectiveCalendar)
-        assertEquals(TERM, AppSettings(calendar = TERM, section = "").effectiveCalendar)
+        assertEquals(TERM, AppSettings(calendar = TERM).effectiveCalendar(TIMETABLE))
+        assertEquals(TERM, AppSettings(calendar = TERM, section = "").effectiveCalendar(TIMETABLE))
     }
 
     @Test
@@ -99,7 +114,7 @@ class AppSettingsTest {
         val settings = AppSettings(calendar = TERM, section = "4th Yr EE")
 
         assertTrue(settings.calendar.workingSaturdays.isEmpty())
-        assertTrue(settings.effectiveCalendar.workingSaturdays.isNotEmpty())
+        assertTrue(settings.effectiveCalendar(TIMETABLE).workingSaturdays.isNotEmpty())
     }
 
     @Test
@@ -110,8 +125,8 @@ class AppSettingsTest {
             section = "1st Yr CSE-A",
         )
 
-        assertFalse(settings.effectiveCalendar.isTeachingDay(holiday))
-        assertTrue(settings.effectiveCalendar.isTeachingDay(LocalDate.of(2026, 8, 15)))
+        assertFalse(settings.effectiveCalendar(TIMETABLE).isTeachingDay(holiday))
+        assertTrue(settings.effectiveCalendar(TIMETABLE).isTeachingDay(LocalDate.of(2026, 8, 15)))
     }
 
     @Test
@@ -122,11 +137,18 @@ class AppSettingsTest {
             section = "1st Yr CSE-A",
         )
 
-        assertTrue(ticked in settings.effectiveCalendar.workingSaturdays)
-        assertEquals(TERM.saturdaysInTerm().toSet(), settings.effectiveCalendar.workingSaturdays)
+        assertTrue(ticked in settings.effectiveCalendar(TIMETABLE).workingSaturdays)
+        assertEquals(TERM.saturdaysInTerm().toSet(), settings.effectiveCalendar(TIMETABLE).workingSaturdays)
     }
 
     private companion object {
+        val TIMETABLE = Timetable(
+            listOf("1st Yr EE-A", "4th Yr EE", "1st Yr CSE-A").map {
+                RoomBooking(DayOfWeek.SATURDAY, 9, 1, null, "SNKT", it)
+            },
+            Glossary.EMPTY, Glossary.EMPTY, sequence = 1,
+        )
+
         /** A term whose ends fall on ordinary weekdays, so the Saturdays are unambiguous. */
         val TERM = AcademicCalendar(
             termStart = LocalDate.of(2026, 7, 28),

@@ -84,7 +84,7 @@ import com.attendo.ui.components.PercentHeadline
 import com.attendo.ui.components.SectionLabel
 import com.attendo.ui.components.TargetAdviceLine
 import com.attendo.ui.components.TermMarginPill
-import com.attendo.ui.components.TonalAlertBanner
+import com.attendo.ui.components.BriefMessage
 import com.attendo.ui.components.UpdateCard
 import com.attendo.ui.components.tactilePressScale
 import com.attendo.ui.compactLabel
@@ -1013,26 +1013,9 @@ private fun TimetableMigrationBanner(
     } else {
         "Schedule updated."
     }
-    TonalAlertBanner(
-        accentColor = MaterialTheme.colorScheme.primary,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        contentColor = MaterialTheme.colorScheme.onSurface,
+    BriefMessage(
+        message = "Timetable updated from ${notice.effectiveFrom.shortLabel()}. $changeClause",
+        onDismiss = onDismiss,
         modifier = modifier,
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = "Timetable updated from ${notice.effectiveFrom.shortLabel()}. " +
-                    "$changeClause Past attendance is unchanged.",
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(onClick = onDismiss) {
-                Text("Got it")
-            }
-        }
-    }
+    )
 }

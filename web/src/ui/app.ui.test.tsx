@@ -3,7 +3,7 @@ import 'fake-indexeddb/auto';
 import '@testing-library/jest-dom/vitest';
 import { StrictMode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import {
   CommunityObservationStatus,
@@ -26,6 +26,7 @@ import {
   createAuthStore,
   createBackupService,
   createCommunityStore,
+  createSyncEngine,
   type AuthState,
   type AuthStore,
   type AuthSupabaseLike,
@@ -33,6 +34,8 @@ import {
   type CommunityTransport,
   type TimetableStore,
 } from '../data';
+import { makeNoopTransport } from '../data/testSyncTransport';
+import { DEFAULT_SETTINGS } from '../data/attendanceScope';
 import { AttendoApp } from '../App';
 import type { AppServices } from './AppContext';
 
@@ -60,6 +63,7 @@ function createMockAuthStore(initial: AuthState): AuthStore & {
       for (const l of listeners) l(state);
     },
     getState: () => state,
+    getGithubUsername: () => null,
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -210,6 +214,84 @@ function createTestServices(options: {
 }
 
 describe('Attendo Web Stage 3 UI', () => {
+  it('uses the academic calendar on a fresh install without a timetable', async () => {
+    const { services } = createTestServices({ bundle: null });
+    render(<MemoryRouter initialEntries={['/settings']}><AttendoApp services={services} /></MemoryRouter>);
+    expect(await screen.findByLabelText('Term start')).toHaveValue('2026-07-28');
+    expect(screen.getByLabelText('Term end')).toHaveValue('2026-11-20');
+  });
+
+  it('adopts the timetable hint on a fresh install and keeps the other date when one is edited', async () => {
+    const { services, db } = createTestServices({ bundle: {
+      ...createSampleBundle(), termHint: new TermHint(2026, 'ODD', '2026-08-03', '2026-11-27'),
+    } });
+    render(<MemoryRouter initialEntries={['/settings']}><AttendoApp services={services} /></MemoryRouter>);
+    const start = await screen.findByLabelText('Term start');
+    await waitFor(() => expect(start).toHaveValue('2026-08-03'));
+    expect(screen.getByLabelText('Term end')).toHaveValue('2026-11-27');
+    fireEvent.change(start, { target: { value: '2026-08-10' } });
+    await waitFor(async () => expect(await db.settings.get('singleton')).toMatchObject({
+      termStart: '2026-08-10', termEnd: '2026-11-27',
+    }));
+    expect(start).toHaveValue('2026-08-10');
+  });
+
+  it('preserves edited dates when creating the first semester from a timetable', async () => {
+    const { services, db } = createTestServices();
+    await db.settings.put({ ...DEFAULT_SETTINGS, termStart: '2026-01-12', termEnd: '2026-05-08', clientUpdatedAt: 1 });
+    render(<MemoryRouter initialEntries={['/seed']}><AttendoApp services={services} todayOverride="2026-01-19" /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: /Create \d+ courses?/i }));
+    await screen.findByText('Overall attendance');
+    expect(await db.semesters.toArray()).toMatchObject([{ startDate: '2026-01-12', endDate: '2026-05-08' }]);
+  });
+
+  it.each([
+    [null, ['2026-01-10', '2026-01-17', '2026-01-24']],
+    ['2026-01-17', ['2026-01-17', '2026-01-24']],
+  ] as const)('seeds SNKT from its first Saturday and hides the manual picker (cutover %s)', async (from, dates) => {
+    const bundle = createSampleBundle();
+    const { services, db } = createTestServices({ bundle: {
+      ...bundle,
+      bookings: [new RoomBooking({ dayOfWeek: 'SATURDAY', section: '2nd Yr ECE-A',
+        subject: 'SNKT', startHour: 9, units: 2, room: null })],
+      migrations: from ? [{ sequence: 2, effectiveFrom: from, introduced: new Set(['SNKT']), renames: {} }] : [],
+    } });
+    render(
+      <MemoryRouter initialEntries={['/seed']}>
+        <AttendoApp services={services} todayOverride="2026-01-26" />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: /Create 1 courses?/i }));
+    await screen.findByText('Overall attendance');
+    expect((await db.sessions.toArray()).map(s => s.date).sort()).toEqual(dates);
+    expect((await db.settings.get('singleton'))?.workingSaturdays).toEqual([]);
+    fireEvent.click(screen.getAllByRole('link', { name: 'Settings' })[0]!);
+    await screen.findByText('Attendance & Data');
+    expect(screen.queryByText('Working Saturdays')).toBeNull();
+  });
+
+  it('lets a user dismiss a generic toast or pause its short timeout by hovering', async () => {
+    const { services } = createTestServices();
+    render(<MemoryRouter initialEntries={['/settings']}><AttendoApp services={services} todayOverride="2026-02-10" /></MemoryRouter>);
+    const name = await screen.findByLabelText('Your name');
+    vi.useFakeTimers();
+    try {
+      fireEvent.change(name, { target: { value: 'New name' } });
+      fireEvent.blur(name);
+      const close = screen.getByRole('button', { name: 'Dismiss notification' });
+      fireEvent.mouseOver(close);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+      expect(close).toBeVisible();
+      fireEvent.mouseOut(close);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1200); });
+      expect(close).toBeVisible();
+      await act(async () => { await vi.advanceTimersByTimeAsync(301); });
+      expect(close).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('isolates every active view and bulk action after rollover and reseeding', async () => {
     const sample = createSampleBundle();
     const bundle = { ...sample, bookings: [sample.bookings[0]!] };
@@ -304,6 +386,65 @@ describe('Attendo Web Stage 3 UI', () => {
     expect(screen.queryByText(/Operating Systems/)).toBeNull();
   });
 
+  it('shows the next free or booked boundary on each room badge', async () => {
+    const bundle = createSampleBundle();
+    const { services } = createTestServices({ bundle: {
+      ...bundle,
+      bookings: [...bundle.bookings,
+        new RoomBooking({ ...bundle.bookings[0]!, room: 'Later', startHour: 13 }),
+        new RoomBooking({ ...bundle.bookings[0]!, room: 'Full', units: 9 }),
+      ],
+    } });
+    render(
+      <MemoryRouter initialEntries={['/rooms?day=MON&hour=9']}>
+        <AttendoApp services={services} todayOverride="2026-02-09" />
+      </MemoryRouter>,
+    );
+    await screen.findByText('C101');
+    for (const [room, label] of [
+      ['C101', 'In use · Free at 11 AM'], ['Full', 'In use all day'],
+      ['LAB1', 'Free for the rest of the day'], ['Later', 'Free until 1 PM'],
+    ] as const) {
+      const row = screen.getByText(room).closest('button')!;
+      expect(row).toHaveTextContent(label);
+      expect(row.querySelectorAll('.room-hour')).toHaveLength(9);
+    }
+  });
+
+  it('keeps the last day available and hides results for the next weekday beyond term', async () => {
+    const { services, repo } = createTestServices();
+    await repo.createSemester({ year: 2026, type: 'EVEN', startDate: '2026-01-05', endDate: '2026-05-15' });
+    render(
+      <MemoryRouter initialEntries={['/rooms?day=FRI&hour=9']}>
+        <AttendoApp services={services} todayOverride="2026-05-15" />
+      </MemoryRouter>,
+    );
+    await screen.findByText('C101');
+    fireEvent.click(screen.getByRole('button', { name: 'Mon' }));
+    expect(await screen.findByText('Semester ended on 15 May 2026.')).toBeVisible();
+    expect(screen.queryByText('C101')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to now' }));
+    expect(await screen.findByText('C101')).toBeVisible();
+  });
+
+  it('dismisses the Settings timetable result immediately', async () => {
+    const { services } = createTestServices();
+    render(
+      <MemoryRouter initialEntries={['/settings']}>
+        <AttendoApp services={services} todayOverride="2026-02-10" />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Check for timetable update' }));
+    await screen.findByText('Timetable is up to date');
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss timetable update' }));
+    expect(screen.queryByText('Timetable is up to date')).toBeNull();
+    services.timetableStore.refreshIfDue = async () => ({ kind: 'updated', bundle: createSampleBundle() });
+    fireEvent.click(screen.getByRole('button', { name: 'Check for timetable update' }));
+    await screen.findByText('Updated to timetable rev-10');
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss timetable update' }));
+    expect(screen.queryByText('Updated to timetable rev-10')).toBeNull();
+  });
+
   it('does not display or allow reports against an unjoined room route', async () => {
     const { services } = createTestServices();
     render(
@@ -336,6 +477,20 @@ describe('Attendo Web Stage 3 UI', () => {
     fireEvent.change(screen.getByLabelText('Term end'), { target: { value: '2026-05-01' } });
     await waitFor(async () => expect((await db.semesters.get(semesterId))?.endDate).toBe('2026-05-01'));
     expect((await db.sessions.toArray()).map(s => s.id)).toEqual([held]);
+  });
+
+  it('shows the GitHub handle only on the Account screen', async () => {
+    const { services, authStore } = createTestServices();
+    authStore.getGithubUsername = () => 'octo-cat';
+    render(
+      <MemoryRouter initialEntries={['/settings']}>
+        <AttendoApp services={services} todayOverride="2026-02-10" />
+      </MemoryRouter>,
+    );
+    const link = await screen.findByRole('link', { name: /Account/i });
+    expect(screen.queryByText(/octo-cat/)).toBeNull();
+    fireEvent.click(link);
+    expect(await screen.findByText('Signed in with GitHub · @octo-cat')).toBeInTheDocument();
   });
 
   it('shows GitHub sign-in without the internal account identifier', async () => {
@@ -807,6 +962,10 @@ describe('Attendo Web Stage 3 UI', () => {
     await waitFor(() => {
       expect(screen.queryByRole('dialog', { name: /New semester available/i })).not.toBeInTheDocument();
     });
+    services.timetableStore.effectiveForSemester = () => null;
+    fireEvent.click(screen.getAllByRole('link', { name: 'Rooms' })[0]!);
+    await screen.findByText('Semester ended on 15 Dec 2025.');
+    expect(screen.getByRole('main')).toHaveTextContent(/^RoomsSemester ended on 15 Dec 2025\.$/);
   });
 
   it('10. quarantines owner_mismatch behind gate and blocks rendering previous account data', async () => {
@@ -843,47 +1002,106 @@ describe('Attendo Web Stage 3 UI', () => {
     ).toBeInTheDocument();
   });
 
-  it('11. renders cloud-cleared paused banner with Export, Re-upload, and Sign out actions', async () => {
-    const { services, db, repo } = createTestServices();
-    const semId = await repo.createSemester({
-      year: 2026,
-      type: 'EVEN',
-      startDate: '2026-01-05',
-      endDate: '2026-05-15',
-    });
-    await repo.createCourse({
-      semesterId: semId,
-      code: 'CS301',
-      name: 'Operating Systems',
-      targetBasisPoints: 7500,
-      colorArgb: 0xff8e95a0,
-    });
-    await db.syncState.put({
-      id: 'singleton',
-      ownerUserId: 'user-1',
-      ownerTerminated: false,
-      loggedOutEditsForUserId: null,
-      cursor: 0,
-      initialPushDone: false,
-      lastSyncedAtMs: null,
-      lastWriteMillis: 100,
-      lastAccountPushedAt: null,
-      lastAccountRemoteAt: null,
-      cloudClearedPaused: true,
-    });
+  it.each(['/', '/account', '/account/?source=settings', '/rooms'])(
+    'renders one cloud-cleared notice with all three actions on %s', async (route) => {
+      const { services, db, repo } = createTestServices();
+      const semId = await repo.createSemester({
+        year: 2026,
+        type: 'EVEN',
+        startDate: '2026-01-05',
+        endDate: '2026-05-15',
+      });
+      await repo.createCourse({
+        semesterId: semId,
+        code: 'CS301',
+        name: 'Operating Systems',
+        targetBasisPoints: 7500,
+        colorArgb: 0xff8e95a0,
+      });
+      await db.syncState.put({
+        id: 'singleton',
+        ownerUserId: 'user-1',
+        ownerTerminated: false,
+        loggedOutEditsForUserId: null,
+        cursor: 0,
+        initialPushDone: false,
+        lastSyncedAtMs: null,
+        lastWriteMillis: 100,
+        lastAccountPushedAt: null,
+        lastAccountRemoteAt: null,
+        cloudClearedPaused: true,
+      });
 
+      render(
+        <MemoryRouter initialEntries={[route]}>
+          <AttendoApp services={services} todayOverride="2026-02-10" />
+        </MemoryRouter>,
+      );
+
+      const notices = await screen.findAllByText(/Cloud attendance data deleted · Sync is paused/i);
+      expect(notices).toHaveLength(1);
+      expect(Boolean(notices[0]?.closest('main'))).toBe(route.startsWith('/account'));
+      expect(screen.getByRole('button', { name: /Export backup \(JSON\)/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Re-upload to cloud/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Sign out & clear browser/i })).toBeInTheDocument();
+    },
+  );
+
+  it('offers a restore on the first automatic check and waits for Sync now after Cancel', async () => {
+    const { services, db } = createTestServices();
+    const syncEngine = createSyncEngine({
+      db, transport: makeNoopTransport({ hasLiveAttendance: async () => true }),
+    });
     render(
-      <MemoryRouter initialEntries={['/']}>
-        <AttendoApp services={services} todayOverride="2026-02-10" />
+      <MemoryRouter initialEntries={['/account']}>
+        <AttendoApp services={{ ...services, syncEngine }} />
       </MemoryRouter>,
     );
+    await act(async () => { await syncEngine.sync('user-1'); });
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    await act(async () => { await syncEngine.sync('user-1'); });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Sync now' }));
+    expect(await screen.findByRole('button', { name: 'Restore from cloud' })).toBeInTheDocument();
+    syncEngine.dispose();
+  });
 
-    expect(
-      await screen.findByText(/Cloud attendance data deleted · Sync is paused/i),
-    ).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Export backup \(JSON\)/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Re-upload to cloud/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Sign out & clear browser/i })).toBeInTheDocument();
+  it('pauses after clearing this browser and restores cloud attendance only on confirmation', async () => {
+    const { services, db, repo } = createTestServices();
+    await repo.createSemester({
+      year: 2026, type: 'EVEN', startDate: '2026-01-05', endDate: '2026-05-15',
+    });
+    const transport = makeNoopTransport({
+      hasLiveAttendance: async () => true,
+      pullCourses: async () => [{
+        id: 'remote-course', user_id: 'user-1', semester_id: null, name: 'Algorithms',
+        code: 'ALG', target_bp: 7500, color_argb: 0, archived: false,
+        client_updated_at: '2026-02-01T00:00:00Z', deleted_at: null, revision: 1,
+      }],
+    });
+    const syncEngine = createSyncEngine({ db, transport });
+    render(
+      <MemoryRouter initialEntries={['/backup']}>
+        <AttendoApp services={{ ...services, syncEngine }} todayOverride="2026-02-10" />
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Clear all Attendo data' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear local data' }));
+    await screen.findByText('All local Attendo data cleared');
+    fireEvent.click(screen.getByRole('button', { name: /Sync paused.*Retry/i }));
+    const dialog = await screen.findByRole('dialog', { name: /restore.*attendance/i });
+    expect(dialog).toHaveTextContent(/sync.*paused/i);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await syncEngine.sync('user-1');
+    expect(await db.courses.count()).toBe(0);
+    fireEvent.click(screen.getByRole('button', { name: /Sync paused.*Retry/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Restore from cloud' }));
+    await screen.findByText('Attendance restored. Sync resumed.');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(await db.courses.toArray()).toMatchObject([{ code: 'ALG' }]);
+    expect(transport.upsertCourses).not.toHaveBeenCalled();
+    syncEngine.dispose();
   });
 
   it('limits new courses to the name and code lengths accepted by sync', async () => {
@@ -1719,6 +1937,8 @@ describe('Attendo Web Stage 3 UI', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Review$/i }));
     expect(await screen.findByText('2026-01-05')).toBeInTheDocument();
     expect(screen.getByLabelText(/Jump to date/i)).toHaveValue('2026-01-05');
+    expect(screen.queryByText(/Overall attendance/i)).toBeNull();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveFocus();
   });
 
   it('20. Community hides Verify on own reports and Vote on own polls and shows plain error copy with no raw codes', async () => {

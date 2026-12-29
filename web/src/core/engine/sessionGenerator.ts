@@ -147,7 +147,8 @@ export const SessionGenerator = {
     activeCourseIds?: ReadonlySet<number>,
   ): DayPlan {
     const stored = Array.from(existing)
-      .filter(s => s.date === date && calendar.isWithinTerm(date) && (!activeCourseIds || activeCourseIds.has(s.courseId)))
+      .filter(s => s.date === date && calendar.isWithinTerm(date) && calendar.includesSession(s) &&
+        (!activeCourseIds || activeCourseIds.has(s.courseId)))
       .sort((a, b) => a.startHour - b.startHour);
     const missing = SessionGenerator.draftsFor(patterns, stored, date, date, calendar, activeCourseIds);
     const awaitingReview = stored.filter((s) => s.isAwaitingReview);

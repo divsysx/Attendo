@@ -12,7 +12,6 @@ import com.attendo.core.data.TimetableCsv
 import com.attendo.core.data.TimetableCutover
 import com.attendo.core.data.TimetableMigration
 import com.attendo.core.model.AcademicCalendar
-import com.attendo.core.model.RecurringSaturdays
 import com.attendo.core.model.RoomBooking
 import com.attendo.core.model.Semester
 import com.attendo.data.update.ConditionalTextResponse
@@ -25,6 +24,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.time.LocalDate
 
 enum class TimetableSource {
     UNLOADED,
@@ -54,10 +54,32 @@ data class Timetable(
     val sequence: Int = 0,
     val termHint: TermHint? = null,
     val stemExceptions: Set<String> = emptySet(),
-    val recurringSaturdaySections: Set<String>? = null,
     val migrations: List<TimetableCutover> = emptyList(),
     val source: TimetableSource = TimetableSource.UNLOADED,
+    val saturdayTransitions: Map<String, LocalDate> = emptyMap(),
 ) {
+    val saturdayStarts by lazy {
+        TimetableMigration.saturdayStarts(bookings, migrations, subjects, stemExceptions)
+            .mapValues { (section, date) -> maxOf(date, saturdayTransitions[section] ?: LocalDate.MIN) }
+    }
+    val recurringSaturdaySections: Set<String> get() = saturdayStarts.keys
+
+    /** An existing course can move to Saturday without appearing in 'introduced'. */
+    internal fun after(previous: Timetable): Timetable {
+        if (sequence <= previous.sequence || termHint?.year != previous.termHint?.year ||
+            termHint?.type != previous.termHint?.type
+        ) return this
+        val change = migrations.firstOrNull { it.sequence > previous.sequence }?.effectiveFrom
+        val transitions = mutableMapOf<String, LocalDate>()
+        for (section in recurringSaturdaySections) {
+            val start = if (section in previous.recurringSaturdaySections) {
+                previous.saturdayStarts[section]
+            } else change
+            if (start != null && start != LocalDate.MIN) transitions[section] = start
+        }
+        return copy(saturdayTransitions = transitions)
+    }
+
     val isLoaded: Boolean get() = sequence > 0
 
     val isEmpty: Boolean get() = bookings.isEmpty()
@@ -127,6 +149,7 @@ class TimetableRepository(
             if (fallbackTerm == null || semester.isSameTermAs(fallbackTerm)) {
                 return fallback
             }
+            return Timetable.EMPTY
         }
         return loaded
     }
@@ -145,7 +168,8 @@ class TimetableRepository(
                 withContext(Dispatchers.IO) {
                     runCatching { activeFile.delete() }
                 }
-                prefs.edit().remove(KEY_ETAG).remove(KEY_LAST_CHECKED_AT_MS).commit()
+                prefs.edit().remove(KEY_ETAG).remove(KEY_LAST_CHECKED_AT_MS)
+                    .remove(KEY_SATURDAY_SEQUENCE).remove(KEY_SATURDAY_TRANSITIONS).commit()
                 _timetable.value = Timetable.EMPTY
             }
         }
@@ -222,12 +246,17 @@ class TimetableRepository(
                 val written = writeAtomically(response.body)
                 if (!written) return@withLock TimetableRefreshResult.Failed
 
+                val updated = bundle.toTimetable(TimetableSource.OTA_CACHE).after(current)
                 prefs.edit().apply {
                     if (response.etag != null) putString(KEY_ETAG, response.etag)
                     else remove(KEY_ETAG)
+                    putInt(KEY_SATURDAY_SEQUENCE, updated.sequence)
+                    putStringSet(KEY_SATURDAY_TRANSITIONS, updated.saturdayTransitions.mapTo(mutableSetOf()) {
+                        (section, date) -> "$date|$section"
+                    })
                 }.apply()
 
-                _timetable.value = bundle.toTimetable(TimetableSource.OTA_CACHE)
+                _timetable.value = updated
                 runCatching { onTimetableUpdated() }
                 TimetableRefreshResult.Updated(bundle.sequence, bundle.revision)
             }
@@ -245,7 +274,16 @@ class TimetableRepository(
                     minSequence = bundled.sequence,
                 )
                 if (decoded is TimetableBundleResult.Valid && decoded.bundle.sequence >= bundled.sequence) {
-                    return@withContext decoded.bundle.toTimetable(TimetableSource.OTA_CACHE)
+                    val edition = decoded.bundle.toTimetable(TimetableSource.OTA_CACHE)
+                    if (prefs.getInt(KEY_SATURDAY_SEQUENCE, 0) != edition.sequence) {
+                        return@withContext edition.after(bundled)
+                    }
+                    val transitions = prefs.getStringSet(KEY_SATURDAY_TRANSITIONS, null).orEmpty()
+                        .mapNotNull { entry ->
+                            val date = runCatching { LocalDate.parse(entry.substringBefore('|')) }.getOrNull()
+                            date?.let { entry.substringAfter('|') to it }
+                        }.toMap()
+                    return@withContext edition.copy(saturdayTransitions = transitions)
                 }
             }
             // Corrupt or unverifiable active.json: delete it and clear any stale ETag so the next
@@ -276,7 +314,6 @@ class TimetableRepository(
                 endDate = defaultSemester.endDate,
             ),
             stemExceptions = BUNDLED_STEM_EXCEPTIONS,
-            recurringSaturdaySections = RecurringSaturdays.DEFAULT_SECTIONS,
             migrations = listOf(TimetableMigration.DEFAULT_CUTOVER),
             source = TimetableSource.BUNDLED,
         )
@@ -306,7 +343,6 @@ class TimetableRepository(
         sequence = sequence,
         termHint = termHint,
         stemExceptions = stemExceptions,
-        recurringSaturdaySections = recurringSaturdaySections,
         migrations = migrations,
         source = source,
     )
@@ -329,6 +365,8 @@ class TimetableRepository(
         private const val SUBJECTS_ASSET = "subjects.csv"
         private const val FACULTY_ASSET = "faculty.csv"
         private const val KEY_ETAG = "bundle_etag"
+        private const val KEY_SATURDAY_SEQUENCE = "saturday_sequence"
+        private const val KEY_SATURDAY_TRANSITIONS = "saturday_transitions"
         private const val KEY_LAST_CHECKED_AT_MS = "bundle_last_checked_at_ms"
     }
 }

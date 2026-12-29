@@ -87,6 +87,34 @@ describe('Supabase client options & GitHub PKCE AuthStore', () => {
     const snapshot = store.getState();
     expect(snapshot).toEqual({ status: 'authenticated', userId: 'user-opaque-uuid-123' });
     expect(Object.keys(snapshot).sort()).toEqual(['status', 'userId']);
+    expect(store.getGithubUsername()).toBe('octocat');
+    await store.signOut();
+    expect(store.getGithubUsername()).toBeNull();
+  });
+
+  it.each([
+    [{ user_name: ' octo-cat ', preferred_username: 'other' }, 'octo-cat'],
+    [{ user_name: ' ', preferred_username: ' fallback ' }, 'fallback'],
+    [{ preferred_username: 'fallback' }, 'fallback'],
+    [{ user_name: 42, preferred_username: 'fallback' }, 'fallback'],
+    [{ user_name: ' ', preferred_username: '\t' }, null],
+    [{ user_name: '81c1cd04-1234-4567-89ab-000000000001', preferred_username: 'private@example.org' }, null],
+    [{ preferred_username: '81c1cd04-1234-4567-89ab-000000000002' }, null],
+    [{ email: 'private@example.org', avatar_url: 'https://example.org' }, null],
+    [null, null],
+    [undefined, null],
+  ] as const)('reads only a valid handle from session metadata %j', async (metadata, expected) => {
+    const id = '81c1cd04-1234-4567-89ab-000000000001';
+    const user = { id, user_metadata: metadata };
+    const store = createAuthStore({ db, supabase: { auth: {
+      getSession: async () => ({ data: { session: { user } }, error: null }),
+      getUser: async () => ({ data: { user: { id } }, error: null }),
+      signInWithOAuth: vi.fn(), exchangeCodeForSession: vi.fn(), signOut: vi.fn(),
+      onAuthStateChange: () => ({ data: { subscription: { unsubscribe: vi.fn() } } }),
+    } } });
+    expect(await store.bootstrap()).toEqual({ status: 'authenticated', userId: id });
+    expect(store.getGithubUsername()).toBe(expected);
+    store.dispose();
   });
 
   it('rejects anonymous sessions (0022 is_linked_account) and handles user_not_found', async () => {

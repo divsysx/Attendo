@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { NavLink, useNavigate } from 'react-router-dom';
+import { NavLink, useMatch, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
   BookOpen,
@@ -105,6 +105,48 @@ function TopSyncIndicator() {
       <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
       {pendingChanges} pending · Sync
     </button>
+  );
+}
+
+function RestoreAttendanceDialog() {
+  const { cancelRestore, restoreFromCloud } = useApp();
+  const dialog = React.useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const element = dialog.current!;
+    element.showModal();
+    return () => element.close();
+  }, []);
+
+  return (
+    <dialog
+      ref={dialog}
+      aria-labelledby="restore-title"
+      aria-describedby="restore-description"
+      onCancel={cancelRestore}
+      className="m-auto w-[calc(100%-2rem)] max-w-md rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 text-[var(--ink-primary)] shadow-xl backdrop:bg-black/60"
+    >
+      <h2 id="restore-title" className="text-lg font-semibold">Restore your attendance?</h2>
+      <p id="restore-description" className="mt-2 text-sm leading-relaxed text-[var(--ink-muted)]">
+        Sync paused because this browser had no attendance. We recommend restoring your saved
+        cloud copy to resume sync. Cancel keeps sync paused and leaves your data unchanged.
+      </p>
+      <div className="mt-5 flex flex-col gap-2 sm:flex-row-reverse">
+        <button
+          type="button"
+          onClick={() => void restoreFromCloud()}
+          className="min-h-[44px] rounded-lg bg-[var(--accent-primary)] px-4 text-sm font-semibold text-[var(--accent-on-primary)]"
+        >
+          Restore from cloud
+        </button>
+        <button
+          type="button"
+          onClick={cancelRestore}
+          className="min-h-[44px] rounded-lg border border-[var(--border-hairline)] px-4 text-sm font-medium"
+        >
+          Cancel
+        </button>
+      </div>
+    </dialog>
   );
 }
 
@@ -485,9 +527,48 @@ function RemovedAccountNotice() {
   );
 }
 
+function Toast({ children, onDismiss, dismissLabel = 'Dismiss notification' }: {
+  children: React.ReactNode;
+  onDismiss: () => void;
+  dismissLabel?: string;
+}) {
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  useEffect(() => {
+    if (hovered || focused) return;
+    const timer = window.setTimeout(onDismiss, 1400);
+    return () => window.clearTimeout(timer);
+  }, [hovered, focused, onDismiss]);
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+      className="pointer-events-auto flex max-w-full items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] pr-1 pl-4 text-sm text-[var(--ink-primary)] shadow-xl"
+    >
+      {children}
+      <button
+        type="button"
+        aria-label={dismissLabel}
+        onClick={onDismiss}
+        className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--bg-surface-interactive)] hover:text-[var(--ink-primary)]"
+      >
+        <X className="h-4 w-4" aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const { auth, undoToast, clearToast, shortcutsOpen, setShortcutsOpen, activeSemester } = useApp();
+  const accountRoute = useMatch('/account');
+  const { auth, restorePromptOpen, undoToast, clearToast, shortcutsOpen, setShortcutsOpen, activeSemester } = useApp();
   const { updateReady, reloadApp } = usePwaUpdate();
+  const [updateDismissed, setUpdateDismissed] = useState(false);
+  const dismissUpdate = React.useCallback(() => setUpdateDismissed(true), []);
   const [iosTipDismissed, setIosTipDismissed] = useState<boolean>(() => {
     try {
       return typeof window !== 'undefined' && window.localStorage.getItem('attendo.iosTipDismissed') === 'true';
@@ -523,6 +604,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="min-h-dvh-safe bg-[var(--bg-canvas)] text-[var(--ink-primary)]">
+      <div className="safe-area-top" aria-hidden="true" />
       <a href="#main-content" className="skip-link">
         Skip to main content
       </a>
@@ -584,7 +666,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         {/* Main workspace column */}
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="pt-safe sticky top-0 z-20 flex min-h-14 items-center justify-between border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/95 px-4 backdrop-blur lg:px-6">
+          <header className="pt-safe sticky top-0 z-20 flex min-h-[calc(3.5rem+var(--safe-area-top))] items-center justify-between border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/95 px-4 backdrop-blur lg:px-6">
             <div className="flex items-center gap-2 lg:hidden">
               <AttendoMark size={24} />
               <span className="text-base font-semibold tracking-tight text-[var(--ink-primary)]">
@@ -595,7 +677,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <TopSyncIndicator />
           </header>
 
-          <CloudClearedBanner />
+          {!accountRoute && <CloudClearedBanner />}
+          {restorePromptOpen && <RestoreAttendanceDialog />}
 
           {showIosTip && (
             <div
@@ -656,46 +739,37 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </nav>
 
-      {/* Non-blocking SW update toast */}
-      {updateReady && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed left-4 bottom-20 z-50 flex items-center gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs text-[var(--ink-primary)] shadow-xl lg:bottom-6"
-        >
-          <span>Update ready</span>
-          <button
-            type="button"
-            onClick={reloadApp}
-            className="rounded-md bg-[var(--accent-primary)] px-2.5 py-1 text-xs font-semibold text-[var(--accent-on-primary)]"
-          >
-            Reload
-          </button>
-        </div>
-      )}
-
-      {/* Live Undo Toast */}
-      {undoToast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed right-4 bottom-20 z-50 flex items-center gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-3 text-sm text-[var(--ink-primary)] shadow-xl lg:bottom-6"
-        >
-          <span>{undoToast.message}</span>
-          {undoToast.undo && (
+      <div className="pointer-events-none fixed right-4 bottom-20 z-50 flex max-w-[calc(100%-2rem)] flex-col items-end gap-2 lg:bottom-6">
+        {updateReady && !updateDismissed && (
+          <Toast onDismiss={dismissUpdate} dismissLabel="Dismiss update">
+            <span>Update ready</span>
             <button
               type="button"
-              onClick={async () => {
-                await undoToast.undo?.();
-                clearToast();
-              }}
-              className="rounded-md bg-[var(--accent-primary)] px-2.5 py-1 text-xs font-semibold text-[var(--accent-on-primary)]"
+              onClick={reloadApp}
+              className="min-h-11 rounded-md px-2 text-xs font-semibold underline underline-offset-2"
             >
-              Undo
+              Reload
             </button>
-          )}
-        </div>
-      )}
+          </Toast>
+        )}
+        {undoToast && (
+          <Toast key={undoToast.id} onDismiss={clearToast} dismissLabel={undoToast.dismissLabel}>
+            <span className="min-w-0 [overflow-wrap:anywhere]">{undoToast.message}</span>
+            {undoToast.undo && (
+              <button
+                type="button"
+                onClick={() => {
+                  clearToast();
+                  void undoToast.undo?.();
+                }}
+                className="min-h-11 shrink-0 rounded-md px-2 text-xs font-semibold underline underline-offset-2"
+              >
+                Undo
+              </button>
+            )}
+          </Toast>
+        )}
+      </div>
 
       <KeyboardShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       <RolloverGateOverlay />

@@ -1,6 +1,9 @@
 package com.attendo.core.engine
 
 import com.attendo.core.model.AcademicCalendar
+import com.attendo.core.data.TimetableCutover
+import com.attendo.core.data.TimetableMigration
+import com.attendo.core.model.RoomBooking
 import com.attendo.core.model.CancellationReason
 import com.attendo.core.model.ClassSession
 import com.attendo.core.model.Semester
@@ -25,6 +28,36 @@ import java.time.LocalDate
  * must never duplicate a session or undo a decision the student already made.
  */
 class SessionGeneratorTest {
+    @Test
+    fun `Saturday bookings generate from their own revision and holidays still win`() {
+        val section = "2nd Yr ECE-A"
+        val booking = RoomBooking(DayOfWeek.SATURDAY, 9, 2, null, "SNKT", section)
+        val first = LocalDate.parse("2026-01-17")
+        val prior = first.minusWeeks(1)
+        val last = first.plusWeeks(2)
+        val base = AcademicCalendar(prior, last, holidays = setOf(first.plusWeeks(1)))
+        val edits = listOf(TimetableCutover(2, first, introduced = setOf("SNKT")))
+        val starts = TimetableMigration.saturdayStarts(listOf(booking), edits)
+        val calendar = base.withEverySaturdayWorking(starts.getValue(section))
+        val patterns = listOf(mondayBlock.copy(dayOfWeek = DayOfWeek.SATURDAY, effectiveFrom = prior))
+        assertFalse(SessionGenerator.dayPlan(prior, patterns, emptyList(), calendar).isTeachingDay)
+        assertTrue(SessionGenerator.dayPlan(first, patterns, emptyList(), calendar).isTeachingDay)
+        val rows = SessionGenerator.draftsFor(patterns, emptyList(), prior, last, calendar).map { it.toSession() }
+        assertEquals(listOf(first, last), rows.map { it.date })
+        assertEquals(4, AttendanceEngine.remainingScheduledUnits(patterns, emptyList(), prior, calendar))
+        assertEquals(4, AttendanceEngine.remainingScheduledUnits(patterns, emptyList(), prior, calendar,
+            recurringSaturdays = true))
+        val stale = rows.first().copy(date = prior)
+        assertFalse(SessionGenerator.dayPlan(prior, patterns, listOf(stale), calendar).hasAnything)
+        assertEquals(4, AttendanceEngine.remainingScheduledUnits(patterns, listOf(stale), prior, calendar))
+        val held = stale.copy(status = SessionStatus.HELD)
+        assertEquals(listOf(held), SessionGenerator.dayPlan(prior, patterns, listOf(held), calendar).stored)
+        assertEquals(listOf(first, last), AttendanceEngine.daysAwaitingReview(rows, last.atTime(17, 0)))
+        assertEquals(DayMark.NO_CLASS, AttendanceEngine.dayAttendance(prior, rows, today = last).mark)
+        assertEquals(DayMark.AWAITING_REVIEW, AttendanceEngine.dayAttendance(first, rows, today = last).mark)
+        assertTrue(base.workingSaturdays.isEmpty())
+    }
+
 
     private val termStart: LocalDate = LocalDate.of(2026, 7, 28) // a Tuesday
     private val calendar = AcademicCalendar(

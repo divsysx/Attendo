@@ -115,6 +115,7 @@ fun RoomsScreen(
         AttendoTopBar(
             title = "Rooms",
             subtitle = state.query?.let { slotHeading(it, state.isLive) },
+            onBack = if (state.semesterEnded && !state.isRightNow) viewModel::now else null,
             showDivider = scrolled,
             // The same gear the Attendance tab has: Settings is where the term shape,
             // backups and "My community" live, and a student who lives on the Rooms
@@ -128,6 +129,8 @@ fun RoomsScreen(
 
         when {
             !state.loaded -> LoadingPane()
+
+            state.semesterEnded -> RoomEndNotice(state.nonTeachingReason)
 
             !state.hasTimetable -> EmptyState(
                 icon = AttendoIcons.MeetingRoom,
@@ -148,6 +151,16 @@ fun RoomsScreen(
             )
         }
     }
+}
+
+@Composable
+internal fun RoomEndNotice(message: String) {
+    Text(
+        text = message,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(16.dp),
+    )
 }
 
 @Composable

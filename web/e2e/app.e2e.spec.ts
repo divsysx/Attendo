@@ -1,6 +1,6 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -91,6 +91,37 @@ async function installAuthenticatedMock(
   );
 }
 
+// A native date value has no DOM text box. Measure the visible ink in the dark-theme
+// screenshot, excluding the rounded corners and the calendar affordance on the right.
+async function textCenter(input: Locator) {
+  const png = await input.screenshot({ caret: 'hide', animations: 'disabled' });
+  return input.evaluate(async (_, data) => {
+    const image = new Image();
+    image.src = 'data:image/png;base64,' + data;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const ctx = canvas.getContext('2d')!;
+    ctx.drawImage(image, 0, 0);
+    const scale = window.devicePixelRatio;
+    const width = Math.min(128 * scale, image.width - 40 * scale);
+    const pixels = ctx.getImageData(8 * scale, 0, width, image.height).data;
+    const rows = Array.from({ length: image.height }, (_, y) => {
+      let brightest = 0;
+      for (let x = 0; x < width; x++) {
+        brightest = Math.max(brightest, pixels[(y * width + x) * 4 + 1]!);
+      }
+      return brightest;
+    });
+    // The clip may start one device pixel above the border on fractional layouts.
+    const border = rows.findIndex(value => value > 60);
+    const ink = rows.flatMap((value, y) => value >= 128 ? [y] : []);
+    if (!ink.length) throw new Error('No visible input text');
+    return (ink[0]! + ink[ink.length - 1]! + 1 - 2 * border) / (2 * scale);
+  }, png.toString('base64'));
+}
+
 async function assertNoHorizontalOverflow(page: Page, routeLabel: string) {
   const { scrollWidth, innerWidth } = await page.evaluate(() => ({
     scrollWidth: document.documentElement.scrollWidth,
@@ -164,6 +195,162 @@ test.describe('Attendo Web E2E — Layout, A11y & Flows', () => {
         await maybeShot(page, 'login-dark', testInfo.project.name);
       }
     }
+  });
+
+  test('date controls fit their containers and Settings keeps the status bar clear', {
+    tag: '@date-layout',
+  }, async ({ page, viewport }, testInfo) => {
+    await page.clock.setFixedTime(new Date(2026, 8, 14, 11));
+    await installAuthenticatedMock(page);
+    await importValidBackupViaOnboarding(page);
+    const narrow = viewport!.width < 640;
+    await page.goto('/settings');
+    const name = page.getByLabel('Your name', { exact: true });
+    await expect(name).toHaveValue('Divyansh');
+    const reference = await textCenter(name);
+    const nameHeight = (await name.boundingBox())!.height;
+    const termEnd = page.getByLabel('Term end', { exact: true });
+    await termEnd.fill('2026-11-20');
+    await termEnd.blur();
+    const notice = page.getByText('Term end updated', { exact: true });
+    await expect(notice).toBeVisible();
+    await page.getByRole('button', { name: 'Dismiss notification' }).click();
+    await expect(notice).toBeHidden();
+
+    async function checkDate(label: string) {
+      const input = page.getByLabel(label, { exact: true });
+      await expect(input).toBeVisible();
+      const center = await textCenter(input);
+      console.log(testInfo.project.name, label, 'text center', center, 'name', reference);
+      expect.soft(Math.abs(center - reference), label).toBeLessThanOrEqual(1);
+      const bounds = await input.evaluate(el => {
+        const field = el.getBoundingClientRect();
+        const parent = el.parentElement!.getBoundingClientRect();
+        // Day Review has no surrounding card. Its main content area supplies the gutters.
+        const card = el.closest('section, main')!.getBoundingClientRect();
+        return {
+          fits: field.left >= parent.left && field.right <= parent.right && field.right <= innerWidth,
+          leftGap: field.left - card.left,
+          rightGap: card.right - field.right,
+          top: field.top, bottom: field.bottom,
+        };
+      });
+      expect(bounds.fits, label).toBe(true);
+      expect(bounds.bottom - bounds.top, label).toBeCloseTo(nameHeight);
+      if (narrow) {
+        await expect(input).toHaveCSS('font-size', '16px');
+        expect(Math.abs(bounds.leftGap - bounds.rightGap), label).toBeLessThanOrEqual(2);
+        expect(bounds.rightGap, label).toBeGreaterThan(12);
+        // Desktop WebKit emulation can fit even when iOS still applies its native control sizing.
+        await expect(input).toHaveCSS('appearance', 'none');
+      }
+      return bounds;
+    }
+
+    const start = await checkDate('Term start');
+    const end = await checkDate('Term end');
+    if (narrow) expect(end.top).toBeGreaterThan(start.bottom);
+    else expect(end.top).toBe(start.top);
+
+    await expect(page.getByRole('group', { name: 'Theme' }).getByRole('button'))
+      .toHaveText(['System', 'Light', 'Dark']);
+    const star = page.getByRole('link', { name: 'Star Attendo on GitHub', exact: true });
+    await expect(star).toHaveAttribute('target', '_blank');
+    const { version } = JSON.parse(readFileSync(resolve(__dirname, '../package.json'), 'utf8'));
+    await expect(page.getByText('Version', { exact: true })).toBeVisible();
+    await expect(page.getByText(version, { exact: true })).toBeVisible();
+
+    if (narrow) {
+      // Emulated devices report a zero inset even with viewport-fit=cover.
+      await page.addStyleTag({ content: ':root { --safe-area-top: 47px; }' });
+      await star.scrollIntoViewIfNeeded();
+      expect(await page.evaluate(() => scrollY)).toBeGreaterThan(0);
+      const backdrop = page.locator('.safe-area-top');
+      await expect(backdrop).toHaveCSS('background-color', await page.evaluate(() => getComputedStyle(document.body).backgroundColor));
+      expect(await backdrop.boundingBox()).toMatchObject({ x: 0, y: 0, width: viewport!.width, height: 47 });
+    }
+
+    await page.goto('/holidays');
+    const holiday = page.getByLabel('Add holiday date');
+    await holiday.fill('2026-11-20');
+    await holiday.blur();
+    await checkDate('Add holiday date');
+    await page.goto('/working-saturdays');
+    await expect(page.getByRole('group', { name: 'Term Saturdays' })).toBeVisible();
+    await assertNoHorizontalOverflow(page, '/working-saturdays');
+    await page.goto('/targets');
+    await expect(page.getByLabel('Your joining date')).toHaveValue('2026-08-03');
+    await checkDate('Your joining date');
+    await page.goto('/day/2026-11-20');
+    await checkDate('Jump to date');
+  });
+
+  test('every room row shows its nine hours below the name and badge', {
+    tag: '@room-layout',
+  }, async ({ page }, testInfo) => {
+    // Browsing Monday on a Sunday must still show Monday's timetable.
+    await page.clock.setFixedTime(new Date(2026, 8, 13, 11));
+    await installAuthenticatedMock(page);
+    await importValidBackupViaOnboarding(page);
+    await page.goto('/rooms?day=MON&hour=9');
+    const rows = page.getByRole('main').locator('section ul > li > button');
+    await expect(rows.first()).toBeVisible();
+    const strips = rows.locator('[aria-label^="9 AM to 6 PM availability"]');
+    await expect(strips).toHaveCount(await rows.count());
+    await expect(strips.locator('.band-full').first()).toBeVisible();
+    await expect(strips.locator('.band-cancelled').first()).toBeVisible();
+    if (CAPTURE_SHOTS) {
+      await rows.first().scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `${SHOTS_DIR}/${testInfo.project.name}-timelines.png` });
+    }
+    await assertNoHorizontalOverflow(page, '/rooms');
+    for (const hour of ['9 AM', '5 PM']) {
+      const filter = page.getByRole('button', { name: hour, exact: true });
+      await filter.click();
+      await expect(filter).toHaveAttribute('aria-pressed', 'true');
+      const invalid = await strips.evaluateAll((elements, selected) => elements.filter(strip => {
+        const header = strip.previousElementSibling!.getBoundingClientRect();
+        const rect = strip.getBoundingClientRect();
+        const slots = [...strip.children];
+        const rings = slots.filter(slot => getComputedStyle(slot).boxShadow !== 'none');
+        return rect.top < header.bottom || rect.width !== header.width || rect.height !== 14 ||
+          slots.length !== 9 || slots.some(slot => slot.getBoundingClientRect().height !== 10) ||
+          rings.length !== 1 || !rings[0]!.getAttribute('title')?.startsWith(selected + ':');
+      }).map(strip => strip.getAttribute('aria-label')), hour);
+      expect(invalid, hour).toEqual([]);
+    }
+  });
+
+  test('mobile review opens at the day heading and course history follows the calendar', {
+    tag: '@mobile-review',
+  }, async ({ page }) => {
+    await page.clock.setFixedTime(new Date(2026, 11, 14, 12));
+    await installAuthenticatedMock(page);
+    await importValidBackupViaOnboarding(page);
+    const courses = page.getByRole('heading', { name: 'Courses', exact: true });
+    const backlog = page.getByRole('button', { name: 'Review', exact: true });
+    const today = page.getByRole('link', { name: 'Review today' });
+    await expect(today).toBeVisible();
+    await expect(backlog).toBeVisible();
+    for (const review of [today, backlog]) {
+      expect((await review.boundingBox())!.y).toBeLessThan((await courses.boundingBox())!.y);
+      await review.evaluate(el => el.scrollIntoView());
+      await review.click();
+      await expect(page).toHaveURL(/\/day\/2026-12-14$/);
+      await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+      await expect(courses).toHaveCount(0);
+      await page.goBack();
+      await expect(courses).toBeVisible();
+    }
+    await page.getByRole('link', { name: /EC-301/ }).first().click();
+    const slots = page.getByRole('heading', { name: 'Weekly slots' });
+    const calendar = page.getByRole('heading', { name: 'Monthly calendar' });
+    const history = page.getByRole('heading', { name: 'Attendance log' });
+    await expect(history).toBeVisible();
+    expect((await slots.boundingBox())!.y).toBeLessThan((await calendar.boundingBox())!.y);
+    expect((await calendar.boundingBox())!.y).toBeLessThan((await history.boundingBox())!.y);
+    await assertNoHorizontalOverflow(page, 'mobile course detail');
   });
 
   test('current time stays behind the class label and out of the mobile schedule', async ({ page, isMobile }) => {

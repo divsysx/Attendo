@@ -45,6 +45,24 @@ class AttendanceSyncApi(private val client: CommunityClient) {
 
     private val postgrest get() = client.client.postgrest
 
+    /** Check live parents independently of the revision cursor. Null means the read failed. */
+    suspend fun hasLiveAttendance(userId: String): Boolean? = try {
+        listOf(SyncTable.SEMESTERS, SyncTable.COURSES).any { table ->
+            val result = postgrest.from(SCHEMA, table.wireName).select(Columns.list("id")) {
+                filter {
+                    eq("user_id", userId)
+                    exact("deleted_at", null)
+                }
+                limit(1)
+            }
+            wireJson.decodeFromString<List<JsonObject>>(result.data).isNotEmpty()
+        }
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+
     /** The outcome of writing rows. */
     sealed interface PushResult {
         /**

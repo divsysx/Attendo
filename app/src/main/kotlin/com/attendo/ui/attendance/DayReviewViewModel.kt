@@ -105,12 +105,12 @@ class DayReviewViewModel(
         val active = courses.filter { semester == null || it.semesterId == null || it.isIn(semester) }
         val activeIds = active.mapTo(mutableSetOf()) { it.id }
         val ownSessions = sessions.filter { it.courseId in activeIds }
-        val recurringOverride = if (timetables != null) {
-            timetables.effectiveForSemester(loadedTimetable, semester).recurringSaturdaySections
+        val effectiveTimetable = if (timetables != null) {
+            timetables.effectiveForSemester(loadedTimetable, semester)
         } else {
             null
         }
-        val effectiveCalendar = appSettings.effectiveCalendar(recurringOverride)
+        val effectiveCalendar = appSettings.effectiveCalendar(effectiveTimetable)
         val effectiveTermEnd = AttendanceEngine.effectiveTermEnd(effectiveCalendar, semester)
         val plan = SessionGenerator.dayPlan(
             date = day,
@@ -160,11 +160,11 @@ class DayReviewViewModel(
     // ---- the whole day ------------------------------------------------------
 
     private suspend fun activeEffectiveCalendar(): AcademicCalendar {
-        val repo = timetables ?: return settings.current.effectiveCalendar
+        val repo = timetables ?: return settings.current.calendar
         val loaded = repo.ensureLoaded()
         val semester = semesters?.currentSemester()
-        val recurringOverride = repo.effectiveForSemester(loaded, semester).recurringSaturdaySections
-        return settings.current.effectiveCalendar(recurringOverride)
+        val effectiveTimetable = repo.effectiveForSemester(loaded, semester)
+        return settings.current.effectiveCalendar(effectiveTimetable)
     }
 
     /** Commits every pending row, drafts included, as fully attended. */

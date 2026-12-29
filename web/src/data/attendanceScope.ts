@@ -1,4 +1,4 @@
-import type { IsoDate } from '../core';
+import { AcademicCalendar, type IsoDate, type TimetableBundle } from '../core';
 import type {
   AttendoDb, CourseRecord, PatternRecord, SemesterRecord, SessionRecord, SettingsRecord,
 } from './db';
@@ -7,8 +7,8 @@ export const DEFAULT_SETTINGS: SettingsRecord = {
   id: 'singleton',
   overallTargetBp: 7500,
   defaultTargetBp: 7500,
-  termStart: '2026-01-05',
-  termEnd: '2026-05-15',
+  termStart: AcademicCalendar.DEFAULT_2026_27.termStart,
+  termEnd: AcademicCalendar.DEFAULT_2026_27.termEnd,
   holidays: [],
   workingSaturdays: [],
   section: null,
@@ -19,6 +19,13 @@ export const DEFAULT_SETTINGS: SettingsRecord = {
   clientUpdatedAt: null,
   activeSemesterId: null,
 };
+
+export function initialSettings(bundle: TimetableBundle | null): SettingsRecord {
+  const hint = bundle?.termHint;
+  return hint
+    ? { ...DEFAULT_SETTINGS, termStart: hint.startDate, termEnd: hint.endDate }
+    : DEFAULT_SETTINGS;
+}
 
 /** The same fallback as a portable backup. An archived term is never a fallback. */
 export function activeSemesterOf(terms: SemesterRecord[], preferred?: number | null) {

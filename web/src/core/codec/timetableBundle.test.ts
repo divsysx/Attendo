@@ -120,7 +120,7 @@ describe('TimetableBundleCodec', () => {
     expect(bundle.termHint?.type).toBe('ODD');
     expect(bundle.termHint?.startDate).toBe(AcademicCalendar.DEFAULT_2026_27.termStart);
     expect(bundle.termHint?.endDate).toBe(AcademicCalendar.DEFAULT_2026_27.termEnd);
-    expect(bundle.recurringSaturdaySections).toEqual(RecurringSaturdays.DEFAULT_SECTIONS);
+    expect(bundle.recurringSaturdaySections).toEqual(RecurringSaturdays.sectionsOf(bundle.bookings));
     expect(bundle.stemExceptions).toEqual(new Set(['ECA-A', 'ECA-B']));
     expect(bundle.bookings.length).toBeGreaterThan(0);
   });

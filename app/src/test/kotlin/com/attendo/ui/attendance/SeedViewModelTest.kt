@@ -195,6 +195,10 @@ class SeedViewModelTest {
               ]
             }
         """.trimIndent()
+        return writeSignedBundle(payload)
+    }
+
+    private fun writeSignedBundle(payload: String): TimetableRepository {
         val canonical = CanonicalJson.stringify(Json.parseToJsonElement(payload))
         val sig = Signature.getInstance("SHA256withECDSA")
         sig.initSign(keyPair.private)
@@ -218,6 +222,46 @@ class SeedViewModelTest {
             publicKeySpki = publicKeySpki,
             fetchRemote = { _, _ -> ConditionalTextResponse.NotModified },
         )
+    }
+
+    @Test
+    fun `fourth semester Saturday seeding follows the signed SNKT introduction without manual dates`() = runBlocking {
+        val cutover = LocalDate.parse("2026-01-17")
+        val start = LocalDate.parse("2026-01-05")
+        val end = LocalDate.parse("2026-05-15")
+        settings.setTermDates(start, end)
+        database.semesterDao().insert(Semester(year = 2026, type = SemesterType.EVEN,
+            startDate = start, endDate = end).toEntity())
+        val repository = writeSignedBundle("""
+            {
+              "sequence": 2, "revision": "even-r2", "publishedAt": "2026-01-16T00:00:00Z",
+              "termHint": {"year":2026, "type":"EVEN", "startDate":"$start", "endDate":"$end"},
+              "stemExceptions": [], "recurringSaturdaySections": [],
+              "migrations": [{"sequence":2, "effectiveFrom":"$cutover", "renames":{}, "introduced":["SNKT"]}],
+              "subjects": {"SNKT":"Sanskrit"}, "faculty": {},
+              "bookings": [{"day":"SAT", "startHour":9, "units":2, "room":"204",
+                "subject":"SNKT", "section":"2nd Yr ECE-A", "faculty":null, "kind":"L", "batch":null}]
+            }
+        """.trimIndent())
+        val vm = SeedViewModel(attendance = attendance, timetables = repository, settings = settings,
+            semesters = semesters, clock = { cutover.plusWeeks(1) })
+        val collector = CoroutineScope(Dispatchers.IO).launch { vm.state.collect {} }
+        try {
+            drainUntil { vm.state.value.loaded }
+            vm.setSection("2nd Yr ECE-A")
+            drainUntil { "SNKT" in vm.state.value.selected }
+            vm.apply()
+            drainUntil { vm.state.value.created != null }
+            assertEquals(cutover, attendance.patterns.first().single().effectiveFrom)
+            assertEquals(listOf(cutover, cutover.plusWeeks(1)), attendance.sessions.first().map { it.date }.sorted())
+            assertTrue(settings.current.calendar.workingSaturdays.isEmpty())
+            val calendar = settings.current.effectiveCalendar(repository.ensureLoaded())
+            assertFalse(attendance.dayPlan(cutover.minusWeeks(1), calendar).isTeachingDay)
+            assertTrue(attendance.dayPlan(cutover, calendar).isTeachingDay)
+            assertEquals(0, attendance.syncSessions(calendar, cutover.plusWeeks(1)))
+        } finally {
+            collector.cancel()
+        }
     }
 
     private fun drainUntil(timeoutMs: Long = 3_000L, predicate: () -> Boolean) {

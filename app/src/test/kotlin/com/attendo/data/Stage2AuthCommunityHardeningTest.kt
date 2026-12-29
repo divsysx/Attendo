@@ -17,6 +17,8 @@ import com.attendo.core.model.SemesterType
 import com.attendo.core.model.SessionKind
 import com.attendo.core.model.SessionStatus
 import com.attendo.data.account.AccountManager
+import com.attendo.data.account.AccountState
+import com.attendo.data.sync.AttendanceSyncEngine
 import com.attendo.data.community.AtidCodec
 import com.attendo.data.community.AtidFileStore
 import com.attendo.data.community.CommunityClient
@@ -36,6 +38,8 @@ import com.attendo.ui.rooms.RoomDetailViewModel
 import com.attendo.ui.rooms.RoomsViewModel
 import com.attendo.ui.settings.AccountMessage
 import com.attendo.ui.settings.AccountViewModel
+import com.attendo.ui.settings.AccountSyncResult
+import com.attendo.ui.settings.AccountTransitionPrompt
 import com.attendo.ui.settings.transferDecisionFailureLine
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.auth.user.Identity
@@ -45,6 +49,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -105,6 +110,96 @@ class Stage2AuthCommunityHardeningTest {
     }
 
     @Test
+    fun `empty phone prompts before restoring and cancellation leaves both copies alone`() =
+        checkRestoreAfterCancel(addLocalCourse = false)
+
+    @Test
+    fun `a local edit after cancel stays paused and survives the subsequent restore`() =
+        checkRestoreAfterCancel(addLocalCourse = true)
+
+    private fun checkRestoreAfterCancel(addLocalCourse: Boolean) = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        TestHttpServer().use { server ->
+            val client = CommunityClient(server.baseUrl, "test-anon-key", context)
+            try {
+                server.handle("/rest/v1/semesters", 200, """[{
+                    "user_id":"student","id":"term","year":2026,"kind":"ODD","archived":false,
+                    "start_date":"2026-07-28","end_date":"2026-12-15","revision":1,
+                    "client_updated_at":"2026-08-01T00:00:00Z","deleted_at":null
+                }]""")
+                server.handle("/rest/v1/courses", 200, """[{
+                    "user_id":"student","id":"course","semester_id":"term","code":"ALG",
+                    "name":"Algorithms","target_bp":7500,"color_argb":0,"archived":false,
+                    "client_updated_at":"2026-08-01T00:00:00Z","revision":2,"deleted_at":null
+                }]""")
+                for (table in listOf("patterns", "sessions", "accounts")) {
+                    server.handle("/rest/v1/$table", 200, "[]")
+                }
+                fun createEngine() = AttendanceSyncEngine(
+                    context, db, SettingsStore(context), client, MutableStateFlow(AccountState.Linked("student")),
+                    validateAccount = { AuthLifecycleState.VALID }, preserveRemovedAccountAttendance = {},
+                    scope = scope,
+                )
+                val engine = createEngine()
+                val vm = AccountViewModel(manager = null, syncEngine = engine)
+                engine.pullBeforeMigration()
+                val state = awaitState(vm.state) { it.transitionPrompt != null || it.syncResult != null }
+                assertEquals(AccountTransitionPrompt.RestoreFromCloud("student"), state.transitionPrompt)
+                vm.cancelRestore()
+                awaitState(vm.state) { it.transitionPrompt == null && it.syncResult == AccountSyncResult.Paused }
+                // Startup may add a clean timetable placeholder even after clearing all data.
+                db.semesterDao().insert(SemesterEntity(
+                    year = 2026, type = SemesterType.EVEN, archived = false,
+                    startDate = LocalDate.of(2026, 1, 1), endDate = LocalDate.of(2026, 5, 1),
+                ))
+                db.attendanceSyncDao().recordTombstone(AttendanceSyncTombstoneEntity(
+                    key = "courses:course", syncTable = "courses", cloudId = "course",
+                    payloadJson = "{}", deletedAt = Instant.parse("2026-09-01T00:00:00Z"),
+                ))
+                engine.pullBeforeMigration()
+                shadowOf(Looper.getMainLooper()).idle()
+                assertNull(vm.state.value.transitionPrompt)
+                assertTrue(db.courseDao().all().isEmpty())
+                assertEquals(1, db.attendanceSyncDao().pendingTombstones().size)
+                assertTrue(server.writes.isEmpty())
+                vm.syncNow()
+                awaitState(vm.state) { it.transitionPrompt is AccountTransitionPrompt.RestoreFromCloud }
+                server.handle("/rest/v1/sessions", 503, "{}")
+                vm.restoreFromCloud()
+                awaitState(vm.state) { it.syncResult == AccountSyncResult.Unreachable }
+                assertTrue("Interrupted downloads must not leave a partial restore", db.courseDao().all().isEmpty())
+                assertEquals(1, db.attendanceSyncDao().pendingTombstones().size)
+                server.handle("/rest/v1/sessions", 200, "[]")
+                if (addLocalCourse) {
+                    db.courseDao().insert(CourseEntity(
+                        name = "Local", code = "NEW", targetBasisPoints = 7500, colorArgb = 0,
+                        archived = false, dirty = true, clientUpdatedAt = 1000L,
+                    ))
+                    // A recreated engine must still honor the pause.
+                    createEngine().pullBeforeMigration()
+                    assertEquals(listOf("NEW"), db.courseDao().all().map { it.code })
+                    assertTrue("Background sync must still be paused", server.writes.isEmpty())
+                }
+                vm.syncNow()
+                awaitState(vm.state) { it.transitionPrompt is AccountTransitionPrompt.RestoreFromCloud }
+                vm.restoreFromCloud()
+                awaitState(vm.state) { it.syncResult == AccountSyncResult.Synced }
+                val expected = if (addLocalCourse) listOf("ALG", "NEW") else listOf("ALG")
+                assertEquals(expected, db.courseDao().all().map { it.code }.sorted())
+                assertNotNull(db.semesterDao().byCloudId("term"))
+                if (!addLocalCourse) assertEquals(1, db.semesterDao().all().size)
+                assertTrue(db.attendanceSyncDao().pendingTombstones().isEmpty())
+                assertTrue(server.writes.isEmpty())
+                assertEquals(com.attendo.data.sync.SyncPassResult.Completed, engine.syncNow())
+                assertTrue(server.writes.contains("/rest/v1/accounts"))
+            } finally {
+                scope.cancel()
+                client.client.close()
+            }
+        }
+    }
+
+    @Test
     fun `M3 RoomsViewModel and RoomDetailViewModel use Asia Kolkata instead of OS default timezone`() = runBlocking {
         val nowInstant = Instant.now()
         val istDate = nowInstant.atZone(CommunityRules.CAMPUS_ZONE).toLocalDate()
@@ -132,6 +227,47 @@ class Stage2AuthCommunityHardeningTest {
             true,
             detailState.today in validCampusDays,
         )
+    }
+
+    @Test
+    fun `Rooms and detail give one dated sentence after the term even when the end falls before a weekend`() = runBlocking {
+        val settings = SettingsStore(context)
+        settings.replaceAll(AppSettings(), notifyWrite = false)
+        val timetables = TimetableRepository(context)
+        timetables.ensureLoaded()
+        val clock = { LocalDate.of(2026, 11, 21).atTime(10, 0) }
+        val list = RoomsViewModel(timetables, settings, clock = clock)
+        val detail = RoomDetailViewModel("204", timetables, settings, clock = clock)
+        val expected = "Semester ended on 20 Nov 2026."
+        assertEquals(expected, awaitState(list.state) { it.loaded }.nonTeachingReason)
+        assertEquals(expected, awaitState(detail.state) { it.loaded }.nonTeachingReason)
+    }
+
+    @Test
+    fun `Rooms applies the shorter active semester to a picked day and room details during deferral`() = runBlocking {
+        val end = LocalDate.of(2026, 11, 18)
+        db.semesterDao().insert(SemesterEntity(
+            year = 2026, type = SemesterType.ODD, startDate = LocalDate.of(2026, 7, 28),
+            endDate = end, archived = false,
+        ))
+        val semesters = SemesterRepository(db)
+        val settings = SettingsStore(context)
+        settings.replaceAll(AppSettings(), notifyWrite = false)
+        val timetables = TimetableRepository(context)
+        timetables.ensureLoaded()
+        val list = RoomsViewModel(timetables, settings, semesters = semesters) { end.atTime(10, 0) }
+        assertFalse(awaitState(list.state) { it.loaded }.isNonTeachingDay)
+        list.setDay(DayOfWeek.THURSDAY)
+        val picked = awaitState(list.state) { it.queryDate == end.plusDays(1) }
+        assertEquals("Semester ended on 18 Nov 2026.", picked.nonTeachingReason)
+        assertTrue(picked.free.isEmpty() && picked.busy.isEmpty())
+        val detail = RoomDetailViewModel("204", timetables, settings, semesters = semesters) {
+            end.plusDays(1).atTime(10, 0)
+        }
+        val state = awaitState(detail.state) { it.loaded }
+        assertEquals("Semester ended on 18 Nov 2026.", state.nonTeachingReason)
+        assertNull(state.statusNow)
+        assertNull(state.nextSlot)
     }
 
     @Test
@@ -788,6 +924,7 @@ class Stage2AuthCommunityHardeningTest {
         private val pool = Executors.newCachedThreadPool()
         private val routes = ConcurrentHashMap<String, Pair<Int, String>>()
 
+        val writes = java.util.concurrent.ConcurrentLinkedQueue<String>()
         val baseUrl: String = "http://127.0.0.1:${socket.localPort}"
 
         init {
@@ -804,6 +941,7 @@ class Stage2AuthCommunityHardeningTest {
                             val requestLine = reader.readLine() ?: return@use
                             val rawTarget = requestLine.split(" ").getOrNull(1).orEmpty()
                             val path = rawTarget.substringBefore('?')
+                            if (!requestLine.startsWith("GET ")) writes.add(path)
                             var contentLength = 0
                             while (true) {
                                 val header = reader.readLine() ?: break

@@ -141,7 +141,7 @@ object SessionGenerator {
         if (!calendar.isWithinTerm(date) || (semester != null && (semester.archived || date !in semester))) {
             return DayPlan(date, emptyList(), emptyList(), isTeachingDay = false)
         }
-        val stored = existing.filter { it.date == date }
+        val stored = existing.filter { it.date == date && calendar.includesSession(it) }
         val drafts = draftsFor(patterns, stored, date, date, calendar, semester)
         return DayPlan(
             date = date,

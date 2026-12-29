@@ -12,6 +12,7 @@ import {
   Semester,
   SemesterRecordRenderer,
   SessionPattern,
+  TimetableMigration,
   formatIsoDate,
   type CommunityObservation,
   type CommunityPoll,
@@ -53,7 +54,7 @@ import {
   type TimetableStore,
 } from '../data';
 import {
-  activeSemesterOf, attendanceScope, DEFAULT_SETTINGS, pruneDrafts, readScope, scopeTables,
+  activeSemesterOf, attendanceScope, initialSettings, pruneDrafts, readScope, scopeTables,
 } from '../data/attendanceScope';
 import { downloadBinaryFile } from './components/Primitives';
 
@@ -64,6 +65,7 @@ export interface UndoToastState {
   readonly id: number;
   readonly message: string;
   readonly undo?: () => Promise<void> | void;
+  readonly dismissLabel?: string;
 }
 
 export interface OtaNoticeState {
@@ -104,6 +106,7 @@ export interface AppContextValue {
   readonly sessionModels: ClassSession[];
   readonly settings: SettingsRecord;
   readonly calendar: AcademicCalendar;
+  readonly saturdayIsRecurring: boolean;
   readonly window: AttendanceWindow;
   readonly effectiveTermEnd: IsoDate;
   readonly isPostTerm: boolean;
@@ -125,6 +128,9 @@ export interface AppContextValue {
   readonly cloudClearedPaused: boolean;
   readonly hasSafetySnapshot: boolean;
   readonly syncNow: () => Promise<void>;
+  readonly restorePromptOpen: boolean;
+  readonly cancelRestore: () => void;
+  readonly restoreFromCloud: () => Promise<void>;
   readonly deleteCloudAttendanceData: () => Promise<{ ok: boolean; reason?: string }>;
   readonly resumeSyncAfterCloudClear: () => Promise<void>;
   readonly clearAllLocalData: () => Promise<void>;
@@ -153,7 +159,7 @@ export interface AppContextValue {
   readonly showDetailedExplanations: boolean;
   readonly setShowDetailedExplanations: (value: boolean) => void;
   readonly undoToast: UndoToastState | null;
-  readonly showToast: (message: string, undo?: () => Promise<void> | void) => void;
+  readonly showToast: (message: string, undo?: () => Promise<void> | void, dismissLabel?: string) => void;
   readonly clearToast: () => void;
   readonly shortcutsOpen: boolean;
   readonly setShortcutsOpen: (open: boolean) => void;
@@ -344,8 +350,9 @@ export function AppProvider({
   const [semesters, setSemesters] = useState<SemesterRecord[]>([]);
   const [scope, setScope] = useState(() => attendanceScope([], [], []));
   const [activeSessions, setActiveSessions] = useState<SessionRecord[]>([]);
-  const [settings, setSettings] = useState<SettingsRecord>(DEFAULT_SETTINGS);
+  const [savedSettings, setSavedSettings] = useState<SettingsRecord>();
   const [timetable, setTimetable] = useState<TimetableBundle | null>(null);
+  const settings = useMemo(() => savedSettings ?? initialSettings(timetable), [savedSettings, timetable]);
 
   const [observations, setObservations] = useState<CommunityObservation[]>([]);
   const [polls, setPolls] = useState<CommunityPoll[]>([]);
@@ -357,6 +364,8 @@ export function AppProvider({
   const [syncStatus, setSyncStatus] = useState<SyncUiState>(() =>
     typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'idle',
   );
+  const promptedFor = useRef<string | null>(null);
+  const [restoreUserId, setRestoreUserId] = useState<string | null>(null);
   const [pendingChanges, setPendingChanges] = useState(0);
   const [lastSyncedAtMs, setLastSyncedAtMs] = useState<number | null>(null);
   const [cloudClearedPaused, setCloudClearedPaused] = useState(false);
@@ -377,7 +386,7 @@ export function AppProvider({
     return readLocalStorage('attendo.showDetailedExplanations') === 'true';
   });
   const [undoToast, setUndoToast] = useState<UndoToastState | null>(null);
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toastSequence = useRef(0);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   const nowDate = useMemo(() => nowOverride ?? new Date(), [nowOverride]);
@@ -424,25 +433,11 @@ export function AppProvider({
     writeLocalStorage('attendo.showDetailedExplanations', value ? 'true' : 'false');
   }, []);
 
-  const clearToast = useCallback(() => {
-    if (toastTimerRef.current) {
-      clearTimeout(toastTimerRef.current);
-      toastTimerRef.current = null;
-    }
-    setUndoToast(null);
-  }, []);
+  const clearToast = useCallback(() => setUndoToast(null), []);
 
   const showToast = useCallback(
-    (message: string, undo?: () => Promise<void> | void) => {
-      if (toastTimerRef.current) {
-        clearTimeout(toastTimerRef.current);
-      }
-      const id = Date.now();
-      setUndoToast({ id, message, undo });
-      toastTimerRef.current = setTimeout(() => {
-        setUndoToast((cur) => (cur?.id === id ? null : cur));
-        toastTimerRef.current = null;
-      }, 4000);
+    (message: string, undo?: () => Promise<void> | void, dismissLabel?: string) => {
+      setUndoToast({ id: ++toastSequence.current, message, undo, dismissLabel });
     },
     [],
   );
@@ -456,7 +451,7 @@ export function AppProvider({
       setSemesters([]);
       setScope(attendanceScope([], [], []));
       setActiveSessions([]);
-      setSettings(DEFAULT_SETTINGS);
+      setSavedSettings(undefined);
       setOutbox([]);
       setPendingChanges(0);
       setLastSyncedAtMs(null);
@@ -491,15 +486,26 @@ export function AppProvider({
       services.db.safetySnapshot.count(),
     ]));
     if (version !== reloadVersion.current) return;
-    const scope = attendanceScope(semRows, courseRows, patternRows, settingsRow ?? DEFAULT_SETTINGS);
+    const scope = attendanceScope(semRows, courseRows, patternRows,
+      settingsRow ?? initialSettings(services.timetableStore.getCurrent()));
     const activeSessions = sessionRows.filter(scope.includes);
     setSemesters(semRows);
     setScope(scope);
     setActiveSessions(activeSessions);
-    setSettings(settingsRow ?? DEFAULT_SETTINGS);
+    setSavedSettings(settingsRow);
     setOutbox(outboxRows);
     setLastSyncedAtMs(syncRow?.lastSyncedAtMs ?? null);
     setCloudClearedPaused(Boolean(syncRow?.cloudClearedPaused));
+    if (syncRow?.restorePending && syncRow.ownerUserId === currentAuth.userId) {
+      setSyncStatus('paused');
+      if (promptedFor.current !== currentAuth.userId) {
+        promptedFor.current = currentAuth.userId;
+        setRestoreUserId(currentAuth.userId);
+      }
+    } else {
+      promptedFor.current = null;
+      setRestoreUserId(null);
+    }
     setHasSafetySnapshot(safetyCount > 0);
 
     // Compare millisecond timestamps against lastSyncedAtMs (NOT Postgres revision cursor!)
@@ -512,7 +518,7 @@ export function AppProvider({
       tombstoneCount;
     setPendingChanges(syncRow?.cloudClearedPaused ? 0 : unsyncedCount);
     setLoadingData(false);
-  }, [services.authStore, services.db]);
+  }, [services.authStore, services.db, services.timetableStore]);
 
   const refreshCommunity = useCallback(async () => {
     if (!services.communityStore) return;
@@ -565,28 +571,39 @@ export function AppProvider({
     setMyPolls((prev) => prev.filter((p) => p.id !== id));
   }, []);
 
-  const syncNow = useCallback(async () => {
-    if (!services.syncEngine || !auth.userId) return;
+  const runSync = useCallback(async (action: 'manual' | 'online' | 'restore') => {
+    const { syncEngine, authStore } = services;
+    const current = authStore.getState();
+    if (!syncEngine || current.status !== 'authenticated' || !current.userId) return;
+    const uid = current.userId;
+    if (action === 'restore') {
+      setRestoreUserId(null);
+      if (uid !== restoreUserId) return;
+    }
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       setSyncStatus('offline');
       return;
     }
     setSyncStatus('syncing');
     try {
-      const res = await services.syncEngine.syncNow(auth.userId);
+      const res = action === 'restore'
+        ? await syncEngine.restoreFromCloud(uid)
+        : await syncEngine.syncNow(uid);
+      if (authStore.getState().userId !== uid) return;
       await reload();
-      if (res.ok) {
-        setSyncStatus('idle');
-      } else {
-        setSyncStatus('paused');
+      setSyncStatus(res.ok ? 'idle' : 'paused');
+      if (res.reason === 'restore_required') {
+        if (action === 'manual') setRestoreUserId(uid);
+      } else if (action === 'restore') {
+        showToast(res.ok ? 'Attendance restored. Sync resumed.' : 'Could not restore. Retry sync to try again.');
       }
     } catch {
       setSyncStatus('paused');
     }
-  }, [auth.userId, reload, services.syncEngine]);
+  }, [reload, restoreUserId, services, showToast]);
 
-  const syncNowRef = useRef(syncNow);
-  syncNowRef.current = syncNow;
+  const syncNowRef = useRef(runSync);
+  syncNowRef.current = runSync;
 
   const wakeSync = useCallback(() => {
     const uid = services.authStore.getState().userId;
@@ -670,6 +687,10 @@ export function AppProvider({
     let booting = true;
     const unsub = services.authStore.subscribe((next) => {
       setAuth(next);
+      if (next.status !== 'authenticated') {
+        promptedFor.current = null;
+        setRestoreUserId(null);
+      }
       if (!booting) void reload();
     });
     setAuth(services.authStore.getState());
@@ -707,8 +728,7 @@ export function AppProvider({
     })();
 
     const handleOnline = () => {
-      setSyncStatus('idle');
-      void syncNowRef.current();
+      void syncNowRef.current('online');
     };
     const handleOffline = () => {
       setSyncStatus('offline');
@@ -780,9 +800,27 @@ export function AppProvider({
     [scope],
   );
 
+  const effectiveTimetable = useMemo(
+    () => services.timetableStore.effectiveForSemester(activeSemesterModel),
+    [services.timetableStore, activeSemesterModel, timetable],
+  );
+  const calendar = useMemo(() => {
+    const start = activeSemester?.startDate ?? settings.termStart;
+    const end = activeSemester?.endDate ?? settings.termEnd;
+    const manual = new AcademicCalendar({
+      termStart: start,
+      termEnd: end,
+      holidays: new Set(settings.holidays),
+      workingSaturdays: new Set(settings.workingSaturdays),
+    });
+    return TimetableMigration.calendarForSection(manual, settings.section, effectiveTimetable);
+  }, [activeSemester, effectiveTimetable, settings.section, settings.termStart, settings.termEnd,
+    settings.holidays, settings.workingSaturdays]);
+  const saturdayIsRecurring = calendar.recurringSaturdayFrom !== null;
+
   const sessionModels = useMemo(
-    () => activeSessions.map((s) => services.repo.toClassSession(s)),
-    [activeSessions, services.repo],
+    () => activeSessions.filter(s => calendar.includesSession(s)).map(s => services.repo.toClassSession(s)),
+    [activeSessions, services.repo, calendar],
   );
 
   const backlogSessions = useMemo(
@@ -790,17 +828,6 @@ export function AppProvider({
       .sort((a, b) => a.date.localeCompare(b.date) || a.startHour - b.startHour),
     [sessionModels, nowParts],
   );
-
-  const calendar = useMemo(() => {
-    const start = activeSemester?.startDate ?? settings.termStart;
-    const end = activeSemester?.endDate ?? settings.termEnd;
-    return new AcademicCalendar({
-      termStart: start,
-      termEnd: end,
-      holidays: new Set(settings.holidays),
-      workingSaturdays: new Set(settings.workingSaturdays),
-    });
-  }, [activeSemester, settings.termStart, settings.termEnd, settings.holidays, settings.workingSaturdays]);
 
   const windowModel = useMemo(() => {
     const start = new AttendanceStart(settings.attendanceBasis, settings.joinedOn);
@@ -817,11 +844,6 @@ export function AppProvider({
   );
 
   const isPostTerm = today > effectiveTermEnd;
-
-  const effectiveTimetable = useMemo(
-    () => services.timetableStore.effectiveForSemester(activeSemesterModel),
-    [services.timetableStore, activeSemesterModel, timetable],
-  );
 
   // Post-term one-time CSV dialog state
   const postTermKey = activeSemester
@@ -877,7 +899,7 @@ export function AppProvider({
     async (patch: Partial<SettingsRecord>) => {
       const db = services.db;
       await db.transaction('rw', [...scopeTables(db), db.sessions, db.syncTombstones, db.syncState], async () => {
-        const existing = (await db.settings.get('singleton')) ?? DEFAULT_SETTINGS;
+        const existing = (await db.settings.get('singleton')) ?? initialSettings(services.timetableStore.getCurrent());
         const { semester } = await readScope(db);
         if (patch.activeSemesterId && patch.activeSemesterId !== semester?.id) return;
         const ts = await services.repo.nextWriteMillis();
@@ -1072,6 +1094,13 @@ export function AppProvider({
     [calendar, reload, services.repo, today, wakeSync],
   );
 
+  // Also catch up after a same-term OTA or a restore, without opening each Saturday.
+  useEffect(() => {
+    if (loadingData || auth.status !== 'authenticated' || !saturdayIsRecurring) return;
+    const ids = new Set(patternModels.filter(p => p.dayOfWeek === 'SATURDAY').map(p => p.courseId));
+    if (ids.size) void materializeSessionsUpTo(today, calendar, ids);
+  }, [auth.status, loadingData, saturdayIsRecurring, patternModels, materializeSessionsUpTo, today, calendar]);
+
   const cancelOutboxItem = useCallback(
     async (id: string) => {
       await services.db.communityOutbox.delete(id);
@@ -1129,6 +1158,10 @@ export function AppProvider({
         lastAccountRemoteAt: null,
         cloudClearedPaused: false,
       });
+    }
+    if (services.authStore.getState().status === 'authenticated') {
+      services.syncEngine?.resume();
+      setSyncStatus('paused');
     }
     await reload();
     showToast('All local Attendo data cleared');
@@ -1226,6 +1259,7 @@ export function AppProvider({
     sessionModels,
     settings,
     calendar,
+    saturdayIsRecurring,
     window: windowModel,
     effectiveTermEnd,
     isPostTerm,
@@ -1243,7 +1277,10 @@ export function AppProvider({
     lastSyncedAtMs,
     cloudClearedPaused,
     hasSafetySnapshot,
-    syncNow,
+    syncNow: () => runSync('manual'),
+    restorePromptOpen: auth.status === 'authenticated' && restoreUserId === auth.userId,
+    cancelRestore: () => setRestoreUserId(null),
+    restoreFromCloud: () => runSync('restore'),
     deleteCloudAttendanceData,
     resumeSyncAfterCloudClear,
     clearAllLocalData,

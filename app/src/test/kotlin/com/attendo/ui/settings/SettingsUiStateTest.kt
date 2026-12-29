@@ -190,6 +190,7 @@ class SettingsUiStateTest {
     fun `a section taught on Saturday every week is not offered the setting`() {
         val state = SettingsUiState(
             settings = AppSettings(calendar = TERM, section = "1st Yr CSE-B"),
+            recurringSaturdaySections = setOf("1st Yr CSE-B"),
         )
 
         assertTrue(state.saturdayIsRecurring)

@@ -176,9 +176,9 @@ describe('AcademicCalendar & RecurringSaturdays', () => {
     expect(expanded.isWorkingDay('2026-08-08')).toBe(true);
   });
 
-  it('honors RecurringSaturdays defaults and explicit overrides including empty set', () => {
-    expect(RecurringSaturdays.appliesTo('1st Yr CSE-A')).toBe(true);
-    expect(RecurringSaturdays.appliesTo('4th Yr EE')).toBe(true);
+  it('does not infer Saturday classes from section names without matching bookings', () => {
+    expect(RecurringSaturdays.appliesTo('1st Yr CSE-A')).toBe(false);
+    expect(RecurringSaturdays.appliesTo('4th Yr EE')).toBe(false);
     expect(RecurringSaturdays.appliesTo('2nd Yr CSE-A')).toBe(false);
     expect(RecurringSaturdays.appliesTo('2nd Yr CSE-A', new Set(['2nd Yr CSE-A']))).toBe(true);
     expect(RecurringSaturdays.appliesTo('1st Yr CSE-A', new Set())).toBe(false);

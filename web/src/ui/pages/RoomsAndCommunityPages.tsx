@@ -19,9 +19,11 @@ import {
   TimeGrid,
   createSlotQuery,
   dayOfWeekOf,
+  nextOrSameDayOfWeek,
   type CommunityObservation,
   type CommunityPoll,
   type DayOfWeek,
+  type RoomStatus,
 } from '../../core';
 import { communityErrorMessage } from '../../data';
 import { useApp } from '../AppContext';
@@ -37,6 +39,17 @@ const DAY_CODES: ReadonlyArray<{ code: string; dow: DayOfWeek; label: string }> 
 ];
 
 const HOURS = [9, 10, 11, 12, 13, 14, 15, 16, 17] as const;
+
+function roomStatusLabel(status: RoomStatus): string {
+  if (status.isFree) {
+    return status.freeUntilHour === TimeGrid.LAST_END_HOUR
+      ? 'Free for the rest of the day'
+      : `Free until ${TimeGrid.hourLabel(status.freeUntilHour!)}`;
+  }
+  return status.busyUntilHour === TimeGrid.LAST_END_HOUR
+    ? 'In use all day'
+    : `In use · Free at ${TimeGrid.hourLabel(status.busyUntilHour!)}`;
+}
 
 function reportKindLabel(kind: string): string {
   switch (kind) {
@@ -267,6 +280,8 @@ export function RoomsPage() {
     today,
     nowDate,
     calendar,
+    effectiveTermEnd,
+    loadingData,
     effectiveTimetable,
     observations,
     polls,
@@ -328,7 +343,8 @@ export function RoomsPage() {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return all;
     return all.filter(
-      (s) => s.room.toLowerCase().includes(q) || s.summary.toLowerCase().includes(q),
+      (s) => s.room.toLowerCase().includes(q) || s.summary.toLowerCase().includes(q) ||
+        roomStatusLabel(s).toLowerCase().includes(q),
     );
   }, [effectiveTimetable, selectedDay, selectedHour, searchQuery]);
 
@@ -380,6 +396,33 @@ export function RoomsPage() {
   const anchoredNow = services.communityStore?.anchoredServerNowMs() ?? null;
   const isAtNow = selectedDay === defaultDow && selectedHour === nowHour;
 
+  // A picked weekday means its next occurrence, including today. A deferred
+  // rollover can leave the old semester without a matching timetable bundle.
+  const queryDate = searchParams.has('day') ? nextOrSameDayOfWeek(today, selectedDay) : today;
+  if (loadingData) return <p role="status">Loading…</p>;
+  if (today > effectiveTermEnd || queryDate > effectiveTermEnd) {
+    const end = new Date(effectiveTermEnd).toLocaleDateString('en-GB', {
+      day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC',
+    });
+    return (
+      <div className="space-y-4">
+        <h1 className="text-xl font-semibold tracking-tight text-[var(--ink-primary)]">Rooms</h1>
+        <GroupedSurface className="p-4 text-sm text-[var(--ink-muted)]">
+          <p>Semester ended on {end}.</p>
+          {today <= effectiveTermEnd && (
+            <button
+              type="button"
+              onClick={() => setSearchParams({}, { replace: true })}
+              className="mt-2 inline-flex min-h-11 items-center gap-2 font-medium text-[var(--ink-primary)]"
+            >
+              <RotateCcw className="h-4 w-4" aria-hidden="true" /> Back to now
+            </button>
+          )}
+        </GroupedSurface>
+      </div>
+    );
+  }
+
   function renderRoomRow(st: (typeof statuses)[number]) {
     const occ = occupiedByRoom.get(st.room) ?? new Set<number>();
     const selected = st.room === activeRoom;
@@ -399,40 +442,36 @@ export function RoomsPage() {
             selected ? 'bg-[var(--accent-tint)]/60' : ''
           }`}
         >
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-sm font-semibold text-[var(--ink-primary)]">{st.room}</span>
+          <div className="flex items-center justify-between gap-2">
+            <span className="min-w-0 text-sm font-semibold [overflow-wrap:anywhere] text-[var(--ink-primary)]">{st.room}</span>
             <span
-              className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
+              className={`shrink-0 rounded-md px-2 py-0.5 text-xs font-medium whitespace-nowrap tabular-nums ${
                 st.isFree ? 'band-full' : 'band-cancelled'
               }`}
             >
-              {st.isFree ? 'Free' : 'In use'}
+              {roomStatusLabel(st)}
             </span>
           </div>
 
-          {/* 9-hour (9–18) rounded capsule strip (hidden on non-teaching days) */}
-          {!isNonTeachingDay && (
-            <div
-              aria-label={`9 AM to 6 PM availability for ${st.room}`}
-              className="mt-2 grid grid-cols-9 gap-1"
-            >
-              {HOURS.map((h) => {
-                const booked = occ.has(h);
-                const isCurrentHour = h === selectedHour;
-                return (
-                  <span
-                    key={h}
-                    title={`${TimeGrid.hourLabel(h)}: ${booked ? 'Booked' : 'Free'}`}
-                    className={`room-hour h-2.5 rounded-full ${booked ? 'band-cancelled' : 'band-full'} ${
-                      isCurrentHour
-                        ? 'ring-2 ring-[var(--ink-primary)] ring-offset-1 ring-offset-[var(--bg-surface)]'
-                        : ''
-                    }`}
-                  />
-                );
-              })}
-            </div>
-          )}
+          {/* Like the badge, the strip describes the selected weekday's regular timetable. */}
+          <div
+            role="img"
+            aria-label={`9 AM to 6 PM availability for ${st.room}`}
+            className="mt-1.5 grid h-3.5 w-full grid-cols-9 items-center gap-1 px-px"
+          >
+            {HOURS.map((h) => {
+              const booked = occ.has(h);
+              return (
+                <span
+                  key={h}
+                  title={`${TimeGrid.hourLabel(h)}: ${booked ? 'Booked' : 'Free'}`}
+                  className={`room-hour ${booked ? 'band-cancelled' : 'band-full'} ${
+                    h === selectedHour ? 'room-hour-selected' : ''
+                  }`}
+                />
+              );
+            })}
+          </div>
         </button>
       </li>
     );
@@ -490,13 +529,13 @@ export function RoomsPage() {
       {legendOpen && (
         <div className="flex flex-wrap items-center gap-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs text-[var(--ink-muted)]">
           <span className="inline-flex items-center gap-1.5">
-            <span className="room-hour band-full inline-block h-2.5 w-5 rounded-full" /> Free
+            <span className="room-hour band-full w-[18px]" /> Free
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="room-hour band-cancelled inline-block h-2.5 w-5 rounded-full" /> Booked
+            <span className="room-hour band-cancelled w-[18px]" /> Booked
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-2.5 w-5 rounded-full border-2 border-[var(--ink-primary)]" />{' '}
+            <span className="inline-block h-2.5 w-[18px] rounded-[4px] border-[1.5px] border-[var(--accent-primary)]" />
             Selected hour
           </span>
         </div>
@@ -615,7 +654,7 @@ export function RoomsPage() {
           >
             <div className="space-y-3 p-4">
               {activeRoomStatus && (
-                <p className="text-xs text-[var(--ink-muted)]">{activeRoomStatus.summary}</p>
+                <p className="text-xs text-[var(--ink-muted)]">{roomStatusLabel(activeRoomStatus)}</p>
               )}
 
               {outbox.length > 0 && (

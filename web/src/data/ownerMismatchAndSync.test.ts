@@ -2,28 +2,8 @@ import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAttendoDb, type AttendoDb } from './db';
 import { createAuthStore, type AuthSupabaseLike } from './authStore';
-import { createSyncEngine, type AttendanceSyncTransport } from './syncEngine';
-
-function makeNoopTransport(
-  overrides: Partial<AttendanceSyncTransport> = {},
-): AttendanceSyncTransport {
-  return {
-    pullSemesters: vi.fn(async () => []),
-    pullCourses: vi.fn(async () => []),
-    pullPatterns: vi.fn(async () => []),
-    pullSessions: vi.fn(async () => []),
-    pullAccount: vi.fn(async () => null),
-    upsertSemesters: vi.fn(async () => []),
-    upsertCourses: vi.fn(async () => []),
-    upsertPatterns: vi.fn(async () => []),
-    upsertSessions: vi.fn(async () => []),
-    upsertAccount: vi.fn(async (row) => ({
-      client_updated_at: row.client_updated_at,
-      revision: 1,
-    })),
-    ...overrides,
-  };
-}
+import { createSyncEngine } from './syncEngine';
+import { makeNoopTransport } from './testSyncTransport';
 
 describe('Owner-mismatch guard, deleted-UUID safety & tombstone push', () => {
   const dbs: AttendoDb[] = [];

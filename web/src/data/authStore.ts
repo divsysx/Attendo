@@ -1,13 +1,10 @@
 import { wipePrivateTables, type AttendoDb } from './db';
 
-/**
- * Minimal user shape read from Supabase Auth.
- * Intentionally ignores email, avatar, username, and user_metadata — zero GitHub metadata
- * is ever persisted or exposed (only opaque `id` and `is_anonymous` guard).
- */
+/** Only the Account screen uses a handle from the active session. */
 export interface AuthUserLike {
   readonly id: string;
   readonly is_anonymous?: boolean;
+  readonly user_metadata?: Readonly<Record<string, unknown>> | null;
 }
 
 export interface AuthErrorLike {
@@ -69,6 +66,7 @@ export interface AuthStoreOptions {
 
 export interface AuthStore {
   getState(): AuthState;
+  getGithubUsername(): string | null;
   subscribe(listener: (state: AuthState) => void): () => void;
   bootstrap(): Promise<AuthState>;
   signInWithGitHub(): Promise<{ ok: boolean; error?: string }>;
@@ -76,6 +74,18 @@ export interface AuthStore {
   resolveOwnerMismatchStartFresh(): Promise<AuthState>;
   signOut(): Promise<void>;
   dispose(): void;
+}
+
+function githubUsername(user: AuthUserLike): string | null {
+  for (const key of ['user_name', 'preferred_username']) {
+    const value = user.user_metadata?.[key];
+    if (typeof value !== 'string') continue;
+    const login = value.trim();
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,38}$/.test(login)) continue;
+    if (/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(login)) continue;
+    if (login.toLowerCase() !== user.id.toLowerCase()) return login;
+  }
+  return null;
 }
 
 function isUserNotFoundError(err: AuthErrorLike | null): boolean {
@@ -125,7 +135,7 @@ async function markOwnerTerminated(db: AttendoDb, goneUserId: string | null): Pr
  * Mandatory GitHub PKCE auth store for Attendo Web.
  *
  * - Never calls `signInAnonymously()` and refuses anonymous JWTs (`0022` `is_linked_account`).
- * - Exposes only opaque `userId` (never GitHub name, email, avatar, or token).
+ * - Keeps the Account screen's display handle separate from ownership and sync state.
  * - Handles `user_not_found` by marking `ownerTerminated = true`, draining sync, and setting
  *   `account_gone` BEFORE `supabase.auth.signOut()` so `SIGNED_OUT` cannot clobber it.
  * - Enforces strict `ownerUserId` verification on every login/restore: if IndexedDB holds
@@ -142,19 +152,23 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
   // Invalidate pending network and IndexedDB reads when the session ends.
   let sessionGeneration = 0;
   let state: AuthState = { status: 'loading', userId: null };
+  let accountHandle: string | null = null;
   const listeners = new Set<(next: AuthState) => void>();
   const inflightCallbacks = new Map<string, Promise<AuthCallbackResult>>();
   let activeCallbackPromise: Promise<AuthCallbackResult> | null = null;
   let lastSettledCallback: { result: AuthCallbackResult; settledAt: number } | null = null;
 
-  function setState(next: AuthState): void {
+  function setState(next: AuthState, handle: string | null = null): void {
+    accountHandle = handle;
     state = next;
     for (const listener of listeners) {
       listener(state);
     }
   }
 
-  async function admitAuthenticatedUser(userId: string, generation = sessionGeneration): Promise<AuthState> {
+  async function admitAuthenticatedUser(
+    userId: string, handle: string | null, generation = sessionGeneration,
+  ): Promise<AuthState> {
     const syncState = await db.syncState.get('singleton');
     const localHasData = await hasLocalAttendanceData(db);
     if (generation !== sessionGeneration) return state;
@@ -171,7 +185,7 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
         userId,
         previousOwnerId: syncState?.ownerUserId ?? null,
       };
-      setState(mismatch);
+      setState(mismatch, handle);
       return mismatch;
     }
 
@@ -182,7 +196,7 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
 
     if (generation !== sessionGeneration) return state;
     const authed: AuthState = { status: 'authenticated', userId };
-    setState(authed);
+    setState(authed, handle);
     options.onSignedIn?.(userId);
     return authed;
   }
@@ -214,7 +228,8 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
       return signedOut;
     }
 
-    return admitAuthenticatedUser(data.user.id, generation);
+    const handle = data.user.id === user.id ? githubUsername(user) : null;
+    return admitAuthenticatedUser(data.user.id, handle, generation);
   }
 
   const {
@@ -233,6 +248,10 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
       }
       return;
     }
+    if (event === 'USER_UPDATED' && session.user.id === state.userId && !session.user.is_anonymous) {
+      setState({ ...state }, githubUsername(session.user));
+      return;
+    }
     if (event === 'TOKEN_REFRESHED' || event === 'SIGNED_IN') {
       if (activeCallbackPromise) return;
       sessionGeneration++;
@@ -243,6 +262,10 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
   return {
     getState(): AuthState {
       return state;
+    },
+
+    getGithubUsername() {
+      return state.status === 'authenticated' ? accountHandle : null;
     },
 
     subscribe(listener: (next: AuthState) => void): () => void {
@@ -321,7 +344,8 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
         }
         const { data: existing } = await supabase.auth.getSession();
         if (existing.session?.user && existing.session.user.is_anonymous !== true) {
-          const admitted = await admitAuthenticatedUser(existing.session.user.id);
+          const user = existing.session.user;
+          const admitted = await admitAuthenticatedUser(user.id, githubUsername(user));
           if (admitted.userId) {
             return { ok: true, userId: admitted.userId };
           }
@@ -367,7 +391,7 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
         }
 
         const userId = data.session.user.id;
-        await admitAuthenticatedUser(userId, generation);
+        await admitAuthenticatedUser(userId, githubUsername(data.session.user), generation);
         if (generation !== sessionGeneration) return { ok: false, reason: 'signed_out' };
         const result: AuthCallbackResult = { ok: true, userId };
         lastSettledCallback = { result, settledAt: Date.now() };
@@ -410,7 +434,7 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
         cloudClearedPaused: false,
       });
       const authed: AuthState = { status: 'authenticated', userId: targetUserId };
-      setState(authed);
+      setState(authed, state.userId === targetUserId ? accountHandle : null);
       options.onSignedIn?.(targetUserId);
       return authed;
     },
@@ -431,6 +455,7 @@ export function createAuthStore(options: AuthStoreOptions): AuthStore {
     },
 
     dispose(): void {
+      accountHandle = null;
       sessionGeneration++;
       subscription.unsubscribe();
       listeners.clear();

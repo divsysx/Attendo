@@ -13,18 +13,22 @@ import com.attendo.core.engine.currentSlot
 import com.attendo.core.engine.isNonTeachingDay
 import com.attendo.core.engine.queriedDate
 import com.attendo.core.model.RoomBooking
+import com.attendo.core.model.Semester
 import com.attendo.core.model.TimeGrid
+import com.attendo.data.SemesterRepository
 import com.attendo.data.SettingsStore
 import com.attendo.data.Timetable
 import com.attendo.data.TimetableRepository
 import com.attendo.ui.container
 import com.attendo.ui.notTeachingReason
+import com.attendo.ui.roomEndNotice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -66,6 +70,7 @@ data class RoomsUiState(
      * grid's "no bookings today" must never read as "every room free".
      */
     val isNonTeachingDay: Boolean = false,
+    val semesterEnded: Boolean = false,
     /** Why the queried day is not a teaching day, when [isNonTeachingDay] holds; empty otherwise. */
     val nonTeachingReason: String = "",
     /** The calendar date the current query is about — drives the empty state's copy. */
@@ -91,6 +96,8 @@ data class RoomsUiState(
  * no re-sort.
  */
 private data class Availability(
+    val semester: Semester?,
+    val timetable: Timetable,
     val hasTimetable: Boolean,
     val days: List<DayOfWeek>,
     val query: SlotQuery,
@@ -122,6 +129,7 @@ private data class Availability(
 class RoomsViewModel(
     private val timetables: TimetableRepository,
     private val settings: SettingsStore,
+    semesters: SemesterRepository? = null,
     private val clock: () -> LocalDateTime = { LocalDateTime.now(java.time.ZoneId.of("Asia/Kolkata")) },
 ) : ViewModel() {
 
@@ -142,8 +150,9 @@ class RoomsViewModel(
      * it, and reshuffle the list under the text field mid-word.
      */
     private val availability: Flow<Availability?> =
-        combine(timetables.timetable, picked) { loadedTimetable, chosen ->
-            if (!loadedTimetable.isLoaded) return@combine null
+        combine(timetables.timetable, picked, semesters?.current ?: flowOf(null)) { loaded, chosen, semester ->
+            if (!loaded.isLoaded) return@combine null
+            val loadedTimetable = timetables.effectiveForSemester(loaded, semester)
             val bookings = loadedTimetable.bookings
 
             val days = RoomAvailability.weekdaysFor(bookings)
@@ -160,6 +169,8 @@ class RoomsViewModel(
             val statuses = RoomAvailability.statusesAt(bookings, query, allRooms)
 
             Availability(
+                semester = semester,
+                timetable = loadedTimetable,
                 hasTimetable = bookings.isNotEmpty(),
                 days = days,
                 query = query,
@@ -186,9 +197,15 @@ class RoomsViewModel(
             // turn "no classes today" into "every room free" (the weekly grid has no
             // bookings on a non-teaching day, and absence of bookings read as freedom).
             val now = clock()
-            val calendar = appSettings.effectiveCalendar(timetables.timetable.value.recurringSaturdaySections)
-            val nonTeaching = isNonTeachingDay(now, calendar, slot.query, slot.isRightNow)
+            val calendar = appSettings.effectiveCalendar(slot.timetable)
             val queried = queriedDate(now, slot.query, slot.isRightNow)
+            calendar.roomEndNotice(queried, slot.semester)?.let { notice ->
+                return@combine RoomsUiState(
+                    loaded = true, semesterEnded = true, isNonTeachingDay = true,
+                    nonTeachingReason = notice, isRightNow = slot.isRightNow, queryDate = queried,
+                )
+            }
+            val nonTeaching = isNonTeachingDay(now, calendar, slot.query, slot.isRightNow)
             RoomsUiState(
                 loaded = true,
                 hasTimetable = slot.hasTimetable,
@@ -244,7 +261,7 @@ class RoomsViewModel(
         private const val STOP_TIMEOUT_MS = 5_000L
 
         val Factory: ViewModelProvider.Factory = viewModelFactory {
-            initializer { RoomsViewModel(container.timetable, container.settings) }
+            initializer { RoomsViewModel(container.timetable, container.settings, container.semesters) }
         }
     }
 }

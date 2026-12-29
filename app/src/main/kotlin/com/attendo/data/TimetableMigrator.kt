@@ -174,9 +174,11 @@ class TimetableMigrator(
             MigrationPlan(effectiveFrom = effectiveFrom)
         }
 
-        if (!plan.isEmpty) {
-            attendance.applyTimetableMigration(plan)
-            val effectiveCalendar = settings.current.effectiveCalendar(timetable.recurringSaturdaySections)
+        if (!plan.isEmpty) attendance.applyTimetableMigration(plan)
+        // The timetable may enable an already tracked Saturday pattern without
+        // changing its slot identity. Catch it up even with an empty migration plan.
+        if (!plan.isEmpty || section in timetable.recurringSaturdaySections) {
+            val effectiveCalendar = settings.current.effectiveCalendar(timetable)
             attendance.syncSessions(effectiveCalendar, clock())
         }
 

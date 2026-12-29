@@ -758,6 +758,31 @@ class Stage1SyncIntegrityTest {
     }
 
     @Test
+    fun `a linked GitHub handle stays out of attendance pushes and exports`() = runBlocking {
+        seedSyncedSlot()
+        val linked = AccountState.Linked(USER_A, githubUsername = "private-octocat")
+        val engine = AttendanceSyncEngine(
+            context, db, settings, null, MutableStateFlow(linked),
+            validateAccount = { com.attendo.core.auth.AuthLifecycleState.VALID },
+            preserveRemovedAccountAttendance = {}, scope = this, now = { nowInstant },
+        )
+        val payloads = mutableListOf<String>()
+        engine.push(linked.uid, nowInstant, { _, rows ->
+            payloads.addAll(rows.map { it.toString() })
+            AttendanceSyncApi.PushResult.Ok()
+        }, { account ->
+            assertEquals(USER_A, account.getValue("user_id").jsonPrimitive.content)
+            payloads.add(account.toString())
+            AttendanceSyncApi.PushResult.Ok()
+        })
+        assertEquals(5, payloads.size) // One row per attendance table, including accounts.
+        val repo = BackupRepository(db, settings, AppVersion("1", 1L), safety)
+        payloads.add(repo.exportBackup())
+        payloads.add(repo.exportAttendanceCsv())
+        assertTrue(payloads.none { "private-octocat" in it })
+    }
+
+    @Test
     fun `restoring the same backup retains cloud identities and queues no destructive deletes`() = runBlocking {
         seedSyncedSlot()
         val repo = BackupRepository(db, settings, AppVersion("1", 1L), safety)

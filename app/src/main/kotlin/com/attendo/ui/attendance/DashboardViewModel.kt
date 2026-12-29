@@ -17,7 +17,6 @@ import com.attendo.core.model.AttendanceBasis
 import com.attendo.core.model.AttendanceWindow
 import com.attendo.core.model.CancellationReason
 import com.attendo.core.model.Course
-import com.attendo.core.model.RecurringSaturdays
 import com.attendo.core.model.Semester
 import com.attendo.core.update.UpdateManifest
 import com.attendo.data.AppSettings
@@ -170,7 +169,6 @@ class DashboardViewModel(
         } else {
             loadedTimetable
         }
-        val recurringOverride = effectiveTimetable.recurringSaturdaySections
         // Orphans — courses with no semester — are counted with the live one. They are the
         // hand-added course and the pre-semesters install, and they belong to no term, so
         // leaving them out would make a student's own courses silently vanish from their
@@ -178,10 +176,9 @@ class DashboardViewModel(
         val active = courses.filter { semester == null || it.semesterId == null || it.isIn(semester) }
         val activeIds = active.mapTo(mutableSetOf()) { it.id }
         val activePatterns = patterns.filter { it.courseId in activeIds }
-        val ownSessions = sessions.filter { it.courseId in activeIds }
+        val effectiveCalendar = appSettings.effectiveCalendar(effectiveTimetable)
+        val ownSessions = sessions.filter { it.courseId in activeIds && effectiveCalendar.includesSession(it) }
         val window = appSettings.attendanceStart.windowIn(semester)
-        val effectiveCalendar = appSettings.effectiveCalendar(recurringOverride)
-        val recurringSaturdays = RecurringSaturdays.appliesTo(appSettings.section, recurringOverride)
         val termEnd = AttendanceEngine.effectiveTermEnd(effectiveCalendar, semester)
         val termEnded = today.isAfter(termEnd)
 
@@ -203,7 +200,6 @@ class DashboardViewModel(
             calendar = effectiveCalendar,
             semester = semester,
             window = window,
-            recurringSaturdays = recurringSaturdays,
         )
         val overallTermAdvice = AttendanceEngine.adviseForTerm(
             advice = overall.target,
@@ -221,7 +217,6 @@ class DashboardViewModel(
                 calendar = effectiveCalendar,
                 semester = semester,
                 window = window,
-                recurringSaturdays = recurringSaturdays,
             )
             courseStats.course.id to AttendanceEngine.adviseForTerm(
                 advice = courseStats.target,
@@ -282,26 +277,26 @@ class DashboardViewModel(
         // the moment the app is opened, however many days have been missed.
         viewModelScope.launch(Dispatchers.IO) {
             val repo = timetables
-            val recurringOverride = if (repo != null) {
+            val effectiveTimetable = if (repo != null) {
                 val loaded = repo.ensureLoaded()
                 val activeSemester = semesters.currentSemester()
-                repo.effectiveForSemester(loaded, activeSemester).recurringSaturdaySections
+                repo.effectiveForSemester(loaded, activeSemester)
             } else {
                 null
             }
             attendance.syncSessions(
-                settings.current.effectiveCalendar(recurringOverride),
+                settings.current.effectiveCalendar(effectiveTimetable),
                 clock().toLocalDate(),
             )
         }
     }
 
     private suspend fun activeEffectiveCalendar(): AcademicCalendar {
-        val repo = timetables ?: return settings.current.effectiveCalendar
+        val repo = timetables ?: return settings.current.calendar
         val loaded = repo.ensureLoaded()
         val activeSemester = state.value.semester ?: semesters.currentSemester()
-        val recurringOverride = repo.effectiveForSemester(loaded, activeSemester).recurringSaturdaySections
-        return settings.current.effectiveCalendar(recurringOverride)
+        val effectiveTimetable = repo.effectiveForSemester(loaded, activeSemester)
+        return settings.current.effectiveCalendar(effectiveTimetable)
     }
 
     /** The one-tap path: everything today, marked fully attended. */

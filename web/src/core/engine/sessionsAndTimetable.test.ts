@@ -9,6 +9,7 @@ import {
   UnitMask,
 } from '../model';
 import {
+  AttendanceEngine,
   Glossary,
   RoomAvailability,
   SectionSeeder,
@@ -20,6 +21,33 @@ import {
 } from './index';
 
 describe('SessionGenerator & SessionOps', () => {
+  it('uses the first relevant Saturday cutover for day planning, projections and calendar marks', () => {
+    const section = '2nd Yr ECE-A';
+    const base = new AcademicCalendar({ termStart: '2026-01-05', termEnd: '2026-01-31', holidays: ['2026-01-24'] });
+    const booking = new RoomBooking({ dayOfWeek: 'SATURDAY', startHour: 9, units: 2, section, room: null, subject: 'SNKT' });
+    const timetable = {
+      subjects: Glossary.EMPTY, stemExceptions: new Set<string>(), bookings: [booking],
+      migrations: [{ sequence: 2, effectiveFrom: '2026-01-17', introduced: new Set(['SNKT']), renames: {} }],
+    };
+    const cal = TimetableMigration.calendarForSection(base, section, timetable);
+    const patterns = [new SessionPattern({ id: 1, courseId: 1, dayOfWeek: 'SATURDAY', startHour: 9, units: 2, effectiveFrom: base.termStart })];
+    expect(SessionGenerator.dayPlan('2026-01-10', patterns, [], cal).isTeachingDay).toBe(false);
+    expect(SessionGenerator.dayPlan('2026-01-17', patterns, [], cal).isTeachingDay).toBe(true);
+    const rows = SessionGenerator.draftsFor(patterns, [], cal.termStart, cal.termEnd, cal).map(d => d.toSession());
+    expect(rows.map(r => r.date)).toEqual(['2026-01-17', '2026-01-31']);
+    expect(AttendanceEngine.remainingScheduledUnits({ patterns, sessions: [], today: base.termStart, calendar: cal })).toBe(4);
+    expect(AttendanceEngine.remainingScheduledUnits({ patterns, sessions: [], today: base.termStart, calendar: cal, recurringSaturdays: true })).toBe(4);
+    const stale = rows[0]!.copy({ date: '2026-01-10' });
+    expect(SessionGenerator.dayPlan(stale.date, patterns, [stale], cal).hasAnything).toBe(false);
+    expect(AttendanceEngine.remainingScheduledUnits({ patterns, sessions: [stale], today: base.termStart, calendar: cal })).toBe(4);
+    const held = stale.copy({ status: 'HELD' });
+    expect(SessionGenerator.dayPlan(stale.date, patterns, [held], cal).stored).toEqual([held]);
+    expect(AttendanceEngine.dayAttendance('2026-01-10', rows, undefined, cal.termEnd).mark).toBe('NO_CLASS');
+    expect(AttendanceEngine.dayAttendance('2026-01-17', rows, undefined, cal.termEnd).mark).toBe('AWAITING_REVIEW');
+    expect(base.workingSaturdays.size).toBe(0);
+    expect(TimetableMigration.calendarForSection(base, '1st Yr EE-A', timetable)).toBe(base);
+  });
+
   it('limits stored rows and drafts to the same day-plan scope', () => {
     const calendar = new AcademicCalendar({ termStart: '2026-08-03', termEnd: '2026-08-10' });
     const pattern = new SessionPattern({ id: 1, courseId: 1, dayOfWeek: 'MONDAY', startHour: 9,

@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AttendanceSyncPolicy, formatIsoInstant, parseIsoInstantMs } from '../core';
 import { createAttendanceRepo } from './attendanceRepo';
+import { createAuthStore } from './authStore';
 import { createBackupService } from './backupService';
 import { createAttendoDb, type AttendoDb } from './db';
 import {
@@ -25,6 +26,12 @@ class FakeCloudServer implements AttendanceSyncTransport {
   accounts = new Map<string, AccountWireRow>();
   clampFutureToMs: number | null = null;
   pullCalls: Array<{ table: string; afterRevision: number }> = [];
+
+  async hasLiveAttendance(userId: string): Promise<boolean> {
+    return [...this.semesters.values(), ...this.courses.values()].some(
+      row => row.user_id === userId && row.deleted_at === null,
+    );
+  }
 
   private nextRev(): number {
     this.revision += 1;
@@ -170,6 +177,35 @@ describe('SyncEngine (PULL -> PUSH, C1/C2/C4/C7/C9/L2)', () => {
     })));
     return createSyncEngine({ db, transport: cloud, nowMs: () => 2000 });
   }
+
+  it('keeps the session handle out of IndexedDB, attendance pushes and exports', async () => {
+    const engine = await seed(1);
+    await db.settings.put({
+      id: 'singleton', overallTargetBp: 7500, defaultTargetBp: 7500,
+      termStart: '2026-01-01', termEnd: '2027-05-01', holidays: [], workingSaturdays: [],
+      section: null, batch: null, displayName: null, attendanceBasis: 'UNIVERSITY',
+      joinedOn: null, clientUpdatedAt: 1000, activeSemesterId: 1,
+    });
+    const user = { id: 'opaque-user', user_metadata: { user_name: 'private-octocat' } };
+    const store = createAuthStore({ db, supabase: { auth: {
+      getSession: async () => ({ data: { session: { user } }, error: null }),
+      getUser: async () => ({ data: { user }, error: null }),
+      signInWithOAuth: vi.fn(), exchangeCodeForSession: vi.fn(), signOut: vi.fn(),
+      onAuthStateChange: () => ({ data: { subscription: { unsubscribe: vi.fn() } } }),
+    } } });
+    const { userId } = await store.bootstrap();
+    expect(store.getGithubUsername()).toBe('private-octocat');
+    expect(await engine.syncNow(userId!)).toEqual({ ok: true });
+    expect(cloud.accounts.get('opaque-user')?.display_name).toBeNull();
+    const pushed = [cloud.accounts, cloud.semesters, cloud.courses, cloud.patterns, cloud.sessions]
+      .map(table => [...table.values()]);
+    expect(pushed.every(rows => rows.length > 0)).toBe(true);
+    const local = await Promise.all(db.tables.map(table => table.toArray()));
+    const backup = createBackupService({ db });
+    expect(JSON.stringify([pushed, local, await backup.exportBackupJson(), await backup.exportCsv()]))
+      .not.toContain('private-octocat');
+    store.dispose();
+  });
 
   it('quarantines Android history, prunes invalid drafts and uploads only current sessions', async () => {
     const engine = await seed(2);
@@ -404,6 +440,73 @@ describe('SyncEngine (PULL -> PUSH, C1/C2/C4/C7/C9/L2)', () => {
     expect((await db.syncState.get('singleton'))?.lastSyncedAtMs).toBeNull();
   });
 
+  it('blocks automatic and manual sync on a wiped mirror, then restores below the cursor without pushing stale deletions', async () => {
+    const engine = await seed(2);
+    await engine.pushOnlyForTest('u');
+    const course = [...cloud.courses.values()][0]!;
+    await db.sessions.clear();
+    await db.patterns.clear();
+    await db.courses.clear();
+    await db.semesters.clear();
+    await db.syncState.update('singleton', { cursor: 999 });
+    await db.syncTombstones.put({
+      cloudId: course.id, table: 'courses', userId: 'u', clientUpdatedAt: 5000, deletedAtMs: 5000,
+    });
+    const revision = cloud.revision;
+    expect(await engine.sync('u')).toEqual({ ok: false, reason: 'restore_required' });
+    expect(await engine.syncNow('u')).toEqual({ ok: false, reason: 'restore_required' });
+    expect(await db.semesters.count()).toBe(0);
+    expect(await db.syncTombstones.count()).toBe(1);
+    expect(cloud.revision).toBe(revision);
+    expect(await engine.restoreFromCloud('u')).toEqual({ ok: true });
+    expect(await db.sessions.count()).toBe(2);
+    expect(await db.syncTombstones.count()).toBe(0);
+    expect(cloud.revision).toBe(revision);
+    await db.courses.toCollection().modify({ name: 'Edited', clientUpdatedAt: 6000 });
+    expect(await engine.syncNow('u')).toEqual({ ok: true });
+    expect(cloud.courses.get(course.id)).toMatchObject({ name: 'Edited', deleted_at: null });
+  });
+
+  it('leaves the mirror empty and paused when the restore download fails midway', async () => {
+    const engine = await seed(2);
+    await engine.pushOnlyForTest('u');
+    await db.sessions.clear();
+    await db.patterns.clear();
+    await db.courses.clear();
+    await db.semesters.clear();
+    expect((await engine.syncNow('u')).reason).toBe('restore_required');
+    vi.spyOn(cloud, 'pullSessions').mockRejectedValueOnce(new Error('offline'));
+    expect((await engine.restoreFromCloud('u')).ok).toBe(false);
+    expect(await db.courses.count()).toBe(0);
+    expect((await engine.sync('u')).reason).toBe('restore_required');
+    expect((await engine.restoreFromCloud('u')).ok).toBe(true);
+    expect(await db.sessions.count()).toBe(2);
+  });
+
+  it('keeps new local work paused across restarts until the cloud copy is restored', async () => {
+    const engine = await seed(1);
+    await engine.pushOnlyForTest('u');
+    const fresh = createAttendoDb(`cleared-${crypto.randomUUID()}`);
+    const first = createSyncEngine({ db: fresh, transport: cloud });
+    const restarted = createSyncEngine({ db: fresh, transport: cloud });
+    try {
+      expect((await first.sync('u')).reason).toBe('restore_required');
+      await createAttendanceRepo(fresh).createCourse({
+        code: 'NEW', name: 'Local', semesterId: null, targetBasisPoints: 7500, colorArgb: 0,
+      });
+      const revision = cloud.revision;
+      expect((await restarted.sync('u')).reason).toBe('restore_required');
+      expect((await restarted.restoreFromCloud('u')).ok).toBe(true);
+      expect((await fresh.courses.toArray()).map(c => c.code).sort()).toEqual(['M1', 'NEW']);
+      expect(cloud.revision).toBe(revision);
+    } finally {
+      first.dispose();
+      restarted.dispose();
+      engine.dispose();
+      await fresh.delete();
+    }
+  });
+
   it('C1: respects local tombstones on pull and purges stale self-tombstones before push', async () => {
     const userId = 'user-1';
     const semCloudId = '11111111-1111-4111-8111-111111111111';
@@ -420,6 +523,11 @@ describe('SyncEngine (PULL -> PUSH, C1/C2/C4/C7/C9/L2)', () => {
       revision: 1,
       deleted_at: null,
     });
+    // A normal deletion while another term remains, distinct from a wiped mirror.
+    await db.semesters.add({
+      cloudId: null, year: 2026, type: 'EVEN', startDate: '2026-01-01',
+      endDate: '2026-05-01', archived: false, clientUpdatedAt: 1000,
+    });
     // Local has a newer tombstone at t=2000 -> must NOT resurrect on pull, and must push tombstone
     await db.syncTombstones.put({
       cloudId: semCloudId,
@@ -432,7 +540,7 @@ describe('SyncEngine (PULL -> PUSH, C1/C2/C4/C7/C9/L2)', () => {
     const engine = createSyncEngine({ db, transport: cloud, nowMs: () => 3000 });
     const res = await engine.sync(userId, 'INCREMENTAL');
     expect(res.ok).toBe(true);
-    expect(await db.semesters.count()).toBe(0);
+    expect(await db.semesters.where('cloudId').equals(semCloudId).count()).toBe(0);
     expect(cloud.semesters.get(semCloudId)?.deleted_at).not.toBeNull();
     expect(await db.syncTombstones.count()).toBe(0);
   });

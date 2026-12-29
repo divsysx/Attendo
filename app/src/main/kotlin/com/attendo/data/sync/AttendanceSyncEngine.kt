@@ -119,6 +119,11 @@ class AttendanceSyncEngine(
      */
     private val passGate = Mutex()
 
+    // Conflation keeps background wakes from reopening a dismissed prompt.
+    private val _restoreRequiredFor = MutableStateFlow<String?>(null)
+    val restoreRequiredFor: StateFlow<String?> = _restoreRequiredFor
+    private var approvedRestoreFor: String? = null
+
     /** Bumped by every trigger; conflated, so a storm of them is one extra pass. */
     private val wakeups = MutableStateFlow(0L)
 
@@ -160,6 +165,9 @@ class AttendanceSyncEngine(
             // when they sign in, not whenever the app is next restarted.
             launch {
                 accountState.collect { state ->
+                    if (state !is AccountState.Linked || state.uid != _restoreRequiredFor.value) {
+                        _restoreRequiredFor.value = null
+                    }
                     if (state is AccountState.Linked) wake()
                 }
             }
@@ -296,7 +304,11 @@ class AttendanceSyncEngine(
         clearSafetySnapshot()
     }
 
-    suspend fun restoreRemote(userId: String) = store.restoreRemote(userId)
+    suspend fun restoreRemote(userId: String) {
+        store.restoreRemote(userId)
+        // Returning-account reconciliation already obtained explicit restore consent.
+        approvedRestoreFor = userId
+    }
 
     /**
      * Runs a sync pass before a mid-semester OTA timetable migration so remote pattern edits
@@ -339,11 +351,11 @@ class AttendanceSyncEngine(
      * is up to date." is then a statement about the account, which is what the student was
      * asking.
      */
-    suspend fun syncNow(): SyncPassResult = passGate.withLock {
+    suspend fun syncNow(restoreFor: String? = null): SyncPassResult = passGate.withLock {
         val lifecycle = validateAccount()
         Log.d(TAG, "operation: syncNow, lifecycle verdict: $lifecycle (forbidsAuthenticatedWork: ${lifecycle.forbidsAuthenticatedWork})")
         if (lifecycle.forbidsAuthenticatedWork) return@withLock SyncPassResult.AccountGone
-        val result = runPass(AttendanceSyncPolicy.PullScope.RECONCILE)
+        val result = runPass(AttendanceSyncPolicy.PullScope.RECONCILE, restoreFor)
         Log.d(TAG, "operation: syncNow, runPass returned: $result")
         result
     }
@@ -379,7 +391,10 @@ class AttendanceSyncEngine(
      * owns the gate, and the requirement to reach this method through one is stated here
      * rather than enforced by a second network round trip.
      */
-    private suspend fun runPass(scope: AttendanceSyncPolicy.PullScope): SyncPassResult {
+    private suspend fun runPass(
+        scope: AttendanceSyncPolicy.PullScope,
+        restoreFor: String? = null,
+    ): SyncPassResult {
         val api = api ?: run {
             Log.d(TAG, "operation: runPass, api is null -> NotLinked")
             return SyncPassResult.NotLinked
@@ -394,6 +409,8 @@ class AttendanceSyncEngine(
         }
 
         Log.d(TAG, "operation: runPass, started for userId: $userId, accountState: ${accountState.value::class.simpleName}")
+
+        if (restoreFor != null && userId != restoreFor) return SyncPassResult.Refused
 
         // The account question has already been asked — see the doc on this method for why it
         // is not asked a second time in here. Only a server-authoritative "gone" (or the
@@ -461,6 +478,27 @@ class AttendanceSyncEngine(
                 return SyncPassResult.Refused
             }
         }
+
+        // Automatic and manual passes both stop before applying pages or sending deletions.
+        val approved = approvedRestoreFor == userId
+        approvedRestoreFor = null
+        if (restoreFor != null || approved) {
+            val result = restoreFromCloud(api, userId)
+            if (result == SyncPassResult.Completed) _restoreRequiredFor.value = null
+            return result
+        }
+        var pending = store.stateOrNull(userId)?.restorePending == true
+        if (!pending && store.emptyAttendance()) {
+            pending = api.hasLiveAttendance(userId) ?: return SyncPassResult.Unreachable
+            if ((accountState.value as? AccountState.Linked)?.uid != userId ||
+                !store.recordCloudCheck(userId, pending)
+            ) return SyncPassResult.Refused
+        }
+        if (pending) {
+            _restoreRequiredFor.value = userId
+            return SyncPassResult.RestoreRequired(userId)
+        }
+        _restoreRequiredFor.value = null
 
         // Do not auto-pull or auto-push while the returning student has un-reconciled
         // signed-out edits awaiting their Merge / Restore choice.
@@ -568,6 +606,44 @@ class AttendanceSyncEngine(
             throw t
         }
         Log.d(TAG, "operation: runPass, completed successfully -> Completed")
+        return SyncPassResult.Completed
+    }
+
+    /** Stage the full read before touching Room. A failed page leaves a retryable empty phone. */
+    private suspend fun restoreFromCloud(api: AttendanceSyncApi, userId: String): SyncPassResult {
+        suspend fun <T> download(table: SyncTable, serializer: KSerializer<T>, revision: (T) -> Long): List<T>? {
+            val rows = mutableListOf<T>()
+            var after = 0L
+            while (true) {
+                val page = api.pull(table, after, AttendanceSyncPolicy.PULL_PAGE_SIZE, serializer)
+                if (page !is AttendanceSyncApi.PullResult.Ok) return null
+                rows.addAll(page.rows)
+                if (!page.full) return rows
+                val next = page.rows.maxOf(revision)
+                if (next <= after) return null
+                after = next
+            }
+        }
+        val semesters = download(SyncTable.SEMESTERS, SemesterRow.serializer()) { it.revision }
+            ?: return SyncPassResult.Unreachable
+        val courses = download(SyncTable.COURSES, CourseRow.serializer()) { it.revision }
+            ?: return SyncPassResult.Unreachable
+        val patterns = download(SyncTable.PATTERNS, PatternRow.serializer()) { it.revision }
+            ?: return SyncPassResult.Unreachable
+        val sessions = download(SyncTable.SESSIONS, SessionRow.serializer()) { it.revision }
+            ?: return SyncPassResult.Unreachable
+        val accounts = api.pullAccounts()
+        if (accounts !is AttendanceSyncApi.PullResult.Ok) return SyncPassResult.Unreachable
+        if ((accountState.value as? AccountState.Linked)?.uid != userId ||
+            semesters.any { it.userId != userId } || courses.any { it.userId != userId } ||
+            patterns.any { it.userId != userId } || sessions.any { it.userId != userId } ||
+            accounts.rows.any { it.userId != userId }
+        ) return SyncPassResult.Refused
+
+        if (!store.applyCloudRestore(userId, semesters, courses, patterns, sessions, now())) {
+            return SyncPassResult.Refused
+        }
+        accounts.rows.firstOrNull()?.let { applyAccount(userId, it) }
         return SyncPassResult.Completed
     }
 
@@ -793,6 +869,10 @@ class AttendanceSyncEngine(
                 }
             }
         }
+        return applyAccount(userId, row)
+    }
+
+    private suspend fun applyAccount(userId: String, row: AccountRow): Boolean {
         val applied = store.settingsFromAccount(userId, row, settings.current) ?: run {
             Log.d(TAG, "operation: pullAccounts, settingsFromAccount declined the row (unreadable, not newer than what was agreed, or local settings changed since) -> read, nothing to apply")
             return true
@@ -923,6 +1003,7 @@ class AttendanceSyncEngine(
             when (currentApi.deleteMyCloudData()) {
                 is AttendanceSyncApi.PushResult.Ok -> {
                     store.resetCloudSyncMetadata(account.uid)
+                    _restoreRequiredFor.value = null
                     DeleteCloudDataResult.Cleared
                 }
                 is AttendanceSyncApi.PushResult.Refused -> DeleteCloudDataResult.Refused
@@ -972,6 +1053,8 @@ class AttendanceSyncEngine(
  * [Unreachable], never deletion.
  */
 sealed interface SyncPassResult {
+    data class RestoreRequired(val userId: String) : SyncPassResult
+
     /** Pull committed, push ran, cursor stamped. */
     data object Completed : SyncPassResult
 

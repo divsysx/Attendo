@@ -318,7 +318,7 @@ export const AttendanceEngine = {
     const existing = Array.from(sessions).filter(s => s.date >= start && s.date <= end);
     let units = 0;
     for (const session of existing) {
-      if (session.status === 'SCHEDULED') units += session.unitsPlanned;
+      if (session.status === 'SCHEDULED' && effectiveCalendar.includesSession(session)) units += session.unitsPlanned;
     }
     for (const draft of SessionGenerator.draftsFor(patterns, existing, start, end, effectiveCalendar)) {
       units += draft.unitsPlanned;

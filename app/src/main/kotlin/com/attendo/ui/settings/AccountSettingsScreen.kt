@@ -342,6 +342,29 @@ fun AccountTransitionDialogs(
     val state by viewModel.state.collectAsStateWithLifecycle()
     state.transitionPrompt?.let { prompt ->
         when (prompt) {
+            is AccountTransitionPrompt.RestoreFromCloud -> {
+                AlertDialog(
+                    onDismissRequest = viewModel::cancelRestore,
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    title = { Text("Restore your attendance?") },
+                    text = {
+                        Text(
+                            "Sync paused because this phone had no attendance. We recommend restoring " +
+                                "your saved cloud copy to resume sync. Cancel keeps sync paused and " +
+                                "leaves your data unchanged.",
+                            modifier = Modifier.verticalScroll(rememberScrollState()),
+                        )
+                    },
+                    confirmButton = {
+                        AttendoPrimaryButton(onClick = viewModel::restoreFromCloud) {
+                            Text("Restore from cloud")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = viewModel::cancelRestore) { Text("Cancel") }
+                    },
+                )
+            }
             is AccountTransitionPrompt.SwitchAccount -> {
                 AlertDialog(
                     onDismissRequest = viewModel::cancelAccountSwitch,
@@ -597,7 +620,8 @@ internal fun accountValueLabel(account: AccountState): String = when (account) {
     // attached yet. Whether a random ID exists underneath is our bookkeeping, not
     // their status.
     is AccountState.NoSession, is AccountState.Anonymous -> "Not signed in"
-    is AccountState.Linked -> "Signed in with GitHub"
+    is AccountState.Linked -> account.githubUsername?.let { "Signed in with GitHub · @$it" }
+        ?: "Signed in with GitHub"
 }
 
 /** The paragraph under the headline: what this state means, and what it carries. */
@@ -676,6 +700,7 @@ internal fun attendanceSetAsideExplanation(): String =
         "It's not part of this account. Clearing Attendo's data removes it."
 
 internal fun accountSyncResultLabel(result: AccountSyncResult): String = when (result) {
+    AccountSyncResult.Paused -> "Sync paused. Tap Sync now to restore your attendance."
     AccountSyncResult.Synced -> SYNC_NOW_SYNCED
     AccountSyncResult.Unreachable -> SYNC_NOW_UNREACHABLE
     AccountSyncResult.Refused -> SYNC_NOW_REFUSED

@@ -585,6 +585,8 @@ class RolloverViewModelTest {
                 s.loaded && !s.timetableChecking && s.timetableCheckStatus != null
             }
             assertEquals("Timetable is up to date", settingsVm.state.value.timetableCheckStatus)
+            settingsVm.dismissTimetableStatus()
+            drainUntil { settingsVm.state.value.timetableCheckStatus == null }
         } finally {
             collector.cancel()
         }

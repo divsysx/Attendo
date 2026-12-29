@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
 import {
   ChevronRight,
   CloudOff,
@@ -36,6 +36,7 @@ export function SettingsPage() {
     today,
     settings,
     calendar,
+    saturdayIsRecurring,
     effectiveTimetable,
     theme,
     setTheme,
@@ -120,9 +121,9 @@ export function SettingsPage() {
           </div>
         </div>
 
-        <div className="space-y-3 px-4 py-3.5">
-          <div className="grid grid-cols-2 gap-3">
-            <div>
+        <div className="min-w-0 space-y-3 px-4 py-3.5">
+          <div className="grid min-w-0 w-full max-w-full box-border grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="min-w-0 w-full max-w-full box-border">
               <label
                 htmlFor="settings-term-start"
                 className="block text-xs font-medium text-[var(--ink-muted)]"
@@ -140,10 +141,10 @@ export function SettingsPage() {
                     showToast('Term start updated');
                   }
                 }}
-                className="mt-1 min-h-[40px] w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 text-sm text-[var(--ink-primary)]"
+                className="mt-1 min-h-[40px] min-w-0 w-full max-w-full box-border rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 text-sm text-[var(--ink-primary)]"
               />
             </div>
-            <div>
+            <div className="min-w-0 w-full max-w-full box-border">
               <label
                 htmlFor="settings-term-end"
                 className="block text-xs font-medium text-[var(--ink-muted)]"
@@ -161,7 +162,7 @@ export function SettingsPage() {
                     showToast('Term end updated');
                   }
                 }}
-                className="mt-1 min-h-[40px] w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 text-sm text-[var(--ink-primary)]"
+                className="mt-1 min-h-[40px] min-w-0 w-full max-w-full box-border rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 text-sm text-[var(--ink-primary)]"
               />
             </div>
           </div>
@@ -212,11 +213,11 @@ export function SettingsPage() {
                 showToast(
                   res.rolloverTriggered
                     ? `New semester timetable ready (${res.revision ?? 'update'})`
-                    : res.migrationApplied
+                    : res.migrationApplied || res.updated
                       ? `Updated to timetable ${res.revision ?? ''}`.trim()
-                      : res.updated
-                        ? `Updated to timetable ${res.revision ?? ''}`.trim()
-                        : 'Timetable is up to date',
+                      : 'Timetable is up to date',
+                  undefined,
+                  'Dismiss timetable update',
                 );
               } finally {
                 setCheckingTimetable(false);
@@ -267,7 +268,7 @@ export function SettingsPage() {
               title: 'My reports and polls',
               sub: 'Queued reports, active submissions, and reputation',
             },
-          ].map((item) => (
+          ].filter(item => !saturdayIsRecurring || item.to !== '/working-saturdays').map((item) => (
             <li key={item.to}>
               <Link
                 to={item.to}
@@ -296,7 +297,7 @@ export function SettingsPage() {
           <div className="grid grid-cols-3 gap-2" role="group" aria-label="Theme">
             {(
               [
-                ['system', 'System default'],
+                ['system', 'System'],
                 ['light', 'Light'],
                 ['dark', 'Dark'],
               ] as Array<[ThemeMode, string]>
@@ -306,7 +307,7 @@ export function SettingsPage() {
                 type="button"
                 aria-pressed={theme === mode}
                 onClick={() => setTheme(mode)}
-                className={`min-h-[40px] rounded-lg border px-3 text-xs font-medium ${
+                className={`min-h-[40px] whitespace-nowrap rounded-lg border px-2 text-xs font-medium ${
                   theme === mode
                     ? 'border-transparent bg-[var(--accent-primary)] text-[var(--accent-on-primary)]'
                     : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--ink-primary)]'
@@ -379,7 +380,7 @@ export function SettingsPage() {
             <Star className="h-4 w-4 text-[var(--ink-muted)]" aria-hidden="true" />
             Star Attendo on GitHub
           </span>
-          <span className="text-xs text-[var(--ink-muted)]">v1.3</span>
+          <ExternalLink className="h-4 w-4 text-[var(--ink-muted)]" aria-hidden="true" />
         </a>
 
         <a
@@ -394,6 +395,11 @@ export function SettingsPage() {
           </span>
           <ExternalLink className="h-4 w-4 text-[var(--ink-muted)]" aria-hidden="true" />
         </a>
+
+        <div className="flex min-h-[52px] items-center justify-between gap-3 px-4 py-3 text-sm text-[var(--ink-primary)]">
+          <span>Version</span>
+          <span className="tabular-nums text-xs text-[var(--ink-muted)]">{__APP_VERSION__}</span>
+        </div>
       </GroupedSurface>
     </div>
   );
@@ -482,7 +488,7 @@ export function TargetsPage() {
           </div>
 
           {settings.attendanceBasis === 'PERSONAL' && (
-            <div className="space-y-2">
+            <div className="min-w-0 w-full max-w-full box-border space-y-2">
               <label
                 htmlFor="joined-on-date"
                 className="block text-xs font-medium text-[var(--ink-muted)]"
@@ -500,7 +506,7 @@ export function TargetsPage() {
                     joinedOn: e.target.value ? (e.target.value as IsoDate) : null,
                   })
                 }
-                className="mt-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--ink-primary)]"
+                className="mt-1 min-w-0 w-full max-w-full box-border rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-sm text-[var(--ink-primary)]"
               />
               {!settings.joinedOn && (
                 <p role="alert" className="text-xs text-[var(--band-awaiting-text)]">
@@ -559,7 +565,7 @@ export function DateListSettingsPage({
 }: {
   mode: 'holidays' | 'working-saturdays';
 }) {
-  const { settings, calendar, effectiveTimetable, updateSettings, showToast } = useApp();
+  const { settings, calendar, saturdayIsRecurring, updateSettings, showToast } = useApp();
   const [dateInput, setDateInput] = useState('');
 
   const isHolidays = mode === 'holidays';
@@ -581,9 +587,7 @@ export function DateListSettingsPage({
     return list;
   }, [isHolidays, calendar.termStart, calendar.termEnd]);
 
-  const isRecurringSaturdaySection = Boolean(
-    settings.section && effectiveTimetable?.recurringSaturdaySections?.has(settings.section),
-  );
+  if (!isHolidays && saturdayIsRecurring) return <Navigate to="/settings" replace />;
 
   async function addDate(e: React.FormEvent) {
     e.preventDefault();
@@ -618,7 +622,10 @@ export function DateListSettingsPage({
       {isHolidays ? (
         <>
           <GroupedSurface className="p-4">
-            <form onSubmit={(e) => void addDate(e)} className="flex flex-wrap gap-2">
+            <form
+              onSubmit={(e) => void addDate(e)}
+              className="grid min-w-0 w-full max-w-full box-border grid-cols-1 items-center gap-2 sm:grid-cols-[minmax(0,1fr)_auto]"
+            >
               <input
                 type="date"
                 min={calendar.termStart}
@@ -626,7 +633,7 @@ export function DateListSettingsPage({
                 aria-label="Add holiday date"
                 value={dateInput}
                 onChange={(e) => setDateInput(e.target.value)}
-                className="min-h-[44px] flex-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-sm text-[var(--ink-primary)]"
+                className="min-w-0 w-full max-w-full box-border rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-sm text-[var(--ink-primary)]"
               />
               <button
                 type="submit"
@@ -664,12 +671,6 @@ export function DateListSettingsPage({
         </>
       ) : (
         <GroupedSurface className="space-y-4 p-4">
-          {isRecurringSaturdaySection && (
-            <p className="rounded-lg bg-[var(--bg-surface-subtle)] px-3 py-2 text-xs text-[var(--ink-muted)]">
-              Your section ({settings.section}) already has regular Saturday classes in the
-              timetable.
-            </p>
-          )}
           <p className="text-xs text-[var(--ink-muted)]">
             Tap any Saturday in this term ({formatShortDate(calendar.termStart)} –{' '}
             {formatShortDate(calendar.termEnd)}) to mark it as a working Saturday.
@@ -1091,12 +1092,12 @@ export function AccountPage() {
     showToast,
   } = useApp();
   const navigate = useNavigate();
+  const githubUsername = services.authStore.getGithubUsername();
 
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   const [cloudClearStep, setCloudClearStep] = useState<0 | 1 | 2>(0);
   const [cloudClearBusy, setCloudClearBusy] = useState(false);
   const [cloudClearError, setCloudClearError] = useState<string | null>(null);
-  const [syncMessage, setSyncMessage] = useState<string | null>(null);
 
   return (
     <div className="mx-auto max-w-2xl space-y-5">
@@ -1104,7 +1105,7 @@ export function AccountPage() {
         <h1 className="text-xl font-semibold tracking-tight text-[var(--ink-primary)]">Account</h1>
         <p className="mt-1 text-xs leading-relaxed text-[var(--ink-muted)]">
           An account backs up your attendance and syncs it across Android and Web. Your GitHub
-          username, email, avatar, and profile are never stored or displayed.
+          username appears only here and stays out of attendance, community data, and backups.
         </p>
       </div>
 
@@ -1160,8 +1161,10 @@ export function AccountPage() {
       )}
 
       <GroupedSurface className="divide-y divide-[var(--border-hairline)]">
-        <div className="flex items-center justify-between px-4 py-3.5 text-sm">
-          <p className="font-medium text-[var(--ink-primary)]">Signed in with GitHub</p>
+        <div className="flex items-center justify-between gap-3 px-4 py-3.5 text-sm">
+          <p className="min-w-0 font-medium text-[var(--ink-primary)] [overflow-wrap:anywhere]">
+            Signed in with GitHub{githubUsername && ` · @${githubUsername}`}
+          </p>
           <span className="band-full rounded-md px-2 py-0.5 text-xs font-medium">Linked</span>
         </div>
 
@@ -1171,22 +1174,17 @@ export function AccountPage() {
             <p className="text-xs text-[var(--ink-muted)]">
               {cloudClearedPaused
                 ? 'Paused after deleting cloud attendance data'
-                : lastSyncedAtMs
-                  ? `Last synced ${new Date(lastSyncedAtMs).toLocaleTimeString()}`
-                  : 'Automatic sync enabled'}
+                : syncStatus === 'paused'
+                  ? 'Sync paused. Select Sync now to retry.'
+                  : lastSyncedAtMs
+                    ? `Last synced ${new Date(lastSyncedAtMs).toLocaleTimeString()}`
+                    : 'Automatic sync enabled'}
             </p>
-            {syncMessage && (
-              <p className="mt-1 text-xs text-[var(--ink-muted)]">{syncMessage}</p>
-            )}
           </div>
           <button
             type="button"
             disabled={syncStatus === 'syncing' || cloudClearedPaused}
-            onClick={async () => {
-              setSyncMessage(null);
-              await syncNow();
-              setSyncMessage('Sync check finished.');
-            }}
+            onClick={() => void syncNow()}
             className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--ink-primary)] disabled:opacity-50"
           >
             <RefreshCw

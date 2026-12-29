@@ -44,6 +44,8 @@ export interface TimetableBundle {
   readonly termHint: TermHint | null;
   readonly stemExceptions: ReadonlySet<string>;
   readonly recurringSaturdaySections: ReadonlySet<string>;
+  /** Local evidence from successive verified grids. Never part of the signed payload. */
+  readonly saturdayTransitions?: ReadonlyMap<string, IsoDate>;
   readonly migrations: readonly TimetableCutover[];
   readonly subjects: Glossary;
   readonly faculty: Glossary;

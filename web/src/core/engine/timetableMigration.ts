@@ -1,11 +1,13 @@
 import {
+  AcademicCalendar,
   Course,
   type IsoDate,
   SessionPattern,
   compareIsoDate,
   maxIsoDate,
 } from '../model';
-import type { SeedProposal } from './sectionSeeder';
+import { SectionSeeder, type SeedProposal } from './sectionSeeder';
+import type { TimetableBundle } from '../codec/timetableBundle';
 
 export interface TimetableCutover {
   readonly sequence: number;
@@ -81,6 +83,25 @@ const DEFAULT_CUTOVER: TimetableCutover = {
 };
 
 export const TimetableMigration = {
+  calendarForSection(
+    calendar: AcademicCalendar,
+    section: string | null,
+    timetable: Pick<TimetableBundle, 'bookings' | 'subjects' | 'stemExceptions' | 'migrations' | 'saturdayTransitions'> | null,
+  ): AcademicCalendar {
+    const name = section?.trim();
+    if (!name || !timetable) return calendar;
+    let first: IsoDate | null = null;
+    for (const slot of timetable.bookings) {
+      if (slot.dayOfWeek !== 'SATURDAY' || slot.section.trim() !== name) continue;
+      const code = SectionSeeder.baseCode(slot.subject, timetable.subjects, timetable.stemExceptions);
+      const start = TimetableMigration.effectiveFromFor(code, calendar.termStart, timetable.migrations);
+      if (first === null || start < first) first = start;
+    }
+    if (first === null) return calendar;
+    const transition = timetable.saturdayTransitions?.get(name);
+    return calendar.withEverySaturdayWorking(transition ? maxIsoDate(first, transition) : first);
+  },
+
   EFFECTIVE_FROM,
   RENAMED,
   INTRODUCED,

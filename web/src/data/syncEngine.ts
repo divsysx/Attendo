@@ -109,6 +109,7 @@ export interface PushAckRow {
 }
 
 export interface AttendanceSyncTransport {
+  hasLiveAttendance(userId: string): Promise<boolean>;
   pullSemesters(afterRevision: number, limit: number): Promise<SemesterWireRow[]>;
   pullCourses(afterRevision: number, limit: number): Promise<CourseWireRow[]>;
   pullPatterns(afterRevision: number, limit: number): Promise<PatternWireRow[]>;
@@ -167,6 +168,16 @@ export function createSupabaseSyncTransport(client: SupabaseClient): AttendanceS
   }
 
   return {
+    async hasLiveAttendance(userId) {
+      // Live patterns and sessions require a course. Ignore deleted parents and settings alone.
+      for (const table of ['semesters', 'courses']) {
+        const { data, error } = await attendance().from(table).select('id')
+          .eq('user_id', userId).is('deleted_at', null).limit(1);
+        if (error || !data) throw new Error('cloud_check_failed');
+        if (data.length) return true;
+      }
+      return false;
+    },
     pullSemesters: (after, limit) => pullTable<SemesterWireRow>('semesters', after, limit),
     pullCourses: (after, limit) => pullTable<CourseWireRow>('courses', after, limit),
     pullPatterns: (after, limit) => pullTable<PatternWireRow>('patterns', after, limit),
@@ -217,6 +228,7 @@ export interface SyncEngineOptions {
 export interface SyncEngine {
   sync(userId: string, scope?: PullScope): Promise<SyncRunResult>;
   syncNow(userId: string): Promise<SyncRunResult>;
+  restoreFromCloud(userId: string): Promise<SyncRunResult>;
   pullOnly(userId: string, scope?: PullScope): Promise<SyncRunResult>;
   pushOnlyForTest(userId: string): Promise<void>;
   deleteMyCloudData(userId: string): Promise<SyncRunResult>;
@@ -414,7 +426,15 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     });
   }
 
-  async function runPull(userId: string, scope: PullScope): Promise<void> {
+  interface RestoreSnapshot {
+    semesters: SemesterWireRow[];
+    courses: CourseWireRow[];
+    patterns: PatternWireRow[];
+    sessions: SessionWireRow[];
+    account: AccountWireRow | null;
+  }
+
+  async function runPull(userId: string, scope: PullScope, snapshot?: RestoreSnapshot): Promise<void> {
     const state = await loadOrInitState();
     const floor = AttendanceSyncPolicy.pullFloor(state.cursor, scope);
     const pageLimit = AttendanceSyncPolicy.PULL_PAGE_SIZE;
@@ -432,7 +452,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
       let highestApplied: number | null = null;
       let exhausted = false;
       for (let page = 0; page < 20; page++) {
-        const rows = await transport.pullSemesters(after, pageLimit);
+        const rows = snapshot?.semesters ?? await transport.pullSemesters(after, pageLimit);
         for (const row of rows) {
           const rev = row.revision ?? 0;
           const remoteTs = parseIsoInstantMs(row.client_updated_at) ?? 0;
@@ -521,7 +541,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
           highestApplied = highestApplied === null ? rev : Math.max(highestApplied, rev);
           after = rev;
         }
-        if (rows.length < pageLimit) {
+        if (snapshot || rows.length < pageLimit) {
           exhausted = true;
           break;
         }
@@ -536,7 +556,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
       let firstDeferred: number | null = null;
       let exhausted = false;
       for (let page = 0; page < 20; page++) {
-        const rows = await transport.pullCourses(after, pageLimit);
+        const rows = snapshot?.courses ?? await transport.pullCourses(after, pageLimit);
         for (const row of rows) {
           const rev = row.revision ?? 0;
           const remoteTs = parseIsoInstantMs(row.client_updated_at) ?? 0;
@@ -661,7 +681,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
           highestApplied = highestApplied === null ? rev : Math.max(highestApplied, rev);
           after = rev;
         }
-        if (rows.length < pageLimit) {
+        if (snapshot || rows.length < pageLimit) {
           exhausted = true;
           break;
         }
@@ -676,7 +696,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
       let firstDeferred: number | null = null;
       let exhausted = false;
       for (let page = 0; page < 20; page++) {
-        const rows = await transport.pullPatterns(after, pageLimit);
+        const rows = snapshot?.patterns ?? await transport.pullPatterns(after, pageLimit);
         for (const row of rows) {
           const rev = row.revision ?? 0;
           const remoteTs = parseIsoInstantMs(row.client_updated_at) ?? 0;
@@ -799,7 +819,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
           highestApplied = highestApplied === null ? rev : Math.max(highestApplied, rev);
           after = rev;
         }
-        if (rows.length < pageLimit) {
+        if (snapshot || rows.length < pageLimit) {
           exhausted = true;
           break;
         }
@@ -819,7 +839,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
       let firstDeferred: number | null = null;
       let exhausted = false;
       for (let page = 0; page < 20; page++) {
-        const rows = await transport.pullSessions(after, pageLimit);
+        const rows = snapshot?.sessions ?? await transport.pullSessions(after, pageLimit);
         for (const row of rows) {
           const rev = row.revision ?? 0;
           const remoteTs = parseIsoInstantMs(row.client_updated_at) ?? 0;
@@ -923,7 +943,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
           highestApplied = highestApplied === null ? rev : Math.max(highestApplied, rev);
           after = rev;
         }
-        if (rows.length < pageLimit) {
+        if (snapshot || rows.length < pageLimit) {
           exhausted = true;
           break;
         }
@@ -951,7 +971,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     }
 
     // 5. Accounts
-    const remoteAcc = await transport.pullAccount(userId);
+    const remoteAcc = snapshot ? snapshot.account : await transport.pullAccount(userId);
     if (remoteAcc && remoteAcc.deleted_at === null) {
       const remoteTs = parseIsoInstantMs(remoteAcc.client_updated_at) ?? 0;
       const localSettings = await db.settings.get('singleton');
@@ -1378,17 +1398,63 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     await db.syncState.put({ ...latest, initialPushDone: true, lastSyncedAtMs: nowMs() });
   }
 
+  async function emptyMirror(): Promise<boolean> {
+    return !(await db.semesters.count() || await db.courses.count() ||
+      await db.patterns.count() || await db.sessions.count());
+  }
+
+  async function restoreMirror(userId: string) {
+    // Download before opening IndexedDB's transaction. A failed page leaves the mirror and
+    // its pause intact. Check ownership again inside the transaction before applying anything.
+    async function download<T extends { user_id: string; revision?: number }>(
+      read: (after: number, limit: number) => Promise<T[]>,
+    ): Promise<T[]> {
+      const all: T[] = [];
+      const limit = AttendanceSyncPolicy.PULL_PAGE_SIZE;
+      let after = 0;
+      while (true) {
+        const page = await read.call(transport, after, limit);
+        if (page.some(row => row.user_id !== userId)) throw new Error('ownership_refused');
+        all.push(...page);
+        if (page.length < limit) return all;
+        const next = page.at(-1)?.revision;
+        if (!next || next <= after) throw new Error('invalid_revision');
+        after = next;
+      }
+    }
+    const snapshot: RestoreSnapshot = {
+      semesters: await download(transport.pullSemesters),
+      courses: await download(transport.pullCourses),
+      patterns: await download(transport.pullPatterns),
+      sessions: await download(transport.pullSessions),
+      account: await transport.pullAccount(userId),
+    };
+    if (snapshot.account && snapshot.account.user_id !== userId) throw new Error('ownership_refused');
+    await db.transaction('rw', [db.syncState, db.syncTombstones, ...scopeTables(db), db.sessions], async () => {
+      const state = await db.syncState.get('singleton');
+      if (!state?.restorePending || state.ownerUserId !== userId || state.ownerTerminated ||
+          state.cloudClearedPaused) throw new Error('restore_unavailable');
+      await db.syncTombstones.where('userId').anyOf(userId, '').delete();
+      await db.syncState.update('singleton', { cursor: 0 });
+      await runPull(userId, 'RECONCILE', snapshot);
+      await db.syncState.update('singleton', {
+        restorePending: false, initialPushDone: true, lastSyncedAtMs: nowMs(),
+      });
+    });
+  }
+
   async function executeSingleFlight(
     userId: string,
     scope: PullScope,
     includePush: boolean,
+    restoring = false,
   ): Promise<SyncRunResult> {
     if (paused) return { ok: false, reason: 'paused' };
-    const preState = await db.syncState.get('singleton');
-    if (preState?.cloudClearedPaused) {
-      return { ok: false, reason: 'cloud_cleared_paused' };
-    }
     if (inFlight) {
+      if (restoring) {
+        await inFlight;
+        return executeSingleFlight(userId, scope, false, true);
+      }
       queuedUserId = userId;
       queuedScope = queuedScope === 'RECONCILE' || scope === 'RECONCILE' ? 'RECONCILE' : 'INCREMENTAL';
       return inFlight;
@@ -1396,11 +1462,25 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
 
     inFlight = (async (): Promise<SyncRunResult> => {
       try {
-        const allowed = await checkOwnership(userId);
-        if (!allowed) return { ok: false, reason: 'ownership_refused' };
-        await runPull(userId, scope);
-        if (includePush) {
-          await runPush(userId);
+        const preState = await db.syncState.get('singleton');
+        if (preState?.cloudClearedPaused) return { ok: false, reason: 'cloud_cleared_paused' };
+        if (restoring && (!preState?.restorePending || preState.ownerUserId !== userId ||
+            preState.ownerTerminated)) return { ok: false, reason: 'restore_unavailable' };
+        if (!await checkOwnership(userId)) return { ok: false, reason: 'ownership_refused' };
+        if (restoring) {
+          await restoreMirror(userId);
+        } else {
+          if (preState?.restorePending) return { ok: false, reason: 'restore_required' };
+          const empty = await emptyMirror();
+          if (empty && await transport.hasLiveAttendance(userId)) {
+            await db.syncState.update('singleton', { restorePending: true });
+            notifyDidSync();
+            return { ok: false, reason: 'restore_required' };
+          }
+          // Even an empty cloud is no reason to upload stale deletions from a wiped mirror.
+          if (empty) await db.syncTombstones.where('userId').anyOf(userId, '').delete();
+          await runPull(userId, scope);
+          if (includePush) await runPush(userId);
         }
         broadcast?.postMessage({ type: 'sync_completed', userId, at: nowMs() });
         notifyDidSync();
@@ -1429,6 +1509,10 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
 
     syncNow(userId: string): Promise<SyncRunResult> {
       return executeSingleFlight(userId, 'RECONCILE', true);
+    },
+
+    restoreFromCloud(userId: string): Promise<SyncRunResult> {
+      return executeSingleFlight(userId, 'RECONCILE', false, true);
     },
 
     pullOnly(userId: string, scope: PullScope = 'INCREMENTAL'): Promise<SyncRunResult> {
@@ -1480,6 +1564,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
               lastAccountPushedAt: null,
               lastAccountRemoteAt: null,
               cloudClearedPaused: true,
+              restorePending: false,
             });
           },
         );

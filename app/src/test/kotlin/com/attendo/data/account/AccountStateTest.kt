@@ -6,7 +6,11 @@ import io.github.jan.supabase.auth.user.Identity
 import io.github.jan.supabase.auth.user.UserInfo
 import io.github.jan.supabase.auth.user.UserSession
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
@@ -20,6 +24,48 @@ import org.junit.Test
  * as a pure function, with the shapes supabase-kt actually delivers.
  */
 class AccountStateTest {
+
+    private fun linkedWith(metadata: JsonObject?): AccountState.Linked {
+        val user = UserInfo(
+            aud = "authenticated", id = ANON_UID, identities = listOf(githubIdentity(ANON_UID)),
+            userMetadata = metadata,
+        )
+        return accountStateOf(SessionStatus.Authenticated(userSession(user))) as AccountState.Linked
+    }
+
+    @Test
+    fun `the linked account prefers a trimmed GitHub handle without changing ownership or diagnostics`() {
+        val account = linkedWith(buildJsonObject {
+            put("user_name", "  octo-cat ")
+            put("preferred_username", "other")
+        })
+        assertEquals("octo-cat", account.githubUsername)
+        assertEquals(ANON_UID, account.uid)
+        assertFalse(account.toString().contains("octo-cat"))
+    }
+
+    @Test
+    fun `a missing blank or malformed login falls back to preferred username`() {
+        for (metadata in listOf(
+            buildJsonObject { put("preferred_username", " fallback ") },
+            buildJsonObject { put("user_name", " "); put("preferred_username", "fallback") },
+            buildJsonObject { put("user_name", 42); put("preferred_username", "fallback") },
+        )) {
+            assertEquals("fallback", linkedWith(metadata).githubUsername)
+        }
+    }
+
+    @Test
+    fun `missing blank and private values yield no handle`() {
+        for (metadata in listOf(
+            null, buildJsonObject { put("user_name", " "); put("preferred_username", "\t") },
+            buildJsonObject { put("email", "private@example.org"); put("avatar_url", "https://example.org") },
+            buildJsonObject { put("user_name", ANON_UID); put("preferred_username", "private@example.org") },
+            buildJsonObject { put("preferred_username", "81c1cd04-1234-4567-89ab-000000000001") },
+        )) {
+            assertNull(linkedWith(metadata).githubUsername)
+        }
+    }
 
     @Test
     fun `an anonymous session reads as Anonymous`() {

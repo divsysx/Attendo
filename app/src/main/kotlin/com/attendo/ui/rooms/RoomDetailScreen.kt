@@ -103,6 +103,8 @@ fun RoomDetailScreen(
 
         if (!state.loaded) {
             LoadingPane()
+        } else if (state.semesterEnded) {
+            RoomEndNotice(state.nonTeachingReason)
         } else {
             RoomWeekList(
                 state = state,
@@ -413,7 +415,7 @@ private fun roomTitle(room: String): String =
 
 /** The top bar's second line: the room's state right now, or where the week resumes. */
 private fun nowLine(state: RoomDetailUiState): String? = when {
-    !state.loaded -> null
+    !state.loaded || state.semesterEnded -> null
     // The calendar's veto, said out loud: no "Now:" and no "Nothing until …" may follow
     // it, because both would be the weekly grid answering for a day it cannot see.
     state.isNonTeachingToday ->

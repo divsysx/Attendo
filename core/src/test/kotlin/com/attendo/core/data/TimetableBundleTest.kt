@@ -299,7 +299,7 @@ class TimetableBundleTest {
         assertEquals(SemesterType.ODD, bundle.termHint?.type)
         assertEquals(com.attendo.core.model.AcademicCalendar.DEFAULT_2026_27.termStart, bundle.termHint?.startDate)
         assertEquals(com.attendo.core.model.AcademicCalendar.DEFAULT_2026_27.termEnd, bundle.termHint?.endDate)
-        assertEquals(RecurringSaturdays.DEFAULT_SECTIONS, bundle.recurringSaturdaySections)
+        assertEquals(TimetableMigration.saturdayStarts(bundle.bookings, bundle.migrations).keys, bundle.recurringSaturdaySections)
         assertEquals(setOf("ECA-A", "ECA-B"), bundle.stemExceptions)
 
         val csvBookings = TimetableCsv.mergeAdjacent(

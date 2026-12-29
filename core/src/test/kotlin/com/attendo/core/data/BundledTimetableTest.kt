@@ -152,11 +152,7 @@ class BundledTimetableTest {
 
     @Test
     fun `the timetable runs six days, and Saturday is taught on nine sections`() {
-        // The printed grid's Saturday row is no longer empty. Nine sections are timetabled
-        // on it, which is what makes Saturday a teaching day for them rather than an
-        // occasional working Saturday — and the list is decided, not read off the grid, so
-        // the two have to agree in both directions or [RecurringSaturdays] and the timetable
-        // have drifted apart.
+        val recurring = TimetableMigration.saturdayStarts(imported.bookings, emptyList()).keys
         val taughtOnSaturday = imported.bookings
             .filter { it.dayOfWeek == DayOfWeek.SATURDAY }
             .map { it.section }
@@ -173,13 +169,13 @@ class BundledTimetableTest {
         assertEquals(
             "the timetable no longer teaches Saturday to a section the app calls recurring",
             taughtOnSaturday,
-            taughtOnSaturday.filter { RecurringSaturdays.appliesTo(it) },
+            taughtOnSaturday.filter { RecurringSaturdays.appliesTo(it, recurring) },
         )
         assertEquals(
             "the app calls a section recurring that the timetable never teaches on Saturday",
             emptyList<String>(),
             RoomAvailability.sections(imported.bookings)
-                .filter { RecurringSaturdays.appliesTo(it) && it !in taughtOnSaturday }
+                .filter { RecurringSaturdays.appliesTo(it, recurring) && it !in taughtOnSaturday }
                 .sorted(),
         )
         assertEquals(
