@@ -79,6 +79,7 @@ data class TimetableBundle(
     val subjects: Glossary,
     val faculty: Glossary,
     val bookings: List<RoomBooking>,
+    val saturdayEffectiveFrom: Map<String, LocalDate> = emptyMap(),
 )
 
 sealed interface TimetableBundleResult {
@@ -197,6 +198,13 @@ object TimetableBundleCodec {
             return TimetableBundleResult.Invalid("recurringSaturdaySections contains a blank entry")
         }
 
+        val saturdayEffectiveFrom = wire.saturdayEffectiveFrom.mapValues { (section, date) ->
+            if (section.isBlank() || section != section.trim()) {
+                return TimetableBundleResult.Invalid("Invalid saturdayEffectiveFrom section")
+            }
+            runCatching { LocalDate.parse(date) }.getOrNull()
+                ?: return TimetableBundleResult.Invalid("Invalid saturdayEffectiveFrom date for $section")
+        }
         val migrations = mutableListOf<TimetableCutover>()
         var lastSeq = 0
         for ((index, cutover) in wire.migrations.withIndex()) {
@@ -303,6 +311,7 @@ object TimetableBundleCodec {
                 termHint = termHint,
                 stemExceptions = stemExceptions.toSet(),
                 recurringSaturdaySections = recurringSaturdays.toSet(),
+                saturdayEffectiveFrom = saturdayEffectiveFrom,
                 migrations = migrations,
                 subjects = Glossary(subjectsMap),
                 faculty = Glossary(facultyMap),
@@ -376,6 +385,7 @@ object TimetableBundleCodec {
         val termHint: WireTermHint? = null,
         val stemExceptions: List<String> = emptyList(),
         val recurringSaturdaySections: List<String> = emptyList(),
+        val saturdayEffectiveFrom: Map<String, String> = emptyMap(),
         val migrations: List<WireCutover> = emptyList(),
         val subjects: Map<String, String> = emptyMap(),
         val faculty: Map<String, String> = emptyMap(),

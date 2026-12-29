@@ -183,6 +183,9 @@ test('M7 build strips UTF-8 BOM from CSV headers, parses quoted commas in glossa
       '\uFEFFcode,name\nrhs,"Sharma, Dr. R.H."\n',
     );
     const migrationsPath = path.join(dir, 'migrations.json');
+    const saturdayPath = path.join(dir, 'saturdays.json');
+    const dates = { '2nd Yr CSE-A': '2026-10-05' };
+    fs.writeFileSync(saturdayPath, JSON.stringify(dates));
     fs.writeFileSync(
       migrationsPath,
       JSON.stringify([
@@ -217,6 +220,8 @@ test('M7 build strips UTF-8 BOM from CSV headers, parses quoted commas in glossa
         '2026-11-20',
         '--migrations',
         migrationsPath,
+        '--saturday-effective-from',
+        saturdayPath,
         '--key',
         keyPath,
         '--out',
@@ -228,6 +233,7 @@ test('M7 build strips UTF-8 BOM from CSV headers, parses quoted commas in glossa
     execFileSync(process.execPath, [SCRIPT, 'verify', outPath, '--pubkey', spki], { stdio: 'pipe' });
 
     const built = JSON.parse(fs.readFileSync(outPath, 'utf8'));
+    assert.deepEqual(built.payload.saturdayEffectiveFrom, dates);
     assert.equal(Object.keys(built.payload.subjects).length, 1);
     assert.equal(built.payload.subjects.ADEC, 'Analog, Digital, and "Mixed" Circuits');
     assert.equal(built.payload.faculty.RHS, 'Sharma, Dr. R.H.');

@@ -48,6 +48,8 @@ export interface PatternRecord {
 }
 
 export interface SessionRecord {
+  /** Exact version accepted by the server or read from it. Absent on legacy records. */
+  syncedClientUpdatedAt?: number;
   id?: number;
   cloudId: string | null;
   courseId: number;

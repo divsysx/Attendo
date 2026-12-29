@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { AcademicCalendar, RecurringSaturdays } from '../model';
+import { TimetableMigration } from '../engine';
 import { CanonicalJson, TimetableBundleCodec } from './index';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -107,6 +108,28 @@ function wrapEnvelope(payloadJson: string, sigBase64: string): string {
 }
 
 describe('TimetableBundleCodec', () => {
+  it('uses signed Saturday dates on fresh and upgraded installs and preserves early manual dates', async () => {
+    const section = '2nd Yr CSE-A';
+    const { privateKey, spkiBase64 } = await generateTestKeyPair();
+    const data = JSON.parse(samplePayload({ sequence: 2 }));
+    data.bookings[0].day = 'SAT';
+    data.saturdayEffectiveFrom = { [section]: '2026-10-15' };
+    const payload = JSON.stringify(data);
+    const sig = await signPayloadP1363(payload, privateKey);
+    const result = await TimetableBundleCodec.decodeAndVerify(wrapEnvelope(payload, toBase64(sig)), spkiBase64);
+    if (!result.valid) throw new Error(result.reason);
+    const base = AcademicCalendar.DEFAULT_2026_27.copy({
+      workingSaturdays: ['2026-10-03', '2026-09-26'], holidays: ['2026-09-26'],
+    });
+    for (const saturdayTransitions of [undefined, new Map([[section, '2026-10-05']])]) {
+      const cal = TimetableMigration.calendarForSection(base, section, { ...result.bundle, saturdayTransitions });
+      expect(cal.isTeachingDay('2026-09-26')).toBe(false);
+      expect(cal.isTeachingDay('2026-10-03')).toBe(true);
+      expect(cal.isTeachingDay('2026-10-10')).toBe(false);
+      expect(cal.isTeachingDay('2026-10-17')).toBe(true);
+    }
+  });
+
   it('verifies the live signed ../timetables/latest.json with the pinned SPKI public key', async () => {
     const raw = readFileSync(latestBundlePath, 'utf8');
     const result = await TimetableBundleCodec.decodeAndVerify(raw);

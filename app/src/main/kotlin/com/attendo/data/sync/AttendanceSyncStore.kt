@@ -107,13 +107,12 @@ class AttendanceSyncStore(
     /**
      * Resets all cloud-sync metadata after the server-side `delete_my_cloud_data()` RPC
      * succeeds, keeping every local semester, course, pattern, and session intact on the phone
-     * while clearing cloud IDs, dirty flags, cursors, tombstones, and ownership so nothing is
-     * accidentally re-uploaded.
+     * while pausing this account until the student expressly requests another upload.
      */
     suspend fun resetCloudSyncMetadata(userId: String) = database.withTransaction {
         // Keep attendance_sync_owner intact so another account signing in later cannot
         // silently claim and upload this phone's local rows (enforced by AttendanceOwnershipContractTest).
-        syncDao.deleteState(userId)
+        syncDao.putState(AttendanceSyncStateEntity(userId = userId, cloudClearedPaused = true))
         syncDao.clearTombstones()
         val semesters = database.semesterDao().all()
         semesters.forEach {
@@ -139,6 +138,11 @@ class AttendanceSyncStore(
                 sessions.map { it.copy(cloudId = null, clientUpdatedAt = null, deletedAt = null, dirty = false) },
             )
         }
+    }
+
+    suspend fun resumeAfterCloudClear(userId: String) = database.withTransaction {
+        val state = syncDao.state(userId) ?: return@withTransaction
+        if (state.cloudClearedPaused) syncDao.putState(state.copy(cloudClearedPaused = false))
     }
 
     /** The cloud ids of rows this device has deleted, which the pull path asks about. */
@@ -459,7 +463,8 @@ class AttendanceSyncStore(
     suspend fun restoreRemote(userId: String) = database.withTransaction {
         // Read before any write. A terminated claim's body is the quarantine's to move, and
         // it moves it only alongside the claim that replaces it.
-        if (attendanceOwner()?.terminated == true) return@withTransaction
+        val owner = attendanceOwner()
+        if (owner?.userId != userId || owner.terminated) return@withTransaction
         database.sessionDao().deleteAll()
         database.patternDao().deleteAll()
         database.courseDao().deleteAll()
@@ -502,15 +507,19 @@ class AttendanceSyncStore(
         patterns: List<PatternRow>,
         sessions: List<SessionRow>,
         at: Instant,
+        replaceReturning: Boolean = false,
     ): Boolean = database.withTransaction {
         val owner = attendanceOwner()
         if (owner?.userId != userId || owner.terminated) return@withTransaction false
-        if (emptyAttendance()) {
+        val state = ensureState(userId)
+        if (state.cloudClearedPaused) return@withTransaction false
+        if (replaceReturning) {
+            if (!hasLoggedOutEdits(userId)) return@withTransaction false
+        } else if (!state.restorePending) return@withTransaction false
+        if (replaceReturning || emptyAttendance()) {
             restoreRemote(userId)
         } else {
             // Preserve anything recorded since Cancel and reconcile it with the downloaded rows.
-            val state = ensureState(userId)
-            if (!state.restorePending) return@withTransaction false
             syncDao.deleteTombstonesForUser(userId)
             syncDao.deleteTombstonesForUser("")
             syncDao.putState(state.copy(cursor = 0L, restorePending = false))

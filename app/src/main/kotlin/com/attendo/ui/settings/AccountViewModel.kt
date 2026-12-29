@@ -32,6 +32,7 @@ import java.time.Instant
  * Account transitions requiring explicit student choice/confirmation.
  */
 sealed interface AccountTransitionPrompt {
+    data class Reupload(val userId: String) : AccountTransitionPrompt
     data class RestoreFromCloud(val userId: String) : AccountTransitionPrompt
 
     /**
@@ -352,7 +353,14 @@ class AccountViewModel(
         runSync(restoreFor = prompt.userId)
     }
 
-    private fun runSync(restoreFor: String? = null) {
+    fun confirmReupload() {
+        val prompt = transitionPrompt.value as? AccountTransitionPrompt.Reupload ?: return
+        transitionPrompt.value = null
+        cloudClearResult.value = null
+        runSync(resumeFor = prompt.userId)
+    }
+
+    private fun runSync(restoreFor: String? = null, resumeFor: String? = null) {
         if (syncing.value || signingOut.value || linking.value || signingIn.value) return
         viewModelScope.launch {
             syncing.value = true
@@ -364,9 +372,13 @@ class AccountViewModel(
                     syncResult.value = AccountSyncResult.Unavailable
                     return@launch
                 }
-                val passResult = engine.syncNow(restoreFor)
+                val passResult = engine.syncNow(restoreFor, resumeFor)
                 Log.d(TAG, "operation: AccountViewModel.syncNow(), result: $passResult")
                 syncResult.value = when (passResult) {
+                    is SyncPassResult.CloudCleared -> {
+                        transitionPrompt.value = AccountTransitionPrompt.Reupload(passResult.userId)
+                        AccountSyncResult.CloudCleared
+                    }
                     is SyncPassResult.RestoreRequired -> {
                         transitionPrompt.value = AccountTransitionPrompt.RestoreFromCloud(passResult.userId)
                         AccountSyncResult.Paused
@@ -405,8 +417,10 @@ class AccountViewModel(
                     DeleteCloudDataResult.Cleared -> {
                         // Disconnect this phone from cloud sync so local attendance stays intact
                         // without immediately re-uploading the just-deleted data.
-                        account.signOut()
-                        cloudClearResult.value = CloudClearResult.Cleared
+                        cloudClearResult.value = when (account.signOut()) {
+                            SignOutcome.SignedOut -> CloudClearResult.Cleared
+                            SignOutcome.Failed -> CloudClearResult.SignOutFailed
+                        }
                     }
                     DeleteCloudDataResult.Unreachable -> {
                         cloudClearResult.value = CloudClearResult.Unreachable
@@ -538,10 +552,16 @@ class AccountViewModel(
                     // which case there is no cloud copy to restore from and the local rows are
                     // the last copy of that work. See this method's doc.
                     val owner = sync.attendanceOwner()
-                    if (owner?.terminated != true) {
-                        sync.restoreRemote(prompt.userId)
+                    if (owner?.userId == prompt.userId && !owner.terminated) {
+                        when (sync.restoreRemote(prompt.userId)) {
+                            SyncPassResult.Completed -> syncResult.value = AccountSyncResult.Synced
+                            SyncPassResult.Unreachable -> {
+                                syncResult.value = AccountSyncResult.Unreachable
+                                transitionPrompt.value = prompt
+                            }
+                            else -> syncResult.value = AccountSyncResult.Refused
+                        }
                     }
-                    sync.wake()
                 }
             }
         }
@@ -655,6 +675,7 @@ private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, v
 
 /** The outcome of explicitly erasing server-side attendance data. */
 sealed interface CloudClearResult {
+    data object SignOutFailed : CloudClearResult
     data object Cleared : CloudClearResult
     data object Unreachable : CloudClearResult
     data object Refused : CloudClearResult
@@ -663,6 +684,7 @@ sealed interface CloudClearResult {
 
 /** The one-line answers a Sync now press can get. Not an [AccountMessage]. */
 sealed interface AccountSyncResult {
+    data object CloudCleared : AccountSyncResult
     data object Paused : AccountSyncResult
 
     /** Attendance pass completed. */

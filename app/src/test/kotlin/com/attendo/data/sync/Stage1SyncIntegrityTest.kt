@@ -931,6 +931,15 @@ class Stage1SyncIntegrityTest {
         val sessionCloudIds = batch.bodies.getValue(SyncTable.SESSIONS).map { it.cloudId }
         assertEquals(2, sessionCloudIds.size)
         assertEquals("colliding retired sessions must receive distinct cloudIds", 2, sessionCloudIds.toSet().size)
+        val wire = batch.bodies.getValue(SyncTable.SESSIONS).map {
+            kotlinx.serialization.json.Json.decodeFromJsonElement(SessionRow.serializer(), it.body)
+        }
+        db.sessionDao().deleteAll()
+        store.applySessions(wire)
+        val restored = db.sessionDao().all()
+        assertEquals(2, restored.size)
+        assertTrue(restored.all { (it.patternId ?: 0L) < 0L })
+        assertEquals(2, restored.map { it.patternId }.distinct().size)
     }
 
     private companion object {

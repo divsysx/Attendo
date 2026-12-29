@@ -57,10 +57,12 @@ data class Timetable(
     val migrations: List<TimetableCutover> = emptyList(),
     val source: TimetableSource = TimetableSource.UNLOADED,
     val saturdayTransitions: Map<String, LocalDate> = emptyMap(),
+    val saturdayEffectiveFrom: Map<String, LocalDate> = emptyMap(),
 ) {
     val saturdayStarts by lazy {
-        TimetableMigration.saturdayStarts(bookings, migrations, subjects, stemExceptions)
-            .mapValues { (section, date) -> maxOf(date, saturdayTransitions[section] ?: LocalDate.MIN) }
+        // The signed dates override locally inferred transitions for the same sections.
+        TimetableMigration.saturdayStarts(bookings, migrations, subjects, stemExceptions,
+            saturdayTransitions + saturdayEffectiveFrom)
     }
     val recurringSaturdaySections: Set<String> get() = saturdayStarts.keys
 
@@ -344,6 +346,7 @@ class TimetableRepository(
         termHint = termHint,
         stemExceptions = stemExceptions,
         migrations = migrations,
+        saturdayEffectiveFrom = saturdayEffectiveFrom,
         source = source,
     )
 

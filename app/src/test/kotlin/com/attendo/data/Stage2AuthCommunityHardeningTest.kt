@@ -110,6 +110,102 @@ class Stage2AuthCommunityHardeningTest {
     }
 
     @Test
+    fun `failed sign out after deleting cloud data keeps the phone paused through restart`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        TestHttpServer().use { server ->
+            val client = CommunityClient(server.baseUrl, "test-anon-key", context)
+            try {
+                for (table in listOf("semesters", "courses", "patterns", "sessions", "accounts")) {
+                    server.handle("/rest/v1/$table", 200, "[]")
+                }
+                server.handle("/rest/v1/rpc/delete_my_cloud_data", 204, "")
+                server.handle("/auth/v1/logout", 503, """{"message":"offline"}""")
+                client.client.auth.importSession(UserSession(
+                    accessToken = "linked-token", refreshToken = "linked-refresh",
+                    expiresIn = 24.hours.inWholeSeconds, tokenType = "bearer",
+                    user = UserInfo(id = "student", aud = "authenticated", identities = listOf(
+                        Identity(id = "gh", identityData = buildJsonObject {}, identityId = "github-id",
+                            provider = "github", userId = "student"),
+                    )),
+                ), autoRefresh = false)
+                val manager = AccountManager(
+                    client = client, identityStore = CommunityIdentityStore(context), openInBrowser = {},
+                    discardLocalCommunityRows = {}, retireOutgoingIdentity = { error("unexpected retirement") },
+                    withSendsBlocked = { it() }, terminateLocalAttendanceClaim = {}, scope = scope,
+                )
+                db.attendanceSyncDao().putOwner(AttendanceSyncOwnerEntity(userId = "student", claimedAt = Instant.now()))
+                db.courseDao().insert(CourseEntity(name = "Local", code = "NEW", targetBasisPoints = 7500,
+                    colorArgb = 0, archived = false, cloudId = "old"))
+                fun engine() = AttendanceSyncEngine(
+                    context, db, SettingsStore(context), client, MutableStateFlow(AccountState.Linked("student")),
+                    validateAccount = { AuthLifecycleState.VALID }, preserveRemovedAccountAttendance = {}, scope = scope,
+                )
+                val vm = AccountViewModel(manager = manager, syncEngine = engine())
+                vm.deleteCloudData()
+                val result = awaitState(vm.state) { it.cloudClearResult != null }
+                assertTrue(server.writes.contains("/auth/v1/logout"))
+                assertNull(db.courseDao().all().single().cloudId)
+                val restarted = engine()
+                restarted.pullBeforeMigration()
+                restarted.syncNow()
+                assertFalse(server.writes.contains("/rest/v1/courses"))
+                assertEquals(com.attendo.ui.settings.CloudClearResult.SignOutFailed, result.cloudClearResult)
+                assertEquals(com.attendo.data.sync.SyncPassResult.CloudCleared("student"), restarted.syncNow())
+                assertEquals(com.attendo.data.sync.SyncPassResult.Completed, restarted.syncNow(resumeFor = "student"))
+                assertTrue(server.writes.contains("/rest/v1/courses"))
+            } finally {
+                scope.cancel()
+                client.client.close()
+            }
+        }
+    }
+
+    @Test
+    fun `interrupted returning account restore keeps every local course and session until retry`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        TestHttpServer().use { server ->
+            val client = CommunityClient(server.baseUrl, "test-anon-key", context)
+            try {
+                db.attendanceSyncDao().putOwner(AttendanceSyncOwnerEntity(userId = "student", claimedAt = Instant.now(),
+                    loggedOutEditsForUserId = "student"))
+                val course = db.courseDao().insert(CourseEntity(name = "Local", code = "NEW",
+                    targetBasisPoints = 7500, colorArgb = 0, archived = false, dirty = true))
+                db.sessionDao().insert(SessionEntity(courseId = course, patternId = null,
+                    date = LocalDate.parse("2026-08-10"), startHour = 9, unitsPlanned = 1, unitsMaskBits = 1,
+                    status = SessionStatus.HELD, kind = SessionKind.LECTURE, cancellationReason = null,
+                    room = null, note = "saved", approvedAt = null, lastEditedAt = null,
+                    movedToSessionId = null, movedFromSessionId = null, dirty = true))
+                val courses = db.courseDao().all()
+                val sessions = db.sessionDao().all()
+                for (table in listOf("semesters", "patterns", "accounts")) server.handle("/rest/v1/$table", 200, "[]")
+                server.handle("/rest/v1/courses", 200, """[{
+                    "user_id":"student","id":"cloud","code":"ALG","name":"Algorithms",
+                    "target_bp":7500,"color_argb":0,"archived":false,
+                    "client_updated_at":"2026-08-01T00:00:00Z","revision":2,"deleted_at":null
+                }]""")
+                server.handle("/rest/v1/sessions", 503, "{}")
+                val engine = AttendanceSyncEngine(
+                    context, db, SettingsStore(context), client, MutableStateFlow(AccountState.Linked("student")),
+                    validateAccount = { AuthLifecycleState.VALID }, preserveRemovedAccountAttendance = {}, scope = scope,
+                )
+                engine.withSyncPaused { engine.restoreRemote("student") }
+                assertEquals(courses, db.courseDao().all())
+                assertEquals(sessions, db.sessionDao().all())
+                assertTrue(engine.hasLoggedOutEdits("student"))
+                server.handle("/rest/v1/sessions", 200, "[]")
+                engine.withSyncPaused { engine.restoreRemote("student") }
+                assertEquals("ALG", db.courseDao().all().single().code)
+                assertTrue(db.sessionDao().all().isEmpty())
+                assertFalse(engine.hasLoggedOutEdits("student"))
+                assertTrue(server.writes.isEmpty())
+            } finally {
+                scope.cancel()
+                client.client.close()
+            }
+        }
+    }
+
+    @Test
     fun `empty phone prompts before restoring and cancellation leaves both copies alone`() =
         checkRestoreAfterCancel(addLocalCourse = false)
 

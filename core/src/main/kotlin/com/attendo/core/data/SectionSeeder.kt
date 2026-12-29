@@ -213,6 +213,7 @@ object SectionSeeder {
         defaultTarget: Percent = Percent.DEFAULT_TARGET,
         startFor: (courseCode: String) -> LocalDate = { termStart },
         stemExceptions: Set<String> = emptySet(),
+        saturdayFrom: LocalDate? = null,
     ): SeedPlan {
         val mine = RoomAvailability.forSection(bookings, section)
         val bySubject = mine.groupBy { baseCode(it.subject, subjects, stemExceptions) }
@@ -233,6 +234,7 @@ object SectionSeeder {
                     subjects = subjects,
                     defaultTarget = defaultTarget,
                     effectiveFrom = startFor(code + part.suffix),
+                    saturdayFrom = saturdayFrom,
                     primaryBatchSelected = primaryBatchSelected,
                 )
             }
@@ -343,6 +345,7 @@ object SectionSeeder {
         subjects: Glossary,
         defaultTarget: Percent,
         effectiveFrom: LocalDate,
+        saturdayFrom: LocalDate?,
         primaryBatchSelected: Boolean = false,
     ): SeedProposal {
         val course = Course(
@@ -364,7 +367,10 @@ object SectionSeeder {
                     units = booking.units,
                     kind = part.kindOf(booking),
                     room = booking.room,
-                    effectiveFrom = effectiveFrom,
+                    // An earlier manual working day does not backdate a newly moved slot.
+                    effectiveFrom = if (booking.dayOfWeek == DayOfWeek.SATURDAY && saturdayFrom != null) {
+                        maxOf(effectiveFrom, saturdayFrom)
+                    } else effectiveFrom,
                 )
             }
         val batches = rows.mapNotNull { it.batch }.distinct().sorted()

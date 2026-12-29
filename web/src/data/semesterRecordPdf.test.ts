@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PDFDocument } from 'pdf-lib';
+import { PDFDocument, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
 import {
   AttendanceStart,
   ClassSession,
@@ -12,6 +12,26 @@ import {
 import { renderSemesterRecordPdf } from './semesterRecordPdf';
 
 describe('SemesterRecordRenderer + renderSemesterRecordPdf (Web vector A4 PDF)', () => {
+  it('embeds the Hindi display name आशा with a Unicode mapping instead of question marks', async () => {
+    const doc = SemesterRecordRenderer.render({
+      semester: new Semester({ id: 1, year: 2026, type: 'ODD', startDate: '2026-07-28', endDate: '2026-11-20' }),
+      courses: [], sessions: [], overallTarget: Percent.ofBasisPoints(7500),
+      start: new AttendanceStart('UNIVERSITY', null), today: '2026-10-01',
+      displayName: 'आशा', section: null, batch: null, exportedOn: '2026-12-01',
+    });
+    const pdf = await PDFDocument.load(await renderSemesterRecordPdf(doc));
+    const streams = pdf.context.enumerateIndirectObjects().flatMap(([, obj]) =>
+      obj instanceof PDFRawStream ? [new TextDecoder().decode(decodePDFRawStream(obj).decode())] : []);
+    const cmap = streams.find(stream => stream.includes('beginbfchar'));
+    expect(cmap).toBeDefined();
+    const glyphs = Array.from('आशा', ch => {
+      const code = ch.charCodeAt(0).toString(16).padStart(4, '0');
+      return cmap!.match(new RegExp('<([0-9a-f]+)>\\s+<' + code + '>', 'i'))?.[1];
+    });
+    expect(glyphs.every(Boolean)).toBe(true);
+    expect(streams.some(stream => stream.includes('<' + glyphs.join('') + '> Tj'))).toBe(true);
+  });
+
   it('renders a valid A4 PDF matching Android geometry, pagination, and muted em-dash on 0-held courses', async () => {
     const semester = new Semester({
       id: 1,

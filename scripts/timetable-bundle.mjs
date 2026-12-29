@@ -5,6 +5,8 @@
  * Usage:
  *   node scripts/timetable-bundle.mjs keygen [--key <path>] [--force]
  *   node scripts/timetable-bundle.mjs build --sequence <N> --revision <label> [options]
+ *   Optional --saturday-effective-from <file.json> maps section names to YYYY-MM-DD.
+ *   Carry the dates forward on subsequent revisions of the same term.
  *   node scripts/timetable-bundle.mjs verify [timetables/latest.json] [--pubkey <base64>]
  *
  * Private key storage (strictly outside git):
@@ -339,6 +341,14 @@ function validatePayload(payload) {
     throw new Error('recurringSaturdaySections must be an array of non-blank strings');
   }
 
+  if (payload.saturdayEffectiveFrom !== undefined) {
+    const dates = payload.saturdayEffectiveFrom;
+    if (!dates || typeof dates !== 'object' || Array.isArray(dates) ||
+        Object.entries(dates).some(([section, date]) =>
+          !section || section.trim() !== section || typeof date !== 'string' || !isValidIsoDate(date))) {
+      throw new Error('saturdayEffectiveFrom must map section names to ISO dates');
+    }
+  }
   if (!Array.isArray(payload.migrations)) {
     throw new Error('migrations must be an array');
   }
@@ -516,6 +526,9 @@ function cmdBuild(args) {
     termHint,
     stemExceptions,
     recurringSaturdaySections,
+    ...(args['saturday-effective-from'] !== undefined && {
+      saturdayEffectiveFrom: JSON.parse(fs.readFileSync(args['saturday-effective-from'], 'utf8')),
+    }),
     migrations,
     subjects,
     faculty,

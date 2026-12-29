@@ -78,6 +78,8 @@ data class AttendanceSyncStateEntity(
     val accountsFingerprint: String? = null,
     /** An empty phone found cloud attendance. Keep writes paused across process death and local edits. */
     @ColumnInfo(defaultValue = "0") val restorePending: Boolean = false,
+    /** Only explicit re-upload consent may resume this account after a cloud clear. */
+    @ColumnInfo(defaultValue = "0") val cloudClearedPaused: Boolean = false,
 )
 
 /**

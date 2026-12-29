@@ -10,6 +10,7 @@ import {
   TimeGrid,
   dayOfWeekValue,
   dayShortName,
+  maxIsoDate,
 } from '../model';
 import { Glossary } from './glossary';
 import { RoomAvailability } from './roomAvailability';
@@ -301,6 +302,7 @@ export const SectionSeeder = {
     defaultTarget: Percent = Percent.DEFAULT_TARGET,
     startFor: (courseCode: string) => IsoDate = () => termStart,
     stemExceptions: ReadonlySet<string> = new Set(),
+    saturdayFrom?: IsoDate,
   ): SeedPlan {
     const mine = RoomAvailability.forSection(bookings, section);
     const bySubject = new Map<string, RoomBooking[]>();
@@ -369,7 +371,8 @@ export const SectionSeeder = {
               units: b.units,
               kind: kindOfPart(part, b),
               room: b.room,
-              effectiveFrom,
+              effectiveFrom: b.dayOfWeek === 'SATURDAY' && saturdayFrom
+                ? maxIsoDate(effectiveFrom, saturdayFrom) : effectiveFrom,
             }),
         );
 

@@ -71,35 +71,19 @@ function displayPercent(percent: Percent | null): string {
   return `${percent.format(2)}%`;
 }
 
-/**
- * Strips any character outside WinAnsi encoding (Helvetica StandardFont supports ASCII +
- * em-dash `—` U+2014, en-dash `–` U+2013, middle dot `·` U+00B7, Latin-1 accents) so
- * `pdf-lib` never throws on unusual Unicode in a student's custom display name or note.
- */
-function sanitizeWinAnsi(font: PDFFont, text: string): string {
-  let out = '';
-  for (const ch of text) {
-    try {
-      font.encodeText(ch);
-      out += ch;
-    } catch {
-      out += '?';
-    }
-  }
-  return out;
-}
+// The PDF renderer itself is lazy. Fetch the font and shaping engine only for
+// records that use Devanagari, then embed just the glyphs this document uses.
+const devanagari = /\p{Script=Devanagari}/u;
 
-function ellipsize(font: PDFFont, rawText: string, size: number, maxWidth: number): string {
-  const text = sanitizeWinAnsi(font, rawText);
+function ellipsize(font: PDFFont, text: string, size: number, maxWidth: number): string {
   if (font.widthOfTextAtSize(text, size) <= maxWidth) return text;
   const ellipsis = '…';
-  const safeEllipsis = sanitizeWinAnsi(font, ellipsis);
-  const ellipsisW = font.widthOfTextAtSize(safeEllipsis, size);
+  const ellipsisW = font.widthOfTextAtSize(ellipsis, size);
   let end = text.length;
   while (end > 0 && font.widthOfTextAtSize(text.slice(0, end), size) + ellipsisW > maxWidth) {
     end -= 1;
   }
-  return end > 0 ? `${text.slice(0, end)}${safeEllipsis}` : safeEllipsis;
+  return end > 0 ? `${text.slice(0, end)}${ellipsis}` : ellipsis;
 }
 
 interface TextStyle {
@@ -129,6 +113,23 @@ export async function renderSemesterRecordPdf(doc: SemesterRecordDoc): Promise<U
   const regular = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
 
+  const customText = [
+    doc.displayName, doc.section, doc.batch,
+    ...doc.courses.flatMap(row => [row.name, row.code]),
+    ...doc.sessions.map(row => row.courseCode),
+  ];
+  const noto = customText.some(text => text && devanagari.test(text))
+    ? await (await import('./pdfDevanagari')).embedDevanagari(pdf) : null;
+  const latinChars = new Set(regular.getCharacterSet());
+  const notoChars = new Set(noto?.getCharacterSet());
+
+  function textRun(text: string, style: TextStyle, width?: number) {
+    const font = noto && devanagari.test(text) ? noto : style.font;
+    const chars = font === noto ? notoChars : latinChars;
+    const safe = Array.from(text, ch => chars.has(ch.codePointAt(0)!) ? ch : '?').join('');
+    return { font, value: width === undefined ? safe : ellipsize(font, safe, style.size, width) };
+  }
+
   const styles = {
     title: makeStyle(bold, 20, INK),
     subhead: makeStyle(regular, 14, INK),
@@ -150,25 +151,25 @@ export async function renderSemesterRecordPdf(doc: SemesterRecordDoc): Promise<U
 
   const toPdfY = (topDownY: number): number => PAGE_HEIGHT - topDownY;
 
-  function drawLeft(text: string, x: number, baselineTopDownY: number, style: TextStyle): void {
-    const safe = sanitizeWinAnsi(style.font, text);
+  function drawLeft(text: string, x: number, baselineTopDownY: number, style: TextStyle, width?: number): void {
+    const { font, value: safe } = textRun(text, style, width);
     page.drawText(safe, {
       x,
       y: toPdfY(baselineTopDownY),
       size: style.size,
-      font: style.font,
+      font,
       color: style.color,
     });
   }
 
   function drawRight(text: string, rightX: number, baselineTopDownY: number, style: TextStyle): void {
-    const safe = sanitizeWinAnsi(style.font, text);
-    const width = style.font.widthOfTextAtSize(safe, style.size);
+    const { font, value: safe } = textRun(text, style);
+    const width = font.widthOfTextAtSize(safe, style.size);
     page.drawText(safe, {
       x: rightX - width,
       y: toPdfY(baselineTopDownY),
       size: style.size,
-      font: style.font,
+      font,
       color: style.color,
     });
   }
@@ -256,8 +257,8 @@ export async function renderSemesterRecordPdf(doc: SemesterRecordDoc): Promise<U
         courseHeader();
       }
       const baseline = y + (COURSE_ROW - styles.body.lineHeight) / 2 + styles.body.ascent;
-      drawLeft(ellipsize(bold, row.code, styles.bodyBold.size, COL_CODE_WIDTH), COL_CODE, baseline, styles.bodyBold);
-      drawLeft(ellipsize(regular, row.name, styles.body.size, COL_NAME_WIDTH), COL_NAME, baseline, styles.body);
+      drawLeft(row.code, COL_CODE, baseline, styles.bodyBold, COL_CODE_WIDTH);
+      drawLeft(row.name, COL_NAME, baseline, styles.body, COL_NAME_WIDTH);
       drawRight(String(row.unitsHeld), COL_HELD_R, baseline, styles.body);
       drawRight(String(row.unitsAttended), COL_ATT_R, baseline, styles.body);
       const pctStyle =
@@ -297,10 +298,10 @@ export async function renderSemesterRecordPdf(doc: SemesterRecordDoc): Promise<U
       const baseline = y + (SESSION_ROW - styles.body.lineHeight) / 2 + styles.body.ascent;
       drawLeft(formatDateDMMMYYYY(row.date), S_DATE, baseline, styles.body);
       drawLeft(`${String(row.startHour).padStart(2, '0')}:00`, S_TIME, baseline, styles.body);
-      drawLeft(ellipsize(regular, row.courseCode, styles.body.size, S_COURSE_WIDTH), S_COURSE, baseline, styles.body);
+      drawLeft(row.courseCode, S_COURSE, baseline, styles.body, S_COURSE_WIDTH);
       drawRight(String(row.unitsPlanned), S_HRS_R, baseline, styles.body);
       drawRight(String(row.unitsAttended), S_ATT_R, baseline, styles.body);
-      drawLeft(ellipsize(regular, row.statusLabel, styles.muted.size, S_STATUS_WIDTH), S_STATUS, baseline, styles.muted);
+      drawLeft(row.statusLabel, S_STATUS, baseline, styles.muted, S_STATUS_WIDTH);
       y += SESSION_ROW;
     }
   }

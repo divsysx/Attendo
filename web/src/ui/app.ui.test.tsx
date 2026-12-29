@@ -245,6 +245,22 @@ describe('Attendo Web Stage 3 UI', () => {
     expect(await db.semesters.toArray()).toMatchObject([{ startDate: '2026-01-12', endDate: '2026-05-08' }]);
   });
 
+  it('preserves a manual Saturday without backdating a later move onto Saturdays', async () => {
+    const section = '2nd Yr ECE-A';
+    const { services, db } = createTestServices({ bundle: {
+      ...createSampleBundle(), saturdayEffectiveFrom: new Map([[section, '2026-01-17']]),
+      bookings: [new RoomBooking({ dayOfWeek: 'SATURDAY', section,
+        subject: 'SNKT', startHour: 9, units: 2, room: null })],
+    } });
+    await db.settings.put({ ...DEFAULT_SETTINGS, section, termStart: '2026-01-05', termEnd: '2026-05-15',
+      workingSaturdays: ['2026-01-10'] });
+    render(<MemoryRouter initialEntries={['/seed']}><AttendoApp services={services} todayOverride="2026-01-26" /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: /Create 1 courses?/i }));
+    await screen.findByText('Overall attendance');
+    expect((await db.settings.get('singleton'))?.workingSaturdays).toEqual(['2026-01-10']);
+    expect((await db.sessions.toArray()).map(s => s.date).sort()).toEqual(['2026-01-17', '2026-01-24']);
+  });
+
   it.each([
     [null, ['2026-01-10', '2026-01-17', '2026-01-24']],
     ['2026-01-17', ['2026-01-17', '2026-01-24']],

@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AttendanceSyncPolicy, formatIsoInstant, parseIsoInstantMs } from '../core';
 import { createAttendanceRepo } from './attendanceRepo';
+import { DEFAULT_SETTINGS } from './attendanceScope';
 import { createAuthStore } from './authStore';
 import { createBackupService } from './backupService';
 import { createAttendoDb, type AttendoDb } from './db';
@@ -207,7 +208,103 @@ describe('SyncEngine (PULL -> PUSH, C1/C2/C4/C7/C9/L2)', () => {
     store.dispose();
   });
 
-  it('quarantines Android history, prunes invalid drafts and uploads only current sessions', async () => {
+  it('restores offline reviews after rollover on another device without obsolete drafts', async () => {
+    const engine = await seed(3);
+    await db.semesters.update(1, { cloudId: null });
+    await db.courses.update(1, { cloudId: null });
+    await db.patterns.update(1, { cloudId: null });
+    await db.sessions.toCollection().modify({ cloudId: null });
+    await db.sessions.update(2, { status: 'CANCELLED', cancellationReason: 'OTHER' });
+    await db.sessions.update(3, { status: 'SCHEDULED' });
+    await createAttendanceRepo(db).rollOver(1, {
+      year: 2027, type: 'ODD', startDate: '2027-07-20', endDate: '2027-11-20',
+    });
+    expect(await engine.syncNow('u')).toEqual({ ok: true });
+    expect(cloud.sessions.size).toBe(2);
+    const other = createAttendoDb(crypto.randomUUID());
+    try {
+      const receiver = createSyncEngine({ db: other, transport: cloud });
+      expect((await receiver.sync('u')).reason).toBe('restore_required');
+      expect(await receiver.restoreFromCloud('u')).toEqual({ ok: true });
+      const pattern = await other.patterns.toCollection().first();
+      expect(pattern?.id).toBeDefined();
+      expect(await other.sessions.orderBy('date').toArray()).toMatchObject([
+        { status: 'HELD', unitsMaskBits: 1, patternId: pattern!.id, courseId: pattern!.courseId },
+        { status: 'CANCELLED', cancellationReason: 'OTHER', patternId: pattern!.id },
+      ]);
+    } finally {
+      await other.delete();
+    }
+  });
+
+  it('keeps newer edits to all five tables when the server clamps in-flight writes', async () => {
+    const engine = await seed(1);
+    await db.settings.put({ ...DEFAULT_SETTINGS, clientUpdatedAt: 900000 });
+    const sent = { clientUpdatedAt: 900000 };
+    await db.semesters.update(1, sent);
+    await db.courses.update(1, sent);
+    await db.patterns.update(1, sent);
+    await db.sessions.update(1, sent);
+    const duringUpload = async <T extends { id: string; client_updated_at: string }>(
+      rows: T[], edit: () => Promise<unknown>,
+    ) => {
+      expect(parseIsoInstantMs(rows[0]!.client_updated_at)).toBe(900000);
+      await edit();
+      return [{ id: rows[0]!.id, revision: 1, client_updated_at: formatIsoInstant(400000) }];
+    };
+    const newer = { clientUpdatedAt: 900001 };
+    vi.spyOn(cloud, 'upsertSemesters').mockImplementationOnce(rows =>
+      duringUpload(rows, () => db.semesters.update(1, newer)));
+    vi.spyOn(cloud, 'upsertCourses').mockImplementationOnce(rows =>
+      duringUpload(rows, () => db.courses.update(1, newer)));
+    vi.spyOn(cloud, 'upsertPatterns').mockImplementationOnce(rows =>
+      duringUpload(rows, () => db.patterns.update(1, newer)));
+    vi.spyOn(cloud, 'upsertSessions').mockImplementationOnce(rows =>
+      duringUpload(rows, () => db.sessions.update(1, { ...newer, unitsMaskBits: 0 })));
+    vi.spyOn(cloud, 'upsertAccount').mockImplementationOnce(async row => {
+      expect(parseIsoInstantMs(row.client_updated_at)).toBe(900000);
+      await db.settings.update('singleton', newer);
+      return { client_updated_at: formatIsoInstant(400000), revision: 1 };
+    });
+    await engine.pushOnlyForTest('u');
+    for (const table of [db.semesters, db.courses, db.patterns, db.sessions, db.settings]) {
+      expect((await table.toCollection().first())?.clientUpdatedAt).toBe(900001);
+    }
+  });
+
+  it('round trips retired and extra sessions through cloud restore and CSV', async () => {
+    const engine = await seed(2);
+    await db.sessions.update(1, { patternId: -1 });
+    await db.sessions.update(2, { patternId: null });
+    await engine.pushOnlyForTest('u');
+    const other = createAttendoDb(crypto.randomUUID());
+    try {
+      const receiver = createSyncEngine({ db: other, transport: cloud });
+      await receiver.sync('u');
+      expect(await receiver.restoreFromCloud('u')).toEqual({ ok: true });
+      const [retired, extra] = await other.sessions.orderBy('date').toArray();
+      expect(retired!.patternId).toBeLessThan(0);
+      expect(extra!.patternId).toBeNull();
+      const csv = await createBackupService({ db: other }).exportCsv();
+      expect(csv.split('\n').slice(1, 3).map(row => row.split(',')[12])).toEqual(['generated', 'adhoc']);
+    } finally {
+      await other.delete();
+    }
+  });
+
+  it('uploads the winning mark when a previously acknowledged slot adopts a different cloud ID', async () => {
+    const engine = await seed(1);
+    await engine.pushOnlyForTest('u');
+    const [mark] = [...cloud.sessions.values()];
+    const replacement = crypto.randomUUID();
+    cloud.sessions.delete(mark!.id);
+    await cloud.upsertSessions([{ ...mark!, id: replacement, units_mask_bits: 0,
+      client_updated_at: formatIsoInstant(500) }]);
+    expect(await engine.syncNow('u')).toEqual({ ok: true });
+    expect(cloud.sessions.get(replacement)?.units_mask_bits).toBe(1);
+  });
+
+  it('retains clean Android history without resending it and prunes invalid drafts', async () => {
     const engine = await seed(2);
     await engine.pushOnlyForTest('u');
     const old = [...cloud.courses.values()][0]!;
@@ -238,8 +335,9 @@ describe('SyncEngine (PULL -> PUSH, C1/C2/C4/C7/C9/L2)', () => {
     expect((await db.courses.toArray()).map(c => c.code)).toEqual(['M1']);
   });
 
-  it('rechecks active membership between session chunks during rollover', async () => {
+  it('rechecks draft eligibility between session chunks during rollover', async () => {
     const engine = await seed(463);
+    await db.sessions.toCollection().modify({ status: 'SCHEDULED' });
     const push = cloud.upsertSessions.bind(cloud);
     vi.spyOn(cloud, 'upsertSessions').mockImplementationOnce(async rows => {
       const result = await push(rows);

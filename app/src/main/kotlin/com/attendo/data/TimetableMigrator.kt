@@ -166,6 +166,7 @@ class TimetableMigrator(
                         TimetableMigration.effectiveFromFor(code, effectiveFrom, applicableCutovers)
                     },
                     stemExceptions = timetable.stemExceptions,
+                    saturdayFrom = timetable.saturdayStarts[section],
                 ).proposals,
                 effectiveFrom = effectiveFrom,
                 renames = renames,

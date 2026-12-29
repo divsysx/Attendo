@@ -71,7 +71,7 @@ data class AcademicCalendar(
      */
     fun withEverySaturdayWorking(from: LocalDate = recurringSaturdayFrom ?: termStart): AcademicCalendar =
         copy(
-            workingSaturdays = saturdaysInTerm().filterTo(mutableSetOf()) { it >= from },
+            workingSaturdays = workingSaturdays + saturdaysInTerm().filter { it >= from },
             recurringSaturdayFrom = maxOf(from, termStart),
         )
 

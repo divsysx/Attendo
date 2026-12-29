@@ -175,7 +175,7 @@ export function createTimetableStore(options: TimetableStoreOptions): TimetableS
         const change = next.migrations.find(m => m.sequence > previous.sequence)?.effectiveFrom;
         const oldSections = RecurringSaturdays.sectionsOf(previous.bookings);
         for (const section of RecurringSaturdays.sectionsOf(next.bookings)) {
-          const start = oldSections.has(section) ? previous.saturdayTransitions?.get(section) : change;
+          const start = oldSections.has(section) ? TimetableMigration.saturdayCutover(previous, section) : change;
           if (start) saturdayTransitions.set(section, start);
         }
       }
@@ -273,6 +273,7 @@ export function createTimetableStore(options: TimetableStoreOptions): TimetableS
           undefined,
           code => TimetableMigration.effectiveFromFor(code, firstEffective, pendingCutovers),
           currentBundle.stemExceptions,
+          TimetableMigration.saturdayCutover(currentBundle, input.section),
         );
         const composedRenames = TimetableMigration.composeRenames(pendingCutovers);
         const plan = TimetableMigration.plan(

@@ -342,6 +342,24 @@ fun AccountTransitionDialogs(
     val state by viewModel.state.collectAsStateWithLifecycle()
     state.transitionPrompt?.let { prompt ->
         when (prompt) {
+            is AccountTransitionPrompt.Reupload -> AlertDialog(
+                onDismissRequest = viewModel::cancelAccountSwitch,
+                containerColor = MaterialTheme.colorScheme.surface,
+                title = { Text("Upload local attendance again?") },
+                text = {
+                    Text(
+                        "You deleted your cloud attendance. Re-uploading will copy this phone's attendance " +
+                            "to your account and resume sync.",
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                    )
+                },
+                confirmButton = {
+                    AttendoPrimaryButton(onClick = viewModel::confirmReupload) { Text("Re-upload to cloud") }
+                },
+                dismissButton = {
+                    TextButton(onClick = viewModel::cancelAccountSwitch) { Text("Cancel") }
+                },
+            )
             is AccountTransitionPrompt.RestoreFromCloud -> {
                 AlertDialog(
                     onDismissRequest = viewModel::cancelRestore,
@@ -586,6 +604,8 @@ private fun AccountContent(
             item {
                 val isError = result != CloudClearResult.Cleared
                 val text = when (result) {
+                    CloudClearResult.SignOutFailed ->
+                        "Cloud attendance was erased. Sign-out failed. Sync is paused until you choose to re-upload."
                     CloudClearResult.Cleared ->
                         "Cloud attendance data was erased. Your local attendance on this phone was kept and cloud sync was disconnected."
                     CloudClearResult.Unreachable ->
@@ -700,6 +720,7 @@ internal fun attendanceSetAsideExplanation(): String =
         "It's not part of this account. Clearing Attendo's data removes it."
 
 internal fun accountSyncResultLabel(result: AccountSyncResult): String = when (result) {
+    AccountSyncResult.CloudCleared -> "Cloud data deleted. Sync paused until you approve re-upload."
     AccountSyncResult.Paused -> "Sync paused. Tap Sync now to restore your attendance."
     AccountSyncResult.Synced -> SYNC_NOW_SYNCED
     AccountSyncResult.Unreachable -> SYNC_NOW_UNREACHABLE

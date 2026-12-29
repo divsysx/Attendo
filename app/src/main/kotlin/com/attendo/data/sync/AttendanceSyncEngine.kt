@@ -122,7 +122,6 @@ class AttendanceSyncEngine(
     // Conflation keeps background wakes from reopening a dismissed prompt.
     private val _restoreRequiredFor = MutableStateFlow<String?>(null)
     val restoreRequiredFor: StateFlow<String?> = _restoreRequiredFor
-    private var approvedRestoreFor: String? = null
 
     /** Bumped by every trigger; conflated, so a storm of them is one extra pass. */
     private val wakeups = MutableStateFlow(0L)
@@ -304,10 +303,13 @@ class AttendanceSyncEngine(
         clearSafetySnapshot()
     }
 
-    suspend fun restoreRemote(userId: String) {
-        store.restoreRemote(userId)
-        // Returning-account reconciliation already obtained explicit restore consent.
-        approvedRestoreFor = userId
+    /** Called under launchTransition's passGate after explicit returning-account consent. */
+    suspend fun restoreRemote(userId: String): SyncPassResult {
+        val remote = api ?: return SyncPassResult.NotLinked
+        if (validateAccount().forbidsAuthenticatedWork) return SyncPassResult.AccountGone
+        if ((accountState.value as? AccountState.Linked)?.uid != userId ||
+            !store.hasLoggedOutEdits(userId)) return SyncPassResult.Refused
+        return restoreFromCloud(remote, userId, replaceReturning = true)
     }
 
     /**
@@ -351,11 +353,11 @@ class AttendanceSyncEngine(
      * is up to date." is then a statement about the account, which is what the student was
      * asking.
      */
-    suspend fun syncNow(restoreFor: String? = null): SyncPassResult = passGate.withLock {
+    suspend fun syncNow(restoreFor: String? = null, resumeFor: String? = null): SyncPassResult = passGate.withLock {
         val lifecycle = validateAccount()
         Log.d(TAG, "operation: syncNow, lifecycle verdict: $lifecycle (forbidsAuthenticatedWork: ${lifecycle.forbidsAuthenticatedWork})")
         if (lifecycle.forbidsAuthenticatedWork) return@withLock SyncPassResult.AccountGone
-        val result = runPass(AttendanceSyncPolicy.PullScope.RECONCILE, restoreFor)
+        val result = runPass(AttendanceSyncPolicy.PullScope.RECONCILE, restoreFor, resumeFor)
         Log.d(TAG, "operation: syncNow, runPass returned: $result")
         result
     }
@@ -394,6 +396,7 @@ class AttendanceSyncEngine(
     private suspend fun runPass(
         scope: AttendanceSyncPolicy.PullScope,
         restoreFor: String? = null,
+        resumeFor: String? = null,
     ): SyncPassResult {
         val api = api ?: run {
             Log.d(TAG, "operation: runPass, api is null -> NotLinked")
@@ -411,6 +414,7 @@ class AttendanceSyncEngine(
         Log.d(TAG, "operation: runPass, started for userId: $userId, accountState: ${accountState.value::class.simpleName}")
 
         if (restoreFor != null && userId != restoreFor) return SyncPassResult.Refused
+        if (resumeFor != null && userId != resumeFor) return SyncPassResult.Refused
 
         // The account question has already been asked — see the doc on this method for why it
         // is not asked a second time in here. Only a server-authoritative "gone" (or the
@@ -480,9 +484,11 @@ class AttendanceSyncEngine(
         }
 
         // Automatic and manual passes both stop before applying pages or sending deletions.
-        val approved = approvedRestoreFor == userId
-        approvedRestoreFor = null
-        if (restoreFor != null || approved) {
+        if (store.stateOrNull(userId)?.cloudClearedPaused == true) {
+            if (resumeFor != userId) return SyncPassResult.CloudCleared(userId)
+            store.resumeAfterCloudClear(userId)
+        }
+        if (restoreFor != null) {
             val result = restoreFromCloud(api, userId)
             if (result == SyncPassResult.Completed) _restoreRequiredFor.value = null
             return result
@@ -609,8 +615,10 @@ class AttendanceSyncEngine(
         return SyncPassResult.Completed
     }
 
-    /** Stage the full read before touching Room. A failed page leaves a retryable empty phone. */
-    private suspend fun restoreFromCloud(api: AttendanceSyncApi, userId: String): SyncPassResult {
+    /** Stage the full read before touching Room, including for populated returning accounts. */
+    private suspend fun restoreFromCloud(
+        api: AttendanceSyncApi, userId: String, replaceReturning: Boolean = false,
+    ): SyncPassResult {
         suspend fun <T> download(table: SyncTable, serializer: KSerializer<T>, revision: (T) -> Long): List<T>? {
             val rows = mutableListOf<T>()
             var after = 0L
@@ -640,7 +648,7 @@ class AttendanceSyncEngine(
             accounts.rows.any { it.userId != userId }
         ) return SyncPassResult.Refused
 
-        if (!store.applyCloudRestore(userId, semesters, courses, patterns, sessions, now())) {
+        if (!store.applyCloudRestore(userId, semesters, courses, patterns, sessions, now(), replaceReturning)) {
             return SyncPassResult.Refused
         }
         accounts.rows.firstOrNull()?.let { applyAccount(userId, it) }
@@ -1000,6 +1008,9 @@ class AttendanceSyncEngine(
         val currentApi = api ?: return DeleteCloudDataResult.NotLinked
         val account = accountState.value as? AccountState.Linked ?: return DeleteCloudDataResult.NotLinked
         return passGate.withLock {
+            if ((accountState.value as? AccountState.Linked)?.uid != account.uid) {
+                return@withLock DeleteCloudDataResult.NotLinked
+            }
             when (currentApi.deleteMyCloudData()) {
                 is AttendanceSyncApi.PushResult.Ok -> {
                     store.resetCloudSyncMetadata(account.uid)
@@ -1053,6 +1064,7 @@ class AttendanceSyncEngine(
  * [Unreachable], never deletion.
  */
 sealed interface SyncPassResult {
+    data class CloudCleared(val userId: String) : SyncPassResult
     data class RestoreRequired(val userId: String) : SyncPassResult
 
     /** Pull committed, push ran, cursor stamped. */

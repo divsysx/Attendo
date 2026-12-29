@@ -188,6 +188,7 @@ data class SessionRow(
     @SerialName("user_id") val userId: String,
     @SerialName("course_id") val courseId: String,
     @SerialName("pattern_id") val patternId: String? = null,
+    @SerialName("is_retired") val isRetired: Boolean = false,
     val date: String,
     @SerialName("start_hour") val startHour: Int,
     @SerialName("units_planned") val unitsPlanned: Int,
@@ -218,6 +219,7 @@ fun SessionEntity.toRow(
     userId = userId,
     courseId = courseCloudId,
     patternId = patternCloudId,
+    isRetired = (patternId ?: 0L) < 0L,
     date = date.toString(),
     startHour = startHour,
     unitsPlanned = unitsPlanned,
@@ -418,10 +420,11 @@ internal fun SessionRow.toEntity(
     return SessionEntity(
         id = existing?.id ?: 0L,
         courseId = courseId,
-        // A pattern this device does not have reads as no pattern. The column is deliberately
-        // not a foreign key, and a class that outlives the slot that produced it is an
-        // ordinary state — see `SessionEntity.patternId`.
-        patternId = patternId,
+        // A stable negative marker distinct from ad-hoc null and local positive Room IDs.
+        // Use the same 52 UUID bits as Web so the marker is an exact JS integer.
+        patternId = if (isRetired && patternId == null) {
+            -1L - id.replace("-", "").takeLast(13).toLong(16)
+        } else patternId,
         date = on,
         startHour = startHour.coerceIn(9, 17),
         unitsPlanned = planned,

@@ -44,6 +44,7 @@ export interface TimetableBundle {
   readonly termHint: TermHint | null;
   readonly stemExceptions: ReadonlySet<string>;
   readonly recurringSaturdaySections: ReadonlySet<string>;
+  readonly saturdayEffectiveFrom?: ReadonlyMap<string, IsoDate>;
   /** Local evidence from successive verified grids. Never part of the signed payload. */
   readonly saturdayTransitions?: ReadonlyMap<string, IsoDate>;
   readonly migrations: readonly TimetableCutover[];
@@ -66,6 +67,7 @@ const PAYLOAD_ALLOWED_KEYS = new Set([
   'termHint',
   'stemExceptions',
   'recurringSaturdaySections',
+  'saturdayEffectiveFrom',
   'migrations',
   'subjects',
   'faculty',
@@ -397,6 +399,18 @@ export const TimetableBundleCodec = {
       }
     }
 
+    const saturdayEffectiveFrom = new Map<string, IsoDate>();
+    const starts = payloadNode.entries.get('saturdayEffectiveFrom');
+    if (starts) {
+      if (starts.kind !== 'object') return { valid: false, reason: 'saturdayEffectiveFrom must be an object' };
+      for (const [section, value] of starts.entries) {
+        const date = value.kind === 'string' && parseIsoDate(value.value);
+        if (!section || section.trim() !== section || !date) {
+          return { valid: false, reason: 'Invalid saturdayEffectiveFrom section or date' };
+        }
+        saturdayEffectiveFrom.set(section, date);
+      }
+    }
     // migrations
     const migrations: TimetableCutover[] = [];
     const migNode = payloadNode.entries.get('migrations');
@@ -625,6 +639,7 @@ export const TimetableBundleCodec = {
         termHint,
         stemExceptions,
         recurringSaturdaySections,
+        saturdayEffectiveFrom,
         migrations,
         subjects: new Glossary(subjectsMap),
         faculty: new Glossary(facultyMap),

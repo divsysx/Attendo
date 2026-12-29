@@ -83,10 +83,18 @@ const DEFAULT_CUTOVER: TimetableCutover = {
 };
 
 export const TimetableMigration = {
+  saturdayCutover(
+    timetable: Pick<TimetableBundle, 'saturdayEffectiveFrom' | 'saturdayTransitions'>,
+    section: string,
+  ): IsoDate | undefined {
+    return timetable.saturdayEffectiveFrom?.get(section.trim()) ?? timetable.saturdayTransitions?.get(section.trim());
+  },
+
   calendarForSection(
     calendar: AcademicCalendar,
     section: string | null,
-    timetable: Pick<TimetableBundle, 'bookings' | 'subjects' | 'stemExceptions' | 'migrations' | 'saturdayTransitions'> | null,
+    timetable: Pick<TimetableBundle, 'bookings' | 'subjects' | 'stemExceptions' | 'migrations' |
+      'saturdayEffectiveFrom' | 'saturdayTransitions'> | null,
   ): AcademicCalendar {
     const name = section?.trim();
     if (!name || !timetable) return calendar;
@@ -98,7 +106,7 @@ export const TimetableMigration = {
       if (first === null || start < first) first = start;
     }
     if (first === null) return calendar;
-    const transition = timetable.saturdayTransitions?.get(name);
+    const transition = TimetableMigration.saturdayCutover(timetable, name);
     return calendar.withEverySaturdayWorking(transition ? maxIsoDate(first, transition) : first);
   },
 

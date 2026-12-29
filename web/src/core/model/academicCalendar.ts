@@ -82,7 +82,7 @@ export class AcademicCalendar {
 
   withEverySaturdayWorking(from: IsoDate = this.recurringSaturdayFrom ?? this.termStart): AcademicCalendar {
     return this.copy({
-      workingSaturdays: this.saturdaysInTerm().filter(date => date >= from),
+      workingSaturdays: [...this.workingSaturdays, ...this.saturdaysInTerm().filter(date => date >= from)],
       recurringSaturdayFrom: from,
     });
   }

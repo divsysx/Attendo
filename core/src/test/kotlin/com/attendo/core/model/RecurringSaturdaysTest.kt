@@ -10,6 +10,18 @@ import java.io.File
 
 /** The pinned September edition's Saturday rows, read from the actual CSV. */
 class RecurringSaturdaysTest {
+    @Test
+    fun `manual Saturdays before a recurring cutover remain working unless a holiday`() {
+        val early = java.time.LocalDate.parse("2026-10-03")
+        val holiday = early.plusWeeks(1)
+        val cal = AcademicCalendar.DEFAULT_2026_27.copy(
+            workingSaturdays = setOf(early, holiday), holidays = setOf(holiday),
+        ).withEverySaturdayWorking(early.plusWeeks(2))
+        assertTrue(cal.isTeachingDay(early))
+        assertFalse(cal.isTeachingDay(holiday))
+        assertTrue(cal.isTeachingDay(early.plusWeeks(2)))
+    }
+
 
     private fun asset(name: String): String {
         // Tests run with the module directory as the working directory.

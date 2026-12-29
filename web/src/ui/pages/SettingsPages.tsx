@@ -837,6 +837,8 @@ export function BackupPage() {
             setExportingPdf(true);
             try {
               await exportSemesterRecordPdf();
+            } catch {
+              showToast('Could not export PDF. Connect to download any missing fonts and try again.');
             } finally {
               setExportingPdf(false);
             }

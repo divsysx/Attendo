@@ -81,6 +81,7 @@ export function SeedPage() {
       Percent.ofBasisPoints(settings.defaultTargetBp),
       (code) => TimetableMigration.effectiveFromFor(code, termStart, cutovers),
       effectiveTimetable.stemExceptions,
+      TimetableMigration.saturdayCutover(effectiveTimetable, effectiveSection),
     );
   }, [effectiveTimetable, effectiveSection, termStart, batch, settings.defaultTargetBp]);
 

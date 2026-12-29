@@ -50,6 +50,7 @@ class TimetableRepositoryTest {
         room: String = "204",
         signer: KeyPair = keyPair,
         day: String = "MON",
+        saturdayFrom: String? = null,
     ): String {
         val payload = """
             {
@@ -63,6 +64,7 @@ class TimetableRepositoryTest {
                 "endDate": "2026-11-20"
               },
               "stemExceptions": ["ECA-A", "ECA-B"],
+              ${if (saturdayFrom != null) """"saturdayEffectiveFrom":{"2nd Yr CSE-A":"$saturdayFrom"},""" else ""}
               "recurringSaturdaySections": ["1st Yr CSE-A"],
               "migrations": [
                 {
@@ -160,6 +162,20 @@ class TimetableRepositoryTest {
         val tt = repo.timetable()
         assertEquals(1, tt.sequence)
         assertEquals(TimetableSource.BUNDLED, tt.source)
+    }
+
+    @Test
+    fun `signed Saturday date overrides inferred transition and survives reload`() = runBlocking {
+        val update = signedBundle(2, "moved", day = "SAT", saturdayFrom = "2026-10-15")
+        fun open() = TimetableRepository(context, publicKeySpki = publicKeySpki,
+            fetchRemote = { _, _ -> ConditionalTextResponse.Modified(update, null) })
+        val repo = open()
+        assertTrue(repo.refreshIfDue(force = true) is TimetableRefreshResult.Updated)
+        for (edition in listOf(repo.timetable(), open().timetable())) {
+            val calendar = AppSettings(section = "2nd Yr CSE-A").effectiveCalendar(edition)
+            assertFalse(calendar.isTeachingDay(java.time.LocalDate.parse("2026-10-10")))
+            assertTrue(calendar.isTeachingDay(java.time.LocalDate.parse("2026-10-17")))
+        }
     }
 
     @Test

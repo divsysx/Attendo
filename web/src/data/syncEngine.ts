@@ -66,6 +66,7 @@ export interface SessionWireRow {
   readonly user_id: string;
   readonly course_id: string;
   readonly pattern_id: string | null;
+  readonly is_retired?: boolean;
   readonly date: IsoDate;
   readonly start_hour: number;
   readonly units_planned: number;
@@ -366,7 +367,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     return db.transaction('rw', [...scopeTables(db), db.sessions, db.syncState], async () => {
       // Read again after the parent uploads. A rollover can finish while they are in flight.
       const scope = await readScope(db);
-      const rows = (await db.sessions.toArray()).filter(scope.includes);
+      const rows = (await db.sessions.toArray()).filter(scope.syncIncludes);
       const slots = new Map<string, SessionRecord>();
       const aliases = new Map<number, SessionRecord>();
       for (const row of rows) {
@@ -385,6 +386,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
         const cloudId = first.cloudId ?? row.cloudId;
         if (newer || reviewedTie) Object.assign(first, row, { id: first.id });
         first.cloudId = cloudId;
+        delete first.syncedClientUpdatedAt;
         aliases.set(row.id!, first);
       }
       if (aliases.size) await db.sessions.bulkDelete([...aliases.keys()]);
@@ -417,11 +419,13 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
         assigned.add(id);
         if (row.cloudId !== id || row.clientUpdatedAt === null) {
           row.cloudId = id;
+          delete row.syncedClientUpdatedAt;
           row.clientUpdatedAt ??= await nextLocalTs();
           changed.add(row);
         }
       }
       if (changed.size) await db.sessions.bulkPut([...changed]);
+      // Keep clean rows available to resolve reschedule links, even across semester boundaries.
       return sessions;
     });
   }
@@ -865,14 +869,17 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
             }
             continue;
           }
-          const localPatternId = pattern?.id ?? null;
-          const slotOccupant = !existingByCloud && localPatternId !== null
+          // Same 52 UUID bits as Android, exactly representable in a JS integer.
+          const localPatternId = pattern?.id ?? (row.is_retired
+            ? -1 - parseInt(row.id.replaceAll('-', '').slice(-13), 16) : null);
+          const slotOccupant = !existingByCloud && localPatternId !== null && localPatternId > 0
             ? await db.sessions.where('[patternId+date]').equals([localPatternId, row.date]).first()
             : undefined;
           // The index owns identity independently of LWW. If the local edit
           // wins, keep its values but address the row already in that slot.
           if (slotOccupant && !AttendanceSyncPolicy.remoteWins(remoteTs, slotOccupant.clientUpdatedAt)) {
-            await db.sessions.update(slotOccupant.id!, { cloudId: row.id });
+            // Acknowledgement of the previous ID says nothing about this server row.
+            await db.sessions.update(slotOccupant.id!, { cloudId: row.id, syncedClientUpdatedAt: undefined });
             if (localTomb) await db.syncTombstones.delete(row.id);
             highestApplied = Math.max(highestApplied ?? 0, rev);
             after = rev;
@@ -924,6 +931,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
               movedToSessionId: null as number | null,
               movedFromSessionId: null as number | null,
               clientUpdatedAt: remoteTs,
+              syncedClientUpdatedAt: remoteTs,
             };
             if (placement === 'UPDATE' && existingByCloud?.id !== undefined) {
               await db.sessions.update(existingByCloud.id, basePatch);
@@ -1015,6 +1023,31 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     });
   }
 
+  async function acknowledgeRows(
+    table: AttendoDb['semesters' | 'courses' | 'patterns' | 'sessions'],
+    sent: ReadonlyMap<string, { localId: number; sentAt: number }>,
+    acks: PushAckRow[],
+  ) {
+    // Compare and write under one IndexedDB lock. Another tab may have edited a row in flight.
+    await db.transaction('rw', table, async () => {
+      for (const ack of acks) {
+        const meta = sent.get(ack.id);
+        if (!meta) continue;
+        const returned = parseIsoInstantMs(ack.client_updated_at);
+        if (returned === null || returned > meta.sentAt) continue;
+        const resolved = AttendanceSyncPolicy.resolvedPushedTimestamp(meta.sentAt, returned);
+        if (table !== db.sessions && resolved === meta.sentAt) continue;
+        const current = await table.get(meta.localId);
+        if (current?.cloudId !== ack.id || current.clientUpdatedAt !== meta.sentAt) continue;
+        if (table === db.sessions) {
+          await db.sessions.update(meta.localId, { clientUpdatedAt: resolved, syncedClientUpdatedAt: resolved });
+        } else {
+          await table.update(meta.localId, { clientUpdatedAt: resolved });
+        }
+      }
+    });
+  }
+
   async function runPush(userId: string, retryConflict = true): Promise<void> {
     const chunkSize = AttendanceSyncPolicy.PUSH_CHUNK_SIZE;
     const now = nowMs();
@@ -1054,16 +1087,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     }
     for (const chunk of chunkArray(semRows, chunkSize)) {
       const acks = await transport.upsertSemesters(chunk);
-      for (const ack of acks) {
-        const meta = semSentAt.get(ack.id);
-        if (meta) {
-          const returnedMs = parseIsoInstantMs(ack.client_updated_at);
-          const resolved = AttendanceSyncPolicy.resolvedPushedTimestamp(meta.sentAt, returnedMs);
-          if (resolved !== meta.sentAt) {
-            await db.semesters.update(meta.localId, { clientUpdatedAt: resolved });
-          }
-        }
-      }
+      await acknowledgeRows(db.semesters, semSentAt, acks);
     }
 
     // Build semester localId -> cloudId map
@@ -1100,16 +1124,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     }
     for (const chunk of chunkArray(courseRows, chunkSize)) {
       const acks = await transport.upsertCourses(chunk);
-      for (const ack of acks) {
-        const meta = courseSentAt.get(ack.id);
-        if (meta) {
-          const returnedMs = parseIsoInstantMs(ack.client_updated_at);
-          const resolved = AttendanceSyncPolicy.resolvedPushedTimestamp(meta.sentAt, returnedMs);
-          if (resolved !== meta.sentAt) {
-            await db.courses.update(meta.localId, { clientUpdatedAt: resolved });
-          }
-        }
-      }
+      await acknowledgeRows(db.courses, courseSentAt, acks);
     }
 
     const courseCloudMap = new Map<number, string>();
@@ -1118,7 +1133,8 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     }
 
     // 3. Patterns
-    const patterns = (await readScope(db)).patterns;
+    // Archived courses can still have offline reviews that need their original slot.
+    const patterns = await db.patterns.toArray();
     const patternRows: PatternWireRow[] = [];
     const patternSentAt = new Map<string, { localId: number; sentAt: number }>();
     for (const p of patterns) {
@@ -1147,16 +1163,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     }
     for (const chunk of chunkArray(patternRows, chunkSize)) {
       const acks = await transport.upsertPatterns(chunk);
-      for (const ack of acks) {
-        const meta = patternSentAt.get(ack.id);
-        if (meta) {
-          const returnedMs = parseIsoInstantMs(ack.client_updated_at);
-          const resolved = AttendanceSyncPolicy.resolvedPushedTimestamp(meta.sentAt, returnedMs);
-          if (resolved !== meta.sentAt) {
-            await db.patterns.update(meta.localId, { clientUpdatedAt: resolved });
-          }
-        }
-      }
+      await acknowledgeRows(db.patterns, patternSentAt, acks);
     }
 
     const patternCloudMap = new Map<number, string>();
@@ -1170,6 +1177,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
     const sessionRows: SessionWireRow[] = [];
     const sessionSentAt = new Map<string, { localId: number; sentAt: number }>();
     for (const s of sessions) {
+      if (s.syncedClientUpdatedAt === s.clientUpdatedAt) continue;
       const courseCloudId = courseCloudMap.get(s.courseId);
       const cloudId = s.cloudId;
       if (!courseCloudId || !cloudId) continue;
@@ -1182,6 +1190,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
         user_id: userId,
         course_id: courseCloudId,
         pattern_id: patternCloudId,
+        is_retired: s.patternId !== null && s.patternId < 0,
         date: s.date,
         start_hour: s.startHour,
         units_planned: s.unitsPlanned,
@@ -1212,7 +1221,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
           return batch.filter((r, i) => {
             const local = rows[i];
             return local?.cloudId === r.id && local.clientUpdatedAt === sessionSentAt.get(r.id)!.sentAt &&
-              scope.includes(local);
+              scope.syncIncludes(local);
           });
         });
         if (!chunk.length) continue;
@@ -1227,16 +1236,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
         await runPull(userId, 'RECONCILE');
         return runPush(userId, false);
       }
-      for (const ack of acks) {
-        const meta = sessionSentAt.get(ack.id);
-        if (meta) {
-          const returnedMs = parseIsoInstantMs(ack.client_updated_at);
-          const resolved = AttendanceSyncPolicy.resolvedPushedTimestamp(meta.sentAt, returnedMs);
-          if (resolved !== meta.sentAt) {
-            await db.sessions.update(meta.localId, { clientUpdatedAt: resolved });
-          }
-        }
-      }
+      await acknowledgeRows(db.sessions, sessionSentAt, acks);
     }
 
     // 5. Account settings
@@ -1265,7 +1265,11 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
       const returnedMs = parseIsoInstantMs(ack.client_updated_at);
       const resolved = AttendanceSyncPolicy.resolvedPushedTimestamp(ts, returnedMs);
       if (resolved !== ts) {
-        await db.settings.update('singleton', { clientUpdatedAt: resolved });
+        await db.transaction('rw', db.settings, async () => {
+          if ((await db.settings.get('singleton'))?.clientUpdatedAt === ts) {
+            await db.settings.update('singleton', { clientUpdatedAt: resolved });
+          }
+        });
       }
     }
 
@@ -1374,6 +1378,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
           user_id: userId,
           course_id: courseIdForTomb,
           pattern_id: null,
+          is_retired: false,
           date: '2026-01-01',
           start_hour: 9,
           units_planned: 1,
@@ -1552,7 +1557,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngine {
             await db.semesters.toCollection().modify({ cloudId: null });
             await db.courses.toCollection().modify({ cloudId: null });
             await db.patterns.toCollection().modify({ cloudId: null });
-            await db.sessions.toCollection().modify({ cloudId: null });
+            await db.sessions.toCollection().modify({ cloudId: null, syncedClientUpdatedAt: undefined });
             const latest = (await db.syncState.get('singleton')) ?? defaultSyncState();
             await db.syncState.put({
               ...latest,

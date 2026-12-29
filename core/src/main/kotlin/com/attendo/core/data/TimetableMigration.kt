@@ -118,9 +118,10 @@ object TimetableMigration {
         cutovers: List<TimetableCutover>,
         subjects: Glossary = Glossary.EMPTY,
         stemExceptions: Set<String> = emptySet(),
+        saturdayEffectiveFrom: Map<String, LocalDate> = emptyMap(),
     ): Map<String, LocalDate> = RecurringSaturdays.startsBySection(bookings) { slot ->
         val code = SectionSeeder.baseCode(slot.subject, subjects, stemExceptions)
-        effectiveFromFor(code, LocalDate.MIN, cutovers)
+        effectiveFromFor(code, saturdayEffectiveFrom[slot.section.trim()] ?: LocalDate.MIN, cutovers)
     }
 
 

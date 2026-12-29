@@ -82,8 +82,17 @@ export function attendanceScope(
   }
 
   const resolvedCourses = courses.filter(c => c.semesterId === null || byTerm.has(c.semesterId));
+  // A rollover retires drafts, but reviewed history can still have unacknowledged edits.
+  function syncIncludes(s: SessionRecord): boolean {
+    if (s.status === 'SCHEDULED') return includes(s);
+    const course = byCourse.get(s.courseId);
+    if (!course || (course.semesterId !== null && !byTerm.has(course.semesterId))) return false;
+    const pattern = s.patternId === null ? undefined : byPattern.get(s.patternId);
+    return !pattern || pattern.courseId === s.courseId;
+  }
+
   return {
-    semester, current, active, ids, patterns: activePatterns, inTerm, includes, invalidDraft,
+    semester, current, active, ids, patterns: activePatterns, inTerm, includes, syncIncludes, invalidDraft,
     byCourse, resolvedCourses,
   };
 }

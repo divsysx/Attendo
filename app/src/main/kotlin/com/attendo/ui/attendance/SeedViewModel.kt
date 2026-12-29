@@ -163,6 +163,7 @@ class SeedViewModel(
                 defaultTarget = settings.current.courseTarget,
                 startFor = { code -> TimetableMigration.effectiveFromFor(code, calendar.termStart, effectiveTimetable.migrations) },
                 stemExceptions = effectiveTimetable.stemExceptions,
+                saturdayFrom = effectiveTimetable.saturdayStarts[section.trim()],
             )
         }
 

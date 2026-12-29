@@ -16,6 +16,8 @@ export default defineConfig({
       injectRegister: false, // Registered explicitly in React for clean update prompt toast
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,webmanifest,woff2}'],
+        // Install the optional shaping engine only when a PDF needs it.
+        globIgnores: ['**/pdfDevanagari-*.js'],
         // Never intercept /auth/callback or Supabase endpoints via SPA fallback
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/auth\/callback/, /^\/api\//],
@@ -26,6 +28,14 @@ export default defineConfig({
               url.hostname.endsWith('.supabase.co') ||
               url.pathname.startsWith('/auth/callback'),
             handler: 'NetworkOnly',
+          },
+          {
+            urlPattern: /\/assets\/pdfDevanagari-[\w-]+\.js$/,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'attendo-pdf-font',
+              expiration: { maxEntries: 2 },
+            },
           },
           {
             // Runtime-cache campus timetable with NetworkFirst + cache fallback

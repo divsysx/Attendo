@@ -174,6 +174,34 @@ async function maybeShot(page: Page, name: string, projectName: string) {
 }
 
 test.describe('Attendo Web E2E — Layout, A11y & Flows', () => {
+  test('Hindi PDF fonts load on demand and work on a later offline export', async ({ page, context }) => {
+    await installAuthenticatedMock(page);
+    await page.goto('/settings');
+    await page.evaluate(async () => { await navigator.serviceWorker.ready; });
+    const cachedFont = () => page.evaluate(async () => {
+      const requests = await Promise.all((await caches.keys()).map(async key => (await caches.open(key)).keys()));
+      return requests.flat().some(req => req.url.includes('/pdfDevanagari-'));
+    });
+    expect(await cachedFont()).toBe(false);
+    const name = page.getByLabel('Your name', { exact: true });
+    await name.fill('आशा');
+    await name.blur();
+    await expect(page.getByText('Name updated')).toBeVisible();
+    await page.goto('/backup');
+    async function downloadPdf() {
+      const pending = page.waitForEvent('download');
+      await page.getByRole('button', { name: /Export semester record \(PDF\)/i }).click();
+      const download = await pending;
+      expect(download.suggestedFilename()).toMatch(/\.pdf$/);
+      expect(await download.failure()).toBeNull();
+    }
+    await downloadPdf();
+    await expect.poll(cachedFont).toBe(true);
+    await context.setOffline(true);
+    await page.reload();
+    await downloadPdf();
+  });
+
   test('1. Login gate + zero overflow + zero critical/serious Axe in Dark & Light', async ({
     page,
   }, testInfo) => {

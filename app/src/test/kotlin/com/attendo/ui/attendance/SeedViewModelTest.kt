@@ -225,11 +225,20 @@ class SeedViewModelTest {
     }
 
     @Test
-    fun `fourth semester Saturday seeding follows the signed SNKT introduction without manual dates`() = runBlocking {
+    fun `fourth semester Saturday seeding follows the signed SNKT introduction without manual dates`() =
+        checkSaturdaySeeding(moved = false)
+
+    @Test
+    fun `a manual Saturday does not backdate a later move of an existing course`() =
+        checkSaturdaySeeding(moved = true)
+
+    private fun checkSaturdaySeeding(moved: Boolean) = runBlocking {
         val cutover = LocalDate.parse("2026-01-17")
         val start = LocalDate.parse("2026-01-05")
         val end = LocalDate.parse("2026-05-15")
         settings.setTermDates(start, end)
+        val manual = if (moved) setOf(cutover.minusWeeks(1)) else emptySet()
+        settings.setWorkingSaturdays(manual)
         database.semesterDao().insert(Semester(year = 2026, type = SemesterType.EVEN,
             startDate = start, endDate = end).toEntity())
         val repository = writeSignedBundle("""
@@ -237,7 +246,9 @@ class SeedViewModelTest {
               "sequence": 2, "revision": "even-r2", "publishedAt": "2026-01-16T00:00:00Z",
               "termHint": {"year":2026, "type":"EVEN", "startDate":"$start", "endDate":"$end"},
               "stemExceptions": [], "recurringSaturdaySections": [],
-              "migrations": [{"sequence":2, "effectiveFrom":"$cutover", "renames":{}, "introduced":["SNKT"]}],
+              "saturdayEffectiveFrom": ${if (moved) """{"2nd Yr ECE-A":"$cutover"}""" else "{}"},
+              "migrations": [{"sequence":2, "effectiveFrom":"$cutover", "renames":{},
+                "introduced":${if (moved) "[]" else """["SNKT"]"""}}],
               "subjects": {"SNKT":"Sanskrit"}, "faculty": {},
               "bookings": [{"day":"SAT", "startHour":9, "units":2, "room":"204",
                 "subject":"SNKT", "section":"2nd Yr ECE-A", "faculty":null, "kind":"L", "batch":null}]
@@ -254,9 +265,9 @@ class SeedViewModelTest {
             drainUntil { vm.state.value.created != null }
             assertEquals(cutover, attendance.patterns.first().single().effectiveFrom)
             assertEquals(listOf(cutover, cutover.plusWeeks(1)), attendance.sessions.first().map { it.date }.sorted())
-            assertTrue(settings.current.calendar.workingSaturdays.isEmpty())
+            assertEquals(manual, settings.current.calendar.workingSaturdays)
             val calendar = settings.current.effectiveCalendar(repository.ensureLoaded())
-            assertFalse(attendance.dayPlan(cutover.minusWeeks(1), calendar).isTeachingDay)
+            assertEquals(moved, attendance.dayPlan(cutover.minusWeeks(1), calendar).isTeachingDay)
             assertTrue(attendance.dayPlan(cutover, calendar).isTeachingDay)
             assertEquals(0, attendance.syncSessions(calendar, cutover.plusWeeks(1)))
         } finally {
