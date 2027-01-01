@@ -1,177 +1,108 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Attendo privacy policy — what the app stores on your device, what its optional online features send, and your choices.">
-<title>Attendo — Privacy Policy</title>
-<style>
-  :root { color-scheme: light dark; }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0;
-    font: 16px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-    background: #faf7f8; color: #2b2225;
-    padding: 0 20px;
-  }
-  @media (prefers-color-scheme: dark) {
-    body { background: #191214; color: #e9e2e4; }
-    a { color: #e8a9b4; }
-  }
-  a { color: #8c3644; }
-  .wrap { max-width: 720px; margin: 0 auto; padding: 48px 0 64px; }
-  h1 { font-size: 1.9rem; margin: 0 0 6px; letter-spacing: -0.02em; }
-  .tagline { opacity: 0.8; margin: 0 0 28px; }
-  h2 { font-size: 1.15rem; margin: 30px 0 8px; }
-  p, ul { margin: 8px 0; }
-  ul { padding-left: 20px; }
-  .back { display: inline-block; margin-bottom: 18px; }
-  footer { margin-top: 36px; font-size: 0.9rem; opacity: 0.75; }
-</style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0B0D10" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#F2F0EA" media="(prefers-color-scheme: light)">
+  <meta name="description" content="What Attendo 1.3 stores on Android and Web, how sync works, and how to delete local and cloud attendance records.">
+  <title>Privacy policy · Attendo</title>
+  <link rel="canonical" href="https://divsysx.github.io/Attendo/privacy/">
+  <link rel="icon" href="../logo.svg">
+  <link rel="stylesheet" href="../site.css">
 </head>
 <body>
-<div class="wrap">
-
-  <a class="back" href="../">&larr; Attendo</a>
-  <h1>Privacy Policy</h1>
-  <p class="tagline">Effective 23 September 2026 · Applies to the Attendo Android app
-  and this website.</p>
-
-  <h2>The short version</h2>
-  <p>Attendo is local-first. Your attendance data, timetable, and settings live on your
-  phone. Two things can leave it, and only if you choose them: anonymous room reports you
-  post to the community board, and — if you sign in with GitHub — the private copy of
-  your attendance that Attendo keeps for your account so your other phones can stay in
-  step. We don't sell data, we don't run ads, and we don't build advertising profiles.</p>
-
-  <h2>What stays on your device</h2>
-  <ul>
-    <li>Your courses, timetable, attendance records, notes, and settings — stored in the
-    app's private storage on your phone.</li>
-    <li>Backups and exports — complete app backups are saved in JSON format, while
-    attendance data can be exported in CSV format. Files are created only when you
-    choose to export and are not uploaded by the app.</li>
-  </ul>
-  <p>If you never sign in and never post a report, nothing you record leaves your phone.</p>
-
-  <h2>Optional community reporting</h2>
-  <p>Attendo can send anonymous room-availability reports to a shared community board so
-  other students can see which rooms are free right now. If you use this feature, your
-  report content (room, time, observation type) and a randomly generated community
-  identifier are sent to our backend and shown to other users. Community features can be
-  used without an account.</p>
-  <p>That identifier is not your name, your email address, or a device identifier, and it
-  is not linked to your attendance records. Reports you post are visible to other Attendo
-  users, so please don't put anything personal in them.</p>
-
-  <h2>GitHub sign-in</h2>
-  <p>Attendo offers optional sign-in with GitHub. Signing in happens on GitHub's own
-  page: Attendo never sees your GitHub password, and it receives no access to your
-  repositories.</p>
-  <p>Attendo uses the result for one thing — recognising which account is yours. It reads
-  your account identifier and whether that account has a GitHub login attached to it, and
-  nothing else. It does not read your name, email address, profile picture, or any other
-  profile information. The name Attendo greets you with is a display name you type
-  yourself in Settings.</p>
-  <p>You can also use Attendo without signing in at all, in which case none of this
-  applies. You can disconnect at any time (see below).</p>
-
-  <h2>Syncing your attendance</h2>
-  <p>Signing in with GitHub also turns on attendance syncing. This is what makes a second
-  phone, or the same phone after a reinstall, carry on where you left off — and it is the
-  only way your attendance is ever uploaded.</p>
-  <p><strong>What is uploaded,</strong> to a private copy held for your account and
-  readable by no other user:</p>
-  <ul>
-    <li>Your courses — names, codes, whether each is archived, and each course's own
-    attendance target.</li>
-    <li>Your recurring timetable patterns — day, start hour, length, room, faculty code,
-    and class kind.</li>
-    <li>Your individual class records — date, hour, whether you attended and why not,
-    room, class kind, and any note you attached to that class.</li>
-    <li>Your semesters, including archived ones, and your attendance history within
-    them.</li>
-    <li>Your settings — term dates, holidays, working Saturdays, your overall target, the
-    default target for new courses, your section and batch, your display name, and
-    whether you joined mid-semester and when.</li>
-  </ul>
-  <p><strong>How it is kept in step.</strong> Each row carries the time your phone last
-  changed it, and the most recent change wins. Deletions are recorded rather than erased
-  immediately, so that deleting a course on one phone also removes it from your other
-  phones instead of being restored by them. Sync runs on its own while you are online, and
-  <em>Sync now</em> in Settings forces it immediately.</p>
-  <p><strong>What it is not.</strong> It is not shared with other students, it is not
-  used for anything except syncing your own devices, and it is not read by us except where
-  you ask us to help with a problem or ask us to delete it. Signing out stops syncing but
-  deletes nothing.</p>
-
-  <h2>Analytics</h2>
-  <p>The app collects anonymous, aggregate usage statistics through Google Firebase
-  Analytics. What is recorded is a small set of counters about the in-app update flow —
-  that an update check was made, that an update was found, that a download was started,
-  completed or failed verification, and that an install was launched. These events carry
-  no parameters, no screen names, and nothing about your courses or attendance, and they
-  are not linked to your name, your email, your account, or the content of your records.</p>
-  <p>Attendo shows no ads and uses no advertising identifier; the advertising-ID
-  permission the analytics library asks for is explicitly removed from the app.</p>
-
-  <h2>What we never do</h2>
-  <ul>
-    <li>Sell your personal data.</li>
-    <li>Share your personal data with third parties for their own purposes.</li>
-    <li>Upload your attendance, backups, or exports — except to the private copy held for
-    your own account, when you have signed in and syncing is on.</li>
-    <li>Read your GitHub profile beyond which account you are.</li>
-    <li>Send you marketing or sell advertising.</li>
-  </ul>
-
-  <h2>Data retention and deletion</h2>
-  <ul>
-    <li><strong>Device data:</strong> delete it any time by clearing Attendo's storage in
-    Android settings, or by uninstalling the app.</li>
-    <li><strong>Community data:</strong> signing out of the community feature removes the
-    community identity from your device; reports you have contributed remain on the
-    community board unless you ask us to remove them.</li>
-    <li><strong>Account data:</strong> the copy held for your account stays there until
-    it is removed, so that your phones can keep syncing. To delete your account and
-    everything held for it — the attendance copy and the community history — contact us at
-    the address below and we will remove it. Attendo has no in-app account deletion, and
-    signing out does not delete anything.</li>
-  </ul>
-
-  <h2>Third-party services</h2>
-  <p>The optional online features rely on:</p>
-  <ul>
-    <li><strong>Supabase</strong> — backend hosting for the community board and for the
-    private copy of your attendance. Protected by row-level rules that scope each
-    account's data to that account.</li>
-    <li><strong>GitHub</strong> — authentication when you choose to sign in, and the
-    source of app update releases, which the app checks for.</li>
-    <li><strong>Google Firebase Analytics</strong> — the anonymous aggregate statistics
-    described above.</li>
-  </ul>
-  <p>Each is governed by its own privacy policy.</p>
-
-  <h2>Children</h2>
-  <p>Attendo is intended for university students and is not directed at children under 13.</p>
-
-  <h2>Changes to this policy</h2>
-  <p>If this policy changes materially, the change will be noted here with a new
-  effective date.</p>
-  <p><em>23 September 2026:</em> GitHub sign-in, attendance syncing and community
-  reporting are now part of the released app. The sections above were rewritten to
-  describe what they actually do, replacing the earlier description of them as
-  unreleased features.</p>
-
-  <h2>Contact</h2>
-  <p>Questions or deletion requests: <a href="mailto:divyanshssharma1@gmail.com">divyanshssharma1@gmail.com</a>,
-  or <a href="https://github.com/divsysx/Attendo/issues">open an issue on GitHub</a>.</p>
-
-  <footer>
-    <a href="../">Attendo</a> ·
-    <a href="../terms/">Terms of Service</a>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="wrap">
+    <a class="brand" href="../"><img src="../logo.svg" width="44" height="44" alt="">Attendo <span>1.3</span></a>
+    <nav aria-label="Main">
+      <a href="../">Home</a>
+      <a href="../terms/">Terms of service</a>
+      <a href="https://attendo-web.pages.dev">Open Web ↗</a>
+    </nav>
+  </header>
+  <main class="wrap legal" id="main">
+    <div class="intro">
+      <p class="eyebrow">Effective <time datetime="2027-01-02">2 January 2027</time></p>
+      <h1>Privacy policy</h1>
+      <p>This policy covers Attendo 1.3 on Android, <a href="https://attendo-web.pages.dev">Attendo Web</a> and this project site. You can track attendance on Android without an account. Web requires GitHub sign-in. We do not sell data, run ads or build advertising profiles.</p>
+    </div>
+    <div class="columns">
+      <nav class="contents" aria-label="On this page">
+        <a href="#devices">On your device</a>
+        <a href="#sign-in">GitHub sign-in</a>
+        <a href="#sync">Attendance sync</a>
+        <a href="#community">Community</a>
+        <a href="#files">Backups and exports</a>
+        <a href="#services">Updates and services</a>
+        <a href="#deletion">Sign-out and deletion</a>
+        <a href="#contact">Contact</a>
+      </nav>
+      <div class="article">
+        <section id="devices">
+          <h2>What stays on your device</h2>
+          <p>Android stores courses, timetable patterns, attendance, class notes and settings in the app’s private storage. Web keeps a local ledger in IndexedDB. Its service worker caches the app and timetable so you can keep working offline after sign-in.</p>
+          <p>On Android, you can use the ledger without syncing. Online features such as Community, timetable checks and app updates can still contact their servers. Android’s optional automatic backup is a separate setting.</p>
+        </section>
+        <section id="sign-in">
+          <h2>GitHub and your account</h2>
+          <p>GitHub OAuth is required on Web and optional on Android. You sign in on GitHub’s site. Attendo never receives your GitHub password. Supabase Auth manages the sign-in session and can retain authentication metadata. Your device or browser stores the session to keep you signed in.</p>
+          <p>Attendo uses an opaque user ID for ownership and sync. <strong>Settings → Account</strong> reads your GitHub username in memory from the active session so you can check which account is connected.</p>
+          <p>Attendo stores no GitHub profile fields or email address in attendance records, Community data, settings, analytics, backups or exports. A display name you type in Settings is a separate preference that can sync with your account.</p>
+        </section>
+        <section id="sync">
+          <h2>What sync sends</h2>
+          <p>Signing in connects your devices to a private copy of your attendance in Supabase. Row-level security limits access to the linked account. Other students cannot browse your ledger.</p>
+          <ul>
+            <li>Courses, instructors, targets, semesters, recurring slots and rooms</li>
+            <li>Class dates, hours, attendance, cancellations, moves and notes</li>
+            <li>Section, batch, term dates, holidays, working Saturdays, attendance start date and display name</li>
+          </ul>
+          <p>Pending changes sync when you reconnect. The later edit wins when two devices change the same record. Sync keeps deletion markers so another device can apply a deletion. Attendo checks account ownership before uploading local records.</p>
+        </section>
+        <section id="community">
+          <h2>Reports, polls and votes</h2>
+          <p>Community is optional. Android can use a randomly assigned reporting identity without GitHub sign-in. Connecting that identity to an account lets its activity follow you across devices.</p>
+          <p>Supabase receives your reporting identifier and the content you submit, including reports, notes, room or class details, confirmations, polls and votes. Other students can see shared reports, polls and results. Keep personal information out of anything you post.</p>
+          <p>Offline submissions may be queued locally. The server uses Indian Standard Time (IST, <code>Asia/Kolkata</code>) for campus dates, expiry and poll deadlines. Expiry removes items from active views. Expired or withdrawn items may remain on the server until scheduled cleanup. You can manage contributions under <strong>My reports and polls</strong>.</p>
+        </section>
+        <section id="files">
+          <h2>Files you create</h2>
+          <p>Android and Web share a JSON backup format. A backup can contain notes and other private records. The SHA-256 checksum helps detect file damage. The JSON file is unencrypted. Keep the file private. The encrypted reporting identity file on Android is separate.</p>
+          <p>Attendo generates CSV and vector PDF exports on your device. Web downloads the PDF directly. Android saves to the location you choose. Attendo does not upload these files. If you choose a cloud folder, its provider handles that copy.</p>
+          <p>If you enable <strong>Automatic backup</strong> on Android, Android may back up app data to your Google account and restore it later. Turning the setting off stops new copies and leaves existing backups with the provider.</p>
+        </section>
+        <section id="services">
+          <h2>Updates, hosting and analytics</h2>
+          <p>GitHub hosts this site, the source, Android releases and the <a href="https://raw.githubusercontent.com/divsysx/Attendo/main/timetables/latest.json">signed timetable</a>. Cloudflare Pages hosts Web and its <a href="https://attendo-web.pages.dev/timetables/latest.json">copy of the timetable</a>. These services can process standard request information such as your IP address, browser and request time.</p>
+          <p>Attendo checks <code>timetables/latest.json</code> on app open or page load. It can send an ETag identifying the cached edition. The check requires no attendance records. The app verifies the signature with ECDSA P-256 and SHA-256 before accepting a newer edition.</p>
+          <p>Android uses Google Firebase Analytics for aggregate usage, app versions and update events. Firebase uses an installation identifier. Attendo sends no GitHub identity, course names, attendance, room searches or backup contents to analytics.</p>
+        </section>
+        <section id="deletion">
+          <h2>How to remove your data</h2>
+          <p><strong>Export anything you want to keep first.</strong> Let pending edits sync before signing out of a shared browser.</p>
+          <ul>
+            <li><strong>Sign out.</strong> Android keeps your local attendance. Web clears private records from that browser. Your synced cloud copy remains.</li>
+            <li><strong>Clear local data.</strong> In <strong>Data &amp; backup</strong>, choose <strong>Clear all Attendo data</strong> to remove records from that device or browser. This leaves your cloud copy intact.</li>
+            <li><strong>Delete cloud attendance.</strong> In <strong>Settings → Account</strong>, choose <strong>Delete cloud attendance data</strong>. This permanently erases synced semesters, courses, slots, classes and settings. The local ledger stays on the device. Android disconnects sync and Web pauses it.</li>
+          </ul>
+          <p>Deleting cloud attendance does not erase your sign-in account, Community history, other local copies or exported files. To request deletion of your Attendo account or Community history, <a href="#contact">contact the maintainer</a>. Delete downloaded files and provider backups where you saved them.</p>
+        </section>
+        <section id="contact">
+          <h2>Questions and deletion requests</h2>
+          <p>Email <a href="mailto:divyanshssharma1@gmail.com">divyanshssharma1@gmail.com</a> for privacy questions or deletion requests. Please keep attendance records, passwords and backup files out of public GitHub issues.</p>
+          <p>Attendo is intended for university students and is not directed at children under 13. Material changes to this policy will appear here with a new effective date.</p>
+        </section>
+      </div>
+    </div>
+  </main>
+  <footer class="wrap">
+    <p>Attendo · Independent student project</p>
+    <nav aria-label="Footer">
+      <a href="../">Home</a>
+      <a href="../terms/">Terms of service</a>
+      <a href="#main">Back to top ↑</a>
+    </nav>
   </footer>
-
-</div>
 </body>
 </html>

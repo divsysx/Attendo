@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="540" height="540" viewBox="0 0 108 108">
+  <!--
+    Vector source of the Attendo logo, exported 1:1 from the app's adaptive launcher icon:
+      app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+        background: app/src/main/res/values/ic_launcher_background.xml (#0B0D10)
+        foreground:  app/src/main/res/drawable/ic_launcher_foreground.xml
+    Same 108x108 viewport as the drawable; width/height give a 5x (540px) raster size.
+  -->
+  <rect width="108" height="108" fill="#0B0D10"/>
+
+  <!-- three horizontal ledger lines in muted cool slate -->
+  <g fill="none" stroke="#8E95A0" stroke-width="5.5" stroke-linecap="round">
+    <path d="M30,41 H56"/>
+    <path d="M30,54 H45"/>
+    <path d="M30,67 H41"/>
+  </g>
+
+  <!-- bold rounded checkmark -->
+  <path d="M54,60 L62,68 L78,43" fill="none" stroke="#FFFFFF" stroke-width="8"
+        stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

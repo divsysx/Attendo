@@ -1,133 +1,135 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="google-site-verification" content="cgYNLdu-K3cKW3RV45WZeE_QJj5j9f6eWh2tJt4BVTs" />
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Attendo — attendance tracking, targets and room lookup for students of the Faculty of Technology, University of Delhi. Free, local-first Android app with optional GitHub sign-in and cross-device sync.">
-<title>Attendo</title>
-<style>
-  :root { color-scheme: light dark; }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0;
-    font: 16px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-    background: #faf7f8; color: #2b2225;
-    padding: 0 20px;
-  }
-  @media (prefers-color-scheme: dark) {
-    body { background: #191214; color: #e9e2e4; }
-    a { color: #e8a9b4; }
-    .card { background: #211a1c; }
-  }
-  a { color: #8c3644; }
-  .wrap { max-width: 720px; margin: 0 auto; padding: 48px 0 64px; }
-  .logo { width: 108px; height: 108px; border-radius: 22px; }
-  h1 { font-size: 2.4rem; margin: 18px 0 6px; letter-spacing: -0.02em; }
-  .tagline { font-size: 1.15rem; opacity: 0.8; margin: 0 0 32px; }
-  .card {
-    background: #fff; border-radius: 14px; padding: 22px 26px; margin: 18px 0;
-  }
-  .card h2 { font-size: 1.15rem; margin: 0 0 10px; }
-  .card p, .card ul { margin: 8px 0; }
-  .card ul { padding-left: 20px; }
-  .btn {
-    display: inline-block; background: #7a2e3b; color: #fff; text-decoration: none;
-    padding: 11px 22px; border-radius: 10px; font-weight: 600; margin: 6px 12px 6px 0;
-  }
-  footer { margin-top: 36px; font-size: 0.9rem; opacity: 0.75; }
-</style>
+  <meta charset="utf-8">
+  <meta name="google-site-verification" content="cgYNLdu-K3cKW3RV45WZeE_QJj5j9f6eWh2tJt4BVTs">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0B0D10" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#F2F0EA" media="(prefers-color-scheme: light)">
+  <meta name="description" content="Track class hours, set attendance targets and find free rooms at the Faculty of Technology, University of Delhi. Open Attendo Web or get the Android app.">
+  <title>Attendo · Attendance and rooms for FoT Delhi</title>
+  <link rel="canonical" href="https://divsysx.github.io/Attendo/">
+  <link rel="icon" href="logo.svg">
+  <link rel="stylesheet" href="site.css">
 </head>
 <body>
-<div class="wrap">
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="wrap">
+    <a class="brand" href="./"><img src="logo.svg" width="44" height="44" alt="">Attendo <span>1.3</span></a>
+    <nav aria-label="Main">
+      <a href="#timetable">Timetable</a>
+      <a href="#install">Install</a>
+      <a href="https://github.com/divsysx/Attendo">GitHub ↗</a>
+    </nav>
+  </header>
+  <main class="wrap" id="main">
+    <div class="hero">
+      <div>
+        <p class="eyebrow">For FoT students at the University of Delhi</p>
+        <h1>Attendance,<br>hour by hour.</h1>
+        <p class="lead">Left a two-hour lab halfway through? Mark the hour you attended. See how many hours you can miss or need to attend to reach your target.</p>
+        <div class="actions">
+          <a class="button primary" href="https://attendo-web.pages.dev">Open Attendo Web <span aria-hidden="true">↗</span></a>
+          <a class="button" href="https://github.com/divsysx/Attendo/releases/download/v1.3/Attendo-1.3.apk">Get Android v1.3</a>
+        </div>
+        <p class="note">Web requires GitHub sign-in. On Android it’s optional.</p>
+      </div>
 
-  <svg class="logo" viewBox="0 0 108 108" role="img" aria-label="Attendo logo">
-    <rect width="108" height="108" rx="24" fill="#7A2E3B"/>
-    <g fill="none" stroke="#FFFFFF" stroke-width="5" stroke-opacity="0.55" stroke-linecap="round">
-      <path d="M32,44 h20"/><path d="M32,56 h14"/><path d="M32,68 h10"/>
-    </g>
-    <path d="M46,62 l12,12 l22,-30" fill="none" stroke="#FFFFFF" stroke-width="9"
-          stroke-linecap="round" stroke-linejoin="round"/>
-  </svg>
+      <figure class="ledger">
+        <figcaption>Example day <span>Monday · 4 Jan</span></figcaption>
+        <div class="total">
+          <svg viewBox="0 0 120 120" width="116" height="116" aria-hidden="true">
+            <circle cx="60" cy="60" r="53"/>
+            <circle cx="60" cy="60" r="53" pathLength="100" stroke-dasharray="80 20" transform="rotate(-90 60 60)"/>
+          </svg>
+          <strong>80%</strong>
+          <div><b>4 of 5 hours</b><span>75.50% target met</span></div>
+        </div>
+        <ul class="records">
+          <li><div>Cryptography Essentials lab<small>8–10 AM · R1</small></div><span class="partial">1 of 2 h</span></li>
+          <li><div>Cryptography Essentials<small>10–11 AM · R1</small></div><span>1 of 1 h</span></li>
+          <li><div>Operating Systems lab<small>11 AM–1 PM · R1</small></div><span>2 of 2 h</span></li>
+        </ul>
+      </figure>
+    </div>
 
-  <h1>Attendo</h1>
-  <p class="tagline">Attendance tracking and room lookup for students of the
-  Faculty of Technology, University of Delhi.</p>
+    <section class="spread" id="timetable">
+      <div>
+        <p class="eyebrow">Even Semester 2026–27</p>
+        <h2>From 8 AM to 6 PM</h2>
+        <p>The timetable runs from <strong>1 January to 30 April 2027</strong> and covers 17 sections across the first three years. Fourth-year sections will arrive in an over-the-air update once the faculty releases their timetable.</p>
+        <p>Saturday classes follow your section’s timetable. Only first-year sections have regular Saturdays this term. Other sections can choose individual dates in <strong>Settings → Working Saturdays</strong>. Holidays take precedence.</p>
+      </div>
+      <div>
+        <figure class="room">
+          <figcaption>Room R1 <span>Monday timetable</span></figcaption>
+          <div class="hours" aria-hidden="true">
+            <span>8</span><span>9</span><span>10</span><span>11</span><span>12</span>
+            <span>1</span><span>2</span><span class="free">3</span><span class="free">4</span><span class="free">5</span>
+          </div>
+          <p>Booked 8 AM–3 PM <strong>Free 3–6 PM</strong></p>
+        </figure>
+        <h3>Check a room before you walk over</h3>
+        <p>Each block covers one hour. The timetable shows scheduled use. Check Community reports or run a quick poll to find out what students see on campus. The server uses IST (<code>Asia/Kolkata</code>) for campus dates, report expiry and poll deadlines.</p>
+      </div>
+    </section>
 
-  <div class="card">
-    <h2>Keep your attendance — honestly</h2>
-    <p>Attendo records whether you were in each class your timetable says you had,
-    counted in <strong>hours</strong> — so leaving a two-hour lab halfway through counts
-    as exactly half, not a coin flip. Every course gets its own percentage and target,
-    and the app tells you how many classes you can still afford to miss, or how many you
-    must attend to get back on track.</p>
-    <ul>
-      <li>A normal day in one tap; a missed day in one action</li>
-      <li>Cancelled, shortened, moved, and extra classes — with notes</li>
-      <li>A colour-coded semester calendar, per course and overall</li>
-      <li>An overall target, a default for new courses, and a bulk apply — on their own
-      target screen, with each course's own target kept separate</li>
-      <li>Semester dates, holidays and working Saturdays, each on its own screen</li>
-      <li>Backup and restore to a single file you control, and attendance export as CSV at any time</li>
-      <li>A PDF semester record when a new semester begins</li>
-    </ul>
-  </div>
+    <section class="spread" id="updates">
+      <div>
+        <p class="eyebrow">Signed over-the-air updates</p>
+        <h2>Keep your attendance history</h2>
+        <p>A room change applies from the revision date. It leaves your earlier attendance intact. You can receive timetable revisions without reinstalling the APK.</p>
+      </div>
+      <div>
+        <h3>How updates arrive</h3>
+        <p>Android checks <a href="https://raw.githubusercontent.com/divsysx/Attendo/main/timetables/latest.json"><code>timetables/latest.json</code></a> when you open the app. Web checks its <a href="https://attendo-web.pages.dev/timetables/latest.json">deployed copy</a> on page load. Both use the saved ETag to avoid downloading an unchanged file.</p>
+        <p>Attendo verifies each signature using ECDSA P-256 with SHA-256 and a pinned public key. Only a newer, valid timetable replaces yours. If a check fails, you keep the last usable timetable.</p>
+      </div>
+    </section>
 
-  <div class="card">
-    <h2>Find rooms</h2>
-    <p>Which rooms are free right now, and what any room's whole week looks like.
-    The faculty's printed timetable ships inside the app, covering 9 AM to 6 PM,
-    Monday to Saturday — and when the faculty reissues it mid-semester, the app moves
-    your courses onto the new hours without disturbing anything you have already
-    recorded.</p>
-  </div>
+    <section class="spread" id="install">
+      <div>
+        <h2>Attendo Web</h2>
+        <p><a href="https://attendo-web.pages.dev">Open the Web app</a> and sign in with GitHub. Install the PWA from your browser menu. On iPhone or iPad, open Safari and choose <strong>Share → Add to Home Screen → Add</strong>.</p>
+        <p>On desktop, review classes in the weekly timetable. Press <kbd>?</kbd> for keyboard shortcuts. The service worker caches the app for offline use. Edits sync when you reconnect.</p>
+      </div>
+      <div>
+        <h2>Android 1.3</h2>
+        <p><a href="https://github.com/divsysx/Attendo/releases/download/v1.3/Attendo-1.3.apk">Download the APK</a> for Android 8.0 or later. Install it over your existing release. Check for app updates in <strong>Settings → Updates</strong> or <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fadd%2Fhttps%3A%2F%2Fgithub.com%2Fdivsysx%2FAttendo">follow Attendo in Obtainium</a>.</p>
+        <details>
+          <summary>Verify Attendo-1.3.apk</summary>
+          <p>Compare the file’s SHA-256 digest with this value before installing.</p>
+          <code class="digest">e7185b5b0648cc53daa0f26c78a85ee4b282368f574fa525096bf4205f51f12d</code>
+          <p><a href="https://github.com/divsysx/Attendo/releases/tag/v1.3">Release notes</a> · <a href="https://www.virustotal.com/gui/file/e7185b5b0648cc53daa0f26c78a85ee4b282368f574fa525096bf4205f51f12d">VirusTotal report</a></p>
+        </details>
+      </div>
+    </section>
 
-  <div class="card">
-    <h2>See what is happening now</h2>
-    <p>The timetable is the plan; the Community feature is what is actually going on.
-    From any room's screen, report what you find — a room the timetable calls free that
-    is occupied, a busy one that is free, a class that moved — and ask the people in it
-    a quick poll. Reports are filed under a random anonymous ID: no name, no email,
-    nothing that identifies you, and the feature works with no account at all.</p>
-  </div>
+    <section class="spread" id="records">
+      <div>
+        <h2>Your ledger on both devices</h2>
+        <p>Use the same GitHub account to sync Android and Web. Set targets to two decimal places. Choose Obsidian Ink, the default dark theme, or Warm Paper for a light background.</p>
+      </div>
+      <div>
+        <h3>Save a copy before switching semesters</h3>
+        <p>In <strong>Data &amp; backup</strong>, export a JSON backup you can restore on either platform. Download a vector PDF directly on Web, save it through Android’s file picker, or export a formula-safe CSV for spreadsheets.</p>
+      </div>
+    </section>
 
-  <div class="card">
-    <h2>Keep two phones in step</h2>
-    <p>Sign in with GitHub and Attendo keeps a private copy of your attendance for your
-    account — courses and their targets, timetable, class records, semesters, and the
-    settings that go with them. A second phone, or the same phone after a reinstall,
-    carries on where you left off, and syncing runs on its own whenever you are online;
-    <em>Sync now</em> is there when you want it immediately.</p>
-    <p>It is entirely optional, and it is the only thing about your attendance that ever
-    leaves your device. Without it the app is purely local. Attendo never sees your
-    GitHub password — sign-in happens on GitHub's own page — and it reads nothing from
-    your GitHub profile beyond which account you are.</p>
-  </div>
-
-  <div class="card">
-    <h2>Your data is yours</h2>
-    <p>Attendo is local-first. What you record stays on your phone until you export it
-    yourself or deliberately sign in, as above. We don't sell data, we don't run ads, and
-    we don't build advertising profiles — see the
-    <a href="privacy/">privacy policy</a> for exactly what is stored, what is sent, and
-    what is not.</p>
-  </div>
-
-  <div class="card">
-    <h2>Get the app</h2>
-    <p>Attendo is free and open source (MIT), and is not on any app store.</p>
-    <a class="btn" href="https://github.com/divsysx/Attendo/releases">Download from GitHub Releases</a>
-    <a class="btn" href="https://github.com/divsysx/Attendo">Source code</a>
-  </div>
-
-  <footer>
-    <a href="privacy/">Privacy policy</a> ·
-    <a href="terms/">Terms of Service</a> ·
-    <a href="https://github.com/divsysx/Attendo/issues">Report an issue</a> ·
-    Attendo is a project by <a href="https://github.com/divsysx">Divyansh Sharma</a>
-    and contributors.
+    <aside class="notice" aria-label="Account privacy">
+      <strong>What happens to my GitHub details?</strong>
+      <p>GitHub OAuth connects your devices through an opaque account ID. Settings reads your username in memory from the active session. Attendo keeps GitHub profile data and email out of attendance, Community records, settings, backups and exports. <a href="privacy/#sign-in">How sign-in works</a></p>
+    </aside>
+  </main>
+  <footer class="wrap">
+    <p class="disclaimer"><strong>Attendo is an unofficial, student-built tool for personal reference and convenience only.</strong> Its records and exports are not official proof of attendance and are not binding on the university. Attendo is not affiliated with or endorsed by the University of Delhi (UoD) or its Faculty of Technology (FoT) in any way.</p>
+    <p>Built by <a href="https://github.com/divsysx">Divyansh Sharma</a> and contributors.</p>
+    <nav aria-label="Footer">
+      <a href="privacy/">Privacy</a>
+      <a href="terms/">Terms</a>
+      <a href="https://github.com/divsysx/Attendo/blob/main/LICENSE">MIT license</a>
+      <a href="https://github.com/divsysx/Attendo/issues">Report an issue</a>
+    </nav>
   </footer>
-
-</div>
 </body>
 </html>
