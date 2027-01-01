@@ -106,6 +106,8 @@ class TimetableCsvTest {
 
     @Test
     fun `morning hours are read as written`() {
+        assertEquals(8, TimetableCsv.parseHour("8"))
+        assertEquals(8, TimetableCsv.parseHour("8 AM"))
         assertEquals(9, TimetableCsv.parseHour("9"))
         assertEquals(9, TimetableCsv.parseHour("09"))
         assertEquals(9, TimetableCsv.parseHour("9:00"))
@@ -119,8 +121,7 @@ class TimetableCsvTest {
     fun `times outside the teaching grid are refused rather than shifted`() {
         assertNull(TimetableCsv.parseHour("18"))
         assertNull(TimetableCsv.parseHour("6"))      // would be 6 PM, past the last slot
-        assertNull(TimetableCsv.parseHour("8"))      // would be 8 PM
-        assertNull(TimetableCsv.parseHour("8 AM"))   // before the day starts
+        assertNull(TimetableCsv.parseHour("7 AM"))
         assertNull(TimetableCsv.parseHour("noon"))
         assertNull(TimetableCsv.parseHour(""))
     }

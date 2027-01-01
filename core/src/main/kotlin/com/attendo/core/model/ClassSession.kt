@@ -95,7 +95,7 @@ data class ClassSession(
     /** Null for ad-hoc sessions; otherwise the pattern that generated this. */
     val patternId: Long? = null,
     val date: LocalDate,
-    /** Slot start on a 24-hour clock, 9..17. */
+    /** Slot start on a 24-hour clock, 8..17. */
     val startHour: Int,
     /** Units this occurrence was expected to run — below the pattern when shortened. */
     val unitsPlanned: Int,
@@ -175,7 +175,7 @@ data class ClassSession(
      * last hour has ended — a class still running or still to come is today's business,
      * not something to sweep up as missed: at ten past nine, the nine o'clock lecture is
      * either happening or about to, and "I missed all of them" has no honest answer for
-     * it yet. (The teaching day starts at nine, so a class ending later than the current
+     * it yet. (The teaching day starts at eight, so a class ending later than the current
      * hour has not finished; the boundary is inclusive — the hour a class ends in makes
      * it eligible.) Dates after today never qualify.
      */

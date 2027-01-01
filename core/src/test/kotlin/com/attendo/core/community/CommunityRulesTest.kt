@@ -103,12 +103,23 @@ class CommunityRulesTest {
     }
 
     @Test
+    fun `a report can reference 8 AM but no earlier class`() {
+        fun errorAt(hour: Int) = CommunityRules.reportValidationError(
+            CommunityReportKind.CLASS_CANCELLED, room = null, classDate = today,
+            startHour = hour, payload = ReportPayload(), note = null,
+        )
+        assertNull(errorAt(8))
+        assertEquals("the hour must be between 8 and 17", errorAt(7))
+        assertEquals("the hour must be between 8 and 17", errorAt(18))
+    }
+
+    @Test
     fun `class_time_changed with a new hour is accepted`() {
         assertNull(
             CommunityRules.reportValidationError(
                 CommunityReportKind.CLASS_TIME_CHANGED,
                 room = null, classDate = today, startHour = 10,
-                payload = ReportPayload(newStartHour = 11), note = null,
+                payload = ReportPayload.fromJson(ReportPayload(newStartHour = 8).toJson()), note = null,
             )
         )
     }
@@ -116,11 +127,11 @@ class CommunityRulesTest {
     @Test
     fun `an out-of-range new hour is rejected`() {
         assertEquals(
-            "new start hour must be between 9 and 17",
+            "new start hour must be between 8 and 17",
             CommunityRules.reportValidationError(
                 CommunityReportKind.CLASS_TIME_CHANGED,
                 room = null, classDate = today, startHour = 10,
-                payload = ReportPayload(newStartHour = 8), note = null,
+                payload = ReportPayload(newStartHour = 7), note = null,
             )
         )
     }
@@ -422,9 +433,9 @@ class CommunityRulesTest {
 
     @Test
     fun `claim hours outside the teaching day are refused`() {
-        for (hour in listOf(8, 18)) {
+        for (hour in listOf(7, 18)) {
             assertEquals(
-                "the hour must be between 9 and 17",
+                "the hour must be between 8 and 17",
                 CommunityRules.futureClaimValidationError(
                     kind = CommunityReportKind.ROOM_OCCUPIED_DESPITE_FREE,
                     room = "203", today = today, now = nowTime, targetStartHour = hour,

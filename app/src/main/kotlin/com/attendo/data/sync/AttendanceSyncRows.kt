@@ -7,6 +7,7 @@ import com.attendo.core.model.CancellationReason
 import com.attendo.core.model.SemesterType
 import com.attendo.core.model.SessionKind
 import com.attendo.core.model.SessionStatus
+import com.attendo.core.model.TimeGrid
 import com.attendo.core.model.UnitMask
 import com.attendo.core.sync.AttendanceSyncPolicy
 import com.attendo.core.sync.SyncTable
@@ -388,12 +389,13 @@ internal fun PatternRow.toEntity(
     val day = dayOfWeekOf(dayOfWeek) ?: return null
     val kind = sessionKindOf(kind) ?: return null
     val from = localDateOrNull(effectiveFrom) ?: return null
+    if (!TimeGrid.fits(startHour, units)) return null
     return PatternEntity(
         id = existing?.id ?: 0L,
         courseId = courseId,
         dayOfWeek = day,
-        startHour = startHour.coerceIn(9, 17),
-        units = units.coerceIn(1, 9),
+        startHour = startHour,
+        units = units,
         kind = kind,
         room = room,
         effectiveFrom = from,
@@ -416,7 +418,7 @@ internal fun SessionRow.toEntity(
     val on = localDateOrNull(date) ?: return null
     val sessionStatus = sessionStatusOf(status) ?: return null
     val sessionKind = sessionKindOf(kind) ?: return null
-    val planned = unitsPlanned.coerceIn(1, 9)
+    if (!TimeGrid.fits(startHour, unitsPlanned)) return null
     return SessionEntity(
         id = existing?.id ?: 0L,
         courseId = courseId,
@@ -426,12 +428,12 @@ internal fun SessionRow.toEntity(
             -1L - id.replace("-", "").takeLast(13).toLong(16)
         } else patternId,
         date = on,
-        startHour = startHour.coerceIn(9, 17),
-        unitsPlanned = planned,
+        startHour = startHour,
+        unitsPlanned = unitsPlanned,
         // Narrowed at this boundary exactly as `toEntity()` narrows it: the mask is the one
         // field where a stale bit would inflate a percentage, so it is clipped to the units
         // the row actually plans.
-        unitsMaskBits = UnitMask(unitsMaskBits.coerceAtLeast(0)).clampedTo(planned).bits,
+        unitsMaskBits = UnitMask(unitsMaskBits.coerceAtLeast(0)).clampedTo(unitsPlanned).bits,
         status = sessionStatus,
         cancellationReason = cancellationReasonOf(cancellationReason),
         kind = sessionKind,

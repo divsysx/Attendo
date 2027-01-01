@@ -1,5 +1,6 @@
 package com.attendo.ui.rooms
 
+import com.attendo.core.model.TimeGrid
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -220,7 +221,7 @@ private fun RoomWeekList(
                         RoomTimelineStrip(
                             busyHours = todayBusyHours,
                             activeHour = if (state.statusNow != null) {
-                                java.time.LocalTime.now(java.time.ZoneId.of("Asia/Kolkata")).hour.takeIf { it in 9..17 }
+                                java.time.LocalTime.now(java.time.ZoneId.of("Asia/Kolkata")).hour.takeIf(TimeGrid::isValidStartHour)
                             } else {
                                 null
                             },
@@ -230,7 +231,7 @@ private fun RoomWeekList(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(
-                                text = "9 AM",
+                                text = "8 AM",
                                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -326,7 +327,7 @@ private fun RoomWeekList(
 
         item(key = "footer") {
             Text(
-                text = "Timetable hours are 9 AM–6 PM, Monday to " +
+                text = "Timetable hours are 8 AM to 6 PM, Monday to " +
                     "${state.days.lastOrNull()?.fullLabel() ?: "Friday"}. Outside these " +
                     "hours, rooms have no scheduled bookings and may be closed.",
                 style = MaterialTheme.typography.bodySmall,

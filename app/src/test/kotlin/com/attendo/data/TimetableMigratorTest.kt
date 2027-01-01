@@ -178,7 +178,7 @@ class TimetableMigratorTest {
     }
 
     @Test
-    fun `baseline v1_2 to v1_3 sequence 1 touches zero records and shows no banner`() = runBlocking {
+    fun `baseline v1_2 to v1_3 pending rollover touches zero records and shows no banner`() = runBlocking {
         seedOddSemesterWithAdec(room = "OLD-ROOM")
         val repo = TimetableRepository(
             context = context,
@@ -196,7 +196,7 @@ class TimetableMigratorTest {
         val result = migrator.run()
 
         assertNull(result)
-        assertEquals(1, migrator.appliedSequence)
+        assertEquals(0, migrator.appliedSequence)
         assertNull(migrator.migrationNotice.value)
         val patterns = attendance.patterns.first()
         assertEquals(1, patterns.size)
@@ -246,7 +246,7 @@ class TimetableMigratorTest {
         val courseId = seedOddSemesterWithAdec(room = "204")
         val patternId = attendance.patterns.first().single().id
         // Record a HELD session on Monday 28 Sep 2026 (before cutover 5 Oct 2026).
-        attendance.syncSessions(AcademicCalendar.DEFAULT_2026_27, LocalDate.of(2026, 10, 12))
+        attendance.syncSessions(AcademicCalendar(LocalDate.of(2026, 7, 28), LocalDate.of(2026, 11, 20)), LocalDate.of(2026, 10, 12))
         val heldSession = attendance.sessions.first().first { it.date == LocalDate.of(2026, 9, 28) }
         attendance.markPresent(heldSession)
 

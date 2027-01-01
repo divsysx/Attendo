@@ -1,7 +1,7 @@
 package com.attendo.core.model
 
 /**
- * The college's fixed hourly slot grid: 9-10, 10-11, 11-12, 12-1, 1-2, 2-3, 3-4,
+ * The college's fixed hourly slot grid: 8-9, 9-10, 10-11, 11-12, 12-1, 1-2, 2-3, 3-4,
  * 4-5, 5-6. Slots are identified by their start hour on a 24-hour clock, so
  * 9 means 9 AM and 17 means 5 PM.
  *
@@ -10,25 +10,26 @@ package com.attendo.core.model
  */
 object TimeGrid {
 
-    /** 9 AM — first teaching hour. */
-    const val FIRST_START_HOUR: Int = 9
+    /** 8 AM — first teaching hour. */
+    const val FIRST_START_HOUR: Int = 8
 
     /** 17 = 5 PM — the last slot a class may *start* in. */
     const val LAST_START_HOUR: Int = 17
 
-    /** 18 = 6 PM — the earliest a class may *end* after the final slot. */
+    /** 18 = 6 PM — the latest a class may *end* after the final slot. */
     const val LAST_END_HOUR: Int = 18
 
-    /** Longest possible single session: 9 AM straight through to 6 PM. */
+    /** Longest possible single session: 8 AM straight through to 6 PM. */
     const val MAX_UNITS_PER_SESSION: Int = LAST_END_HOUR - FIRST_START_HOUR
 
-    /** All nine slot start hours, in timetable order. */
-    val startHours: List<Int> = (FIRST_START_HOUR..LAST_START_HOUR).toList()
+    /** The ten possible start hours in timetable order. */
+    val HOURS: IntRange = FIRST_START_HOUR..LAST_START_HOUR
+    val startHours: List<Int> = HOURS.toList()
 
-    fun isValidStartHour(hour: Int): Boolean = hour in FIRST_START_HOUR..LAST_START_HOUR
+    fun isValidStartHour(hour: Int): Boolean = hour in HOURS
 
     fun fits(startHour: Int, units: Int): Boolean =
-        isValidStartHour(startHour) && units >= 1 && startHour + units <= LAST_END_HOUR
+        isValidStartHour(startHour) && units in 1..(LAST_END_HOUR - startHour)
 
     /** Valid start hours for a session of [units] hours (`startHour + units <= LAST_END_HOUR`). */
     fun validStartHours(units: Int): List<Int> =

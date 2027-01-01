@@ -5,7 +5,7 @@ import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const VALID_BACKUP_PATH = resolve(__dirname, '../../fixtures/backup/v2-valid.json');
+const VALID_BACKUP_PATH = resolve(__dirname, '../../fixtures/backup/v2-even-2027.json');
 const SHOTS_DIR = '/tmp/attendo-web-shots';
 const CAPTURE_SHOTS = process.env.ATTENDO_CAPTURE_SHOTS === '1';
 
@@ -155,11 +155,11 @@ async function assertNoCriticalOrSeriousAxeViolations(page: Page, label: string)
   }
 }
 
-async function importValidBackupViaOnboarding(page: Page) {
+async function importValidBackupViaOnboarding(page: Page, backup = VALID_BACKUP_PATH) {
   await page.goto('/');
   await expect(page.getByRole('heading', { name: /Set up your semester/i })).toBeVisible();
   const fileInput = page.locator('input[type="file"]');
-  await fileInput.setInputFiles(VALID_BACKUP_PATH);
+  await fileInput.setInputFiles(backup);
   await expect(page.getByText(/Verified backup preview/i)).toBeVisible();
   await expect(page.getByText(/2 courses · /i)).toBeVisible();
   await page.getByRole('button', { name: /Restore backup/i }).click();
@@ -202,6 +202,17 @@ test.describe('Attendo Web E2E — Layout, A11y & Flows', () => {
     await downloadPdf();
   });
 
+  test('a restored Odd semester prompts for rollover and can be deferred without losing courses', async ({ page }) => {
+    await installAuthenticatedMock(page);
+    await importValidBackupViaOnboarding(page, resolve(__dirname, '../../fixtures/backup/v2-valid.json'));
+    await page.reload();
+    const gate = page.getByRole('dialog', { name: 'New semester available' });
+    await expect(gate).toContainText('EVEN 2027 timetable is ready');
+    await gate.getByRole('button', { name: 'Remind me later' }).click();
+    await expect(gate).toBeHidden();
+    await expect(page.getByText(/EC-301/).first()).toBeVisible();
+  });
+
   test('1. Login gate + zero overflow + zero critical/serious Axe in Dark & Light', async ({
     page,
   }, testInfo) => {
@@ -228,7 +239,7 @@ test.describe('Attendo Web E2E — Layout, A11y & Flows', () => {
   test('date controls fit their containers and Settings keeps the status bar clear', {
     tag: '@date-layout',
   }, async ({ page, viewport }, testInfo) => {
-    await page.clock.setFixedTime(new Date(2026, 8, 14, 11));
+    await page.clock.setFixedTime(new Date(2027, 1, 22, 11));
     await installAuthenticatedMock(page);
     await importValidBackupViaOnboarding(page);
     const narrow = viewport!.width < 640;
@@ -238,7 +249,7 @@ test.describe('Attendo Web E2E — Layout, A11y & Flows', () => {
     const reference = await textCenter(name);
     const nameHeight = (await name.boundingBox())!.height;
     const termEnd = page.getByLabel('Term end', { exact: true });
-    await termEnd.fill('2026-11-20');
+    await termEnd.fill('2027-04-23');
     await termEnd.blur();
     const notice = page.getByText('Term end updated', { exact: true });
     await expect(notice).toBeVisible();
@@ -300,30 +311,30 @@ test.describe('Attendo Web E2E — Layout, A11y & Flows', () => {
 
     await page.goto('/holidays');
     const holiday = page.getByLabel('Add holiday date');
-    await holiday.fill('2026-11-20');
+    await holiday.fill('2027-04-23');
     await holiday.blur();
     await checkDate('Add holiday date');
     await page.goto('/working-saturdays');
     await expect(page.getByRole('group', { name: 'Term Saturdays' })).toBeVisible();
     await assertNoHorizontalOverflow(page, '/working-saturdays');
     await page.goto('/targets');
-    await expect(page.getByLabel('Your joining date')).toHaveValue('2026-08-03');
+    await expect(page.getByLabel('Your joining date')).toHaveValue('2027-01-11');
     await checkDate('Your joining date');
-    await page.goto('/day/2026-11-20');
+    await page.goto('/day/2027-04-23');
     await checkDate('Jump to date');
   });
 
-  test('every room row shows its nine hours below the name and badge', {
+  test('every room row shows its ten hours below the name and badge', {
     tag: '@room-layout',
   }, async ({ page }, testInfo) => {
     // Browsing Monday on a Sunday must still show Monday's timetable.
-    await page.clock.setFixedTime(new Date(2026, 8, 13, 11));
+    await page.clock.setFixedTime(new Date(2027, 1, 21, 11));
     await installAuthenticatedMock(page);
     await importValidBackupViaOnboarding(page);
-    await page.goto('/rooms?day=MON&hour=9');
+    await page.goto('/rooms?day=MON&hour=8');
     const rows = page.getByRole('main').locator('section ul > li > button');
     await expect(rows.first()).toBeVisible();
-    const strips = rows.locator('[aria-label^="9 AM to 6 PM availability"]');
+    const strips = rows.locator('[aria-label^="8 AM to 6 PM availability"]');
     await expect(strips).toHaveCount(await rows.count());
     await expect(strips.locator('.band-full').first()).toBeVisible();
     await expect(strips.locator('.band-cancelled').first()).toBeVisible();
@@ -332,7 +343,7 @@ test.describe('Attendo Web E2E — Layout, A11y & Flows', () => {
       await page.screenshot({ path: `${SHOTS_DIR}/${testInfo.project.name}-timelines.png` });
     }
     await assertNoHorizontalOverflow(page, '/rooms');
-    for (const hour of ['9 AM', '5 PM']) {
+    for (const hour of ['8 AM', '5 PM']) {
       const filter = page.getByRole('button', { name: hour, exact: true });
       await filter.click();
       await expect(filter).toHaveAttribute('aria-pressed', 'true');
@@ -342,7 +353,7 @@ test.describe('Attendo Web E2E — Layout, A11y & Flows', () => {
         const slots = [...strip.children];
         const rings = slots.filter(slot => getComputedStyle(slot).boxShadow !== 'none');
         return rect.top < header.bottom || rect.width !== header.width || rect.height !== 14 ||
-          slots.length !== 9 || slots.some(slot => slot.getBoundingClientRect().height !== 10) ||
+          slots.length !== 10 || slots.some(slot => slot.getBoundingClientRect().height !== 10) ||
           rings.length !== 1 || !rings[0]!.getAttribute('title')?.startsWith(selected + ':');
       }).map(strip => strip.getAttribute('aria-label')), hour);
       expect(invalid, hour).toEqual([]);
@@ -352,7 +363,7 @@ test.describe('Attendo Web E2E — Layout, A11y & Flows', () => {
   test('mobile review opens at the day heading and course history follows the calendar', {
     tag: '@mobile-review',
   }, async ({ page }) => {
-    await page.clock.setFixedTime(new Date(2026, 11, 14, 12));
+    await page.clock.setFixedTime(new Date(2027, 3, 26, 12));
     await installAuthenticatedMock(page);
     await importValidBackupViaOnboarding(page);
     const courses = page.getByRole('heading', { name: 'Courses', exact: true });
@@ -364,7 +375,7 @@ test.describe('Attendo Web E2E — Layout, A11y & Flows', () => {
       expect((await review.boundingBox())!.y).toBeLessThan((await courses.boundingBox())!.y);
       await review.evaluate(el => el.scrollIntoView());
       await review.click();
-      await expect(page).toHaveURL(/\/day\/2026-12-14$/);
+      await expect(page).toHaveURL(/\/day\/2027-04-26$/);
       await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
       expect(await page.evaluate(() => window.scrollY)).toBe(0);
       await expect(courses).toHaveCount(0);
@@ -382,8 +393,8 @@ test.describe('Attendo Web E2E — Layout, A11y & Flows', () => {
   });
 
   test('current time stays behind the class label and out of the mobile schedule', async ({ page, isMobile }) => {
-    // Monday at 09:15 places the rail directly across the fixture's first course title.
-    await page.clock.setFixedTime(new Date(2026, 8, 14, 9, 15));
+    // Monday at 08:15 places the rail directly across the fixture's first course title.
+    await page.clock.setFixedTime(new Date(2027, 1, 22, 8, 15));
     await installAuthenticatedMock(page);
     await importValidBackupViaOnboarding(page);
     await page.goto('/timetable');
@@ -412,11 +423,11 @@ test.describe('Attendo Web E2E — Layout, A11y & Flows', () => {
   test('2. Full interactive backup import, DayReview Split/Cancel/Reopen, CourseDetail What-If, Seed clashes, Rooms, Settings & Shortcuts', async ({
     page,
   }, testInfo) => {
-    // Freeze system date inside the imported backup semester (2026-07-28 .. 2026-12-15)
-    await page.clock.setFixedTime(new Date('2026-09-14T11:30:00Z'));
+    // Freeze system date inside the imported backup semester (2027-01-05 .. 2027-04-30)
+    await page.clock.setFixedTime(new Date('2027-02-22T11:30:00Z'));
     await installAuthenticatedMock(page, { theme: 'dark' });
 
-    // (a) Import v2-valid.json via Onboarding -> verify RestorePreview -> Dashboard
+    // (a) Import v2-even-2027.json via Onboarding -> verify RestorePreview -> Dashboard
     await importValidBackupViaOnboarding(page);
     await assertNoHorizontalOverflow(page, '/ (dark)');
     await assertNoCriticalOrSeriousAxeViolations(page, '/ (dark)');
@@ -430,10 +441,10 @@ test.describe('Attendo Web E2E — Layout, A11y & Flows', () => {
     await maybeShot(page, 'timetable-dark', testInfo.project.name);
 
     // (c) DayReview: Split hour pill toggle + Cancel "Something else" note -> Reopen clears note
-    await page.goto('/day/2026-07-28');
+    await page.goto('/day/2027-01-05');
     await expect(page.getByText(/EC-301 · Signals and Systems/i)).toBeVisible();
-    await assertNoHorizontalOverflow(page, '/day/2026-07-28 (dark)');
-    await assertNoCriticalOrSeriousAxeViolations(page, '/day/2026-07-28 (dark)');
+    await assertNoHorizontalOverflow(page, '/day/2027-01-05 (dark)');
+    await assertNoCriticalOrSeriousAxeViolations(page, '/day/2027-01-05 (dark)');
     await maybeShot(page, 'day-review-dark', testInfo.project.name);
 
     // Toggle 1h split pill on 2h lecture
@@ -500,7 +511,7 @@ test.describe('Attendo Web E2E — Layout, A11y & Flows', () => {
     expect(afterCreateLabel).not.toBe(beforeCreateLabel);
     await maybeShot(page, 'seed-dark', testInfo.project.name);
 
-    // (f) Rooms: 9-hour strip + info 3-swatch legend + URL filter sync
+    // (f) Rooms: 10-hour strip + info 3-swatch legend + URL filter sync
     await page.goto('/rooms?day=THU&hour=13');
     await expect(page.getByRole('heading', { name: /^Rooms$/i })).toBeVisible();
     await expect(page.getByRole('button', { name: /^Thu$/i })).toHaveAttribute('aria-pressed', 'true');
@@ -590,7 +601,7 @@ test.describe('Attendo Web E2E — Layout, A11y & Flows', () => {
     page,
     context,
   }, testInfo) => {
-    await page.clock.setFixedTime(new Date('2026-09-14T11:30:00Z'));
+    await page.clock.setFixedTime(new Date('2027-02-22T11:30:00Z'));
     const isMobile = testInfo.project.name.includes('mobile');
     await installAuthenticatedMock(page, { theme: 'dark', iosSafari: isMobile });
 

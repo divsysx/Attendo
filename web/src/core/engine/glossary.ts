@@ -221,7 +221,7 @@ export const TimetableCsv = {
     if (pm && hour >= 1 && hour <= 11) hour24 = hour + 12;
     else if (am && hour === 12) hour24 = 0;
     else if (am || pm) hour24 = hour;
-    else if (hour >= 1 && hour <= 8) hour24 = hour + 12;
+    else if (hour >= 1 && hour <= 5) hour24 = hour + 12;
     else hour24 = hour;
     return TimeGrid.isValidStartHour(hour24) ? hour24 : null;
   },

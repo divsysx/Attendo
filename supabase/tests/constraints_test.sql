@@ -138,10 +138,10 @@ SELECT throws_ok(
 
 -- Constraint: start_hour range -----------------------------------------------
 SELECT throws_ok(
-  $$select pg_temp.insert_obs(pg_temp.new_profile(), 'class_cancelled', null, '2nd Yr CSE-A', 'ADEC', current_date, 8, '{}'::jsonb, null, gen_random_uuid())$$,
+  $$select pg_temp.insert_obs(pg_temp.new_profile(), 'class_cancelled', null, '2nd Yr CSE-A', 'ADEC', current_date, 7, '{}'::jsonb, null, gen_random_uuid())$$,
   23514,
   NULL,
-  'start_hour 8 (before teaching grid) is rejected'
+  'start_hour 7 (before teaching grid) is rejected'
 );
 SELECT throws_ok(
   $$select pg_temp.insert_obs(pg_temp.new_profile(), 'class_cancelled', null, '2nd Yr CSE-A', 'ADEC', current_date, 18, '{}'::jsonb, null, gen_random_uuid())$$,

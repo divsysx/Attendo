@@ -14,7 +14,9 @@ import {
 import { initialSettings, readScope, scopeTables } from './attendanceScope';
 import type { AttendoDb } from './db';
 
-const RATE_LIMIT_MS = 6 * 3600 * 1000;
+// Cached and downloaded editions must be at least as recent as the packaged timetable.
+const BUNDLED_SEQUENCE = 2;
+const REFRESH_GUARD_MS = 5_000;
 
 export type TimetableRefreshResult =
   | { readonly kind: 'updated'; readonly bundle: TimetableBundle }
@@ -61,11 +63,13 @@ export function createTimetableStore(options: TimetableStoreOptions): TimetableS
   const nowMs = options.nowMs ?? (() => Date.now());
 
   let currentBundle: TimetableBundle | null = null;
+  let lastRefreshMs: number | undefined;
+  let inFlight: Promise<TimetableRefreshResult> | undefined;
 
   async function loadFromCacheOrClear(): Promise<TimetableBundle | null> {
     const cached = await db.timetableCache.get('latest');
     if (!cached) return null;
-    const decoded = await TimetableBundleCodec.decodeAndVerify(cached.rawJson);
+    const decoded = await TimetableBundleCodec.decodeAndVerify(cached.rawJson, undefined, BUNDLED_SEQUENCE);
     if (!decoded.valid) {
       // H5: cache is missing or corrupt -> clear cache + ETag so next refresh gets a full 200
       await db.timetableCache.delete('latest');
@@ -79,12 +83,107 @@ export function createTimetableStore(options: TimetableStoreOptions): TimetableS
       const resp = await fetcher(fallbackUrl);
       if (!resp.ok) return null;
       const raw = await resp.text();
-      const decoded = await TimetableBundleCodec.decodeAndVerify(raw);
+      const decoded = await TimetableBundleCodec.decodeAndVerify(raw, undefined, BUNDLED_SEQUENCE);
       if (!decoded.valid) return null;
       return decoded.bundle;
     } catch {
       return null;
     }
+  }
+
+  async function refresh(): Promise<TimetableRefreshResult> {
+    const now = nowMs();
+    let cached = await db.timetableCache.get('latest');
+
+    // H5: verify cache integrity before trusting its ETag
+    if (cached) {
+      const check = await TimetableBundleCodec.decodeAndVerify(cached.rawJson, undefined, BUNDLED_SEQUENCE);
+      if (!check.valid) {
+        await db.timetableCache.delete('latest');
+        cached = undefined;
+      }
+    }
+
+    const headers: Record<string, string> = {};
+    if (cached?.etag) {
+      headers['If-None-Match'] = cached.etag;
+    }
+
+    let raw: string;
+    let etag: string | null;
+    try {
+      const resp = await fetcher(remoteUrl, { headers, cache: 'no-cache' });
+      if (resp.status === 304) {
+        if (!cached?.etag) return { kind: 'failed', reason: 'unexpected_304' };
+        return { kind: 'not_modified' };
+      }
+      if (!resp.ok) return { kind: 'failed', reason: `http_${resp.status}` };
+      raw = await resp.text();
+      etag = resp.headers.get('ETag');
+    } catch (err) {
+      return { kind: 'failed', reason: err instanceof Error ? err.message : 'network_error' };
+    }
+
+    const decoded = await TimetableBundleCodec.decodeAndVerify(raw, undefined, BUNDLED_SEQUENCE);
+    if (!decoded.valid) {
+      return { kind: 'failed', reason: decoded.reason };
+    }
+
+    const currentSeq = currentBundle?.sequence ?? cached?.sequence ?? 0;
+
+    // Keep the validator paired with the verified edition across page loads.
+    if (decoded.bundle.sequence <= currentSeq) {
+      if (decoded.bundle.sequence === currentSeq) {
+        await db.timetableCache.put({
+          id: 'latest',
+          rawJson: cached?.rawJson ?? raw,
+          saturdayTransitions: cached?.saturdayTransitions,
+          etag,
+          sequence: currentSeq,
+          fetchedAtMs: now,
+        });
+      }
+      return { kind: 'up_to_date', sequence: currentSeq };
+    }
+
+    // An established course can move to Saturday without a subject introduction.
+    // Retain that observed change across refreshes, scoped to this semester only.
+    const next = decoded.bundle;
+    const saturdayTransitions = new Map<string, IsoDate>();
+    if (currentBundle && currentBundle.termHint?.year === next.termHint?.year &&
+        currentBundle.termHint?.type === next.termHint?.type) {
+      const previous = currentBundle;
+      const change = next.migrations.find(m => m.sequence > previous.sequence)?.effectiveFrom;
+      const oldSections = RecurringSaturdays.sectionsOf(previous.bookings);
+      for (const section of RecurringSaturdays.sectionsOf(next.bookings)) {
+        const start = oldSections.has(section) ? TimetableMigration.saturdayCutover(previous, section) : change;
+        if (start) saturdayTransitions.set(section, start);
+      }
+    }
+    await db.timetableCache.put({
+      id: 'latest',
+      rawJson: raw,
+      saturdayTransitions,
+      etag,
+      sequence: decoded.bundle.sequence,
+      fetchedAtMs: now,
+    });
+    currentBundle = { ...next, saturdayTransitions };
+    return { kind: 'updated', bundle: currentBundle };
+  }
+
+  async function refreshIfDue(force = false): Promise<TimetableRefreshResult> {
+    // Only this page shares the guard. A reload always revalidates the stored ETag.
+    if (inFlight) return inFlight;
+    if (!force && lastRefreshMs !== undefined) {
+      const elapsed = nowMs() - lastRefreshMs;
+      if (elapsed >= 0 && elapsed < REFRESH_GUARD_MS) return { kind: 'rate_limited' };
+    }
+    inFlight = refresh().finally(() => {
+      lastRefreshMs = nowMs();
+      inFlight = undefined;
+    });
+    return inFlight;
   }
 
   return {
@@ -94,102 +193,21 @@ export function createTimetableStore(options: TimetableStoreOptions): TimetableS
         currentBundle = cached;
         return cached;
       }
-      const fallback = await loadFallback();
-      currentBundle = fallback;
-      return fallback;
+      // Production serves the fallback and OTA edition at the same URL. Count the
+      // initial verified download as this page's check and retain its ETag.
+      if (fallbackUrl === remoteUrl) {
+        await refreshIfDue();
+      } else {
+        currentBundle = await loadFallback();
+      }
+      return currentBundle;
     },
 
     getCurrent(): TimetableBundle | null {
       return currentBundle;
     },
 
-    async refreshIfDue(force = false): Promise<TimetableRefreshResult> {
-      const now = nowMs();
-      let cached = await db.timetableCache.get('latest');
-
-      // H5: verify cache integrity before trusting its ETag
-      if (cached) {
-        const check = await TimetableBundleCodec.decodeAndVerify(cached.rawJson);
-        if (!check.valid) {
-          await db.timetableCache.delete('latest');
-          cached = undefined;
-        }
-      }
-
-      if (!force && cached && now - cached.fetchedAtMs < RATE_LIMIT_MS) {
-        return { kind: 'rate_limited' };
-      }
-
-      const headers: Record<string, string> = {};
-      if (cached?.etag) {
-        headers['If-None-Match'] = cached.etag;
-      }
-
-      let resp: Response;
-      try {
-        resp = await fetcher(remoteUrl, force ? { headers, cache: 'no-cache' } : { headers });
-      } catch (err) {
-        return { kind: 'failed', reason: err instanceof Error ? err.message : 'network_error' };
-      }
-
-      if (resp.status === 304) {
-        if (cached) {
-          await db.timetableCache.put({ ...cached, fetchedAtMs: now });
-        }
-        return { kind: 'not_modified' };
-      }
-
-      if (!resp.ok) {
-        return { kind: 'failed', reason: `http_${resp.status}` };
-      }
-
-      const raw = await resp.text();
-      const decoded = await TimetableBundleCodec.decodeAndVerify(raw);
-      if (!decoded.valid) {
-        return { kind: 'failed', reason: decoded.reason };
-      }
-
-      const etag = resp.headers.get('ETag');
-      const currentSeq = currentBundle?.sequence ?? cached?.sequence ?? 0;
-
-      // Reject downgrade / equal sequence: still update fetchedAtMs + ETag for rate limiting
-      if (decoded.bundle.sequence <= currentSeq) {
-        await db.timetableCache.put({
-          id: 'latest',
-          rawJson: cached?.rawJson ?? raw,
-          saturdayTransitions: cached?.saturdayTransitions,
-          etag: etag ?? cached?.etag ?? null,
-          sequence: currentSeq,
-          fetchedAtMs: now,
-        });
-        return { kind: 'up_to_date', sequence: currentSeq };
-      }
-
-      // An established course can move to Saturday without a subject introduction.
-      // Retain that observed change across refreshes, scoped to this semester only.
-      const next = decoded.bundle;
-      const saturdayTransitions = new Map<string, IsoDate>();
-      if (currentBundle && currentBundle.termHint?.year === next.termHint?.year &&
-          currentBundle.termHint?.type === next.termHint?.type) {
-        const previous = currentBundle;
-        const change = next.migrations.find(m => m.sequence > previous.sequence)?.effectiveFrom;
-        const oldSections = RecurringSaturdays.sectionsOf(previous.bookings);
-        for (const section of RecurringSaturdays.sectionsOf(next.bookings)) {
-          const start = oldSections.has(section) ? TimetableMigration.saturdayCutover(previous, section) : change;
-          if (start) saturdayTransitions.set(section, start);
-        }
-      }
-      await db.timetableCache.put({
-        id: 'latest',
-        rawJson: raw,
-        saturdayTransitions,
-        etag,
-        sequence: decoded.bundle.sequence,
-        fetchedAtMs: now,
-      });
-      currentBundle = { ...next, saturdayTransitions };
-      return { kind: 'updated', bundle: currentBundle };
-    },
+    refreshIfDue,
 
     // H6: term-aware bundle gating
     effectiveForSemester(semester: Semester | null): TimetableBundle | null {

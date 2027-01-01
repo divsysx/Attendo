@@ -18,8 +18,8 @@ export interface AcademicCalendarInit {
 
 export class AcademicCalendar {
   static readonly DEFAULT_2026_27 = new AcademicCalendar({
-    termStart: '2026-07-28',
-    termEnd: '2026-11-20',
+    termStart: '2027-01-01',
+    termEnd: '2027-04-30',
   });
 
   readonly termStart: IsoDate;

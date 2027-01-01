@@ -16,7 +16,7 @@ import {
   getWeekStartMonday,
 } from '../components/Primitives';
 
-const MATRIX_HOURS = [9, 10, 11, 12, 13, 14, 15, 16, 17] as const;
+const MATRIX_HOURS = TimeGrid.startHours;
 const DAY_SHORT = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 
 export function TimetablePage() {
@@ -69,7 +69,7 @@ export function TimetablePage() {
     [sessionModels, selectedSessionId, weekDates],
   );
 
-  // Keyboard shortcuts for Quick Review Inspector (P / A / C / 1-9 / Esc)
+  // Keyboard shortcuts for Quick Review Inspector (P / A / C / 1-9, 0 / Esc)
   useEffect(() => {
     if (!selectedSession) return;
     function onKeyDown(e: KeyboardEvent) {
@@ -107,8 +107,8 @@ export function TimetablePage() {
           await reload();
           showToast('Marked faculty cancelled');
         })();
-      } else if (/^[1-9]$/.test(key)) {
-        const idx = Number(key) - 1;
+      } else if (/^[0-9]$/.test(key)) {
+        const idx = key === '0' ? 9 : Number(key) - 1;
         if (idx < selectedSession.unitsPlanned && selectedSession.status !== 'CANCELLED') {
           e.preventDefault();
           const nextBits = selectedSession.unitsMask
@@ -230,7 +230,7 @@ export function TimetablePage() {
         </div>
       </div>
 
-      {/* Desktop / Tablet Mon–Sat 9 AM–6 PM Weekly Matrix */}
+      {/* Desktop / Tablet Mon–Sat 8 AM–6 PM Weekly Matrix */}
       <div
         className={`hidden md:grid md:grid-cols-1 md:gap-4 ${
           selectedSession ? 'xl:grid-cols-[minmax(0,1fr)_320px]' : ''
@@ -259,8 +259,8 @@ export function TimetablePage() {
               );
             })}
 
-            {/* Matrix body: 9 rows (9 AM .. 5 PM starting hours, ending 6 PM) */}
-            <div className="grid grid-rows-9 gap-1.5">
+            {/* Matrix body: 10 rows (8 AM .. 5 PM starting hours, ending 6 PM) */}
+            <div className="grid grid-rows-10 gap-1.5">
               {MATRIX_HOURS.map((h) => (
                 <div
                   key={h}
@@ -274,13 +274,13 @@ export function TimetablePage() {
             {weekDates.map((d) => {
               const dayList = sessionsByDate.get(d) ?? [];
               const isTodayCol = d === today;
-              const showHairline = isTodayCol && currentHour >= 9 && currentHour < 18;
-              const hairlineTopPct = ((currentHour - 9 + currentMinuteFraction) / 9) * 100;
+              const showHairline = isTodayCol && TimeGrid.isValidStartHour(currentHour);
+              const hairlineTopPct = ((currentHour - TimeGrid.FIRST_START_HOUR + currentMinuteFraction) / MATRIX_HOURS.length) * 100;
 
               return (
                 <div
                   key={d}
-                  className="relative isolate grid auto-cols-fr grid-rows-9 gap-1.5 rounded-lg bg-[var(--bg-canvas)]/50 p-1"
+                  className="relative isolate grid auto-cols-fr grid-rows-10 gap-1.5 rounded-lg bg-[var(--bg-canvas)]/50 p-1"
                 >
                   {showHairline && (
                     <div
@@ -291,8 +291,8 @@ export function TimetablePage() {
                   )}
 
                   {dayList.map((s) => {
-                    const rowStart = Math.max(1, s.startHour - 8);
-                    const span = Math.max(1, Math.min(18 - s.startHour, s.unitsPlanned));
+                    const rowStart = Math.max(1, s.startHour - TimeGrid.FIRST_START_HOUR + 1);
+                    const span = Math.max(1, Math.min(TimeGrid.LAST_END_HOUR - s.startHour, s.unitsPlanned));
                     const course = courseById.get(s.courseId);
                     if (!course) return null;
                     const isSelected = s.id === selectedSessionId;
@@ -368,7 +368,7 @@ export function TimetablePage() {
               <p className="mt-2.5 text-[11px] text-[var(--ink-muted)]">
                 Keys: <kbd className="font-mono">P</kbd> present · <kbd className="font-mono">A</kbd>{' '}
                 absent · <kbd className="font-mono">C</kbd> cancel ·{' '}
-                <kbd className="font-mono">1–9</kbd> split hours
+                <kbd className="font-mono">1–9, 0</kbd> split hours
               </p>
             </div>
           </GroupedSurface>

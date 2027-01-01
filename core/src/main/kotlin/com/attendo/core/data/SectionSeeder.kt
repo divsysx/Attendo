@@ -139,7 +139,7 @@ data class SeedPlan(
  *
  * ### Subject tags
  *
- * A trailing `-A` or `-B` is usually the lecture group its section sits in: `PSCS-A` and
+ * A trailing `-A`, `-B` or `-C` is usually the lecture group its section sits in: `PSCS-A` and
  * `PSCS-B` are one subject taught in two halls, and `subjects.csv` keys only `PSCS`. A
  * section is assigned to exactly one group, so within one page the tag says nothing and
  * [baseCode] drops it — otherwise a student whose lectures read `PSCS-B` and whose lab
@@ -463,7 +463,7 @@ object SectionSeeder {
         { it.section },
     )
 
-    private val TAG = Regex("-[ABT]$", RegexOption.IGNORE_CASE)
+    private val TAG = Regex("-[ABCT]$", RegexOption.IGNORE_CASE)
 
     private val TUTORIAL_TAG = Regex("-T$", RegexOption.IGNORE_CASE)
 }

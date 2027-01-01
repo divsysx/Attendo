@@ -265,7 +265,7 @@ object RoomAvailability {
 
     /**
      * Which slot a moment falls in, or null when it is outside teaching hours —
-     * before 9 AM, from 6 PM, or on a Sunday. The "right now" view uses the null to
+     * before 8 AM, from 6 PM, or on a Sunday. The "right now" view uses the null to
      * offer [nextSlot] instead of an empty grid.
      */
     fun slotAt(dateTime: LocalDateTime): SlotQuery? = slotAt(dateTime.dayOfWeek, dateTime.toLocalTime())
@@ -277,7 +277,7 @@ object RoomAvailability {
     }
 
     /**
-     * The next slot at or after [dateTime], rolling to the next teaching day's 9 AM
+     * The next slot at or after [dateTime], rolling to the next teaching day's 8 AM
      * when the day is over. [days] bounds which weekdays count as teaching days.
      */
     fun nextSlot(

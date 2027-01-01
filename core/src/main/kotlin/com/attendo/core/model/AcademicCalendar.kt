@@ -11,7 +11,7 @@ import java.time.temporal.TemporalAdjusters
  * The stored calendar contains manual Saturday choices. A timetable can supply
  * a derived set starting when the section's Saturday teaching begins.
  *
- * Defaults match the 2026-27 session in the supplied timetable (w.e.f. 28 July 2026).
+ * Defaults match the 2026-27 session in the supplied timetable (w.e.f. 1 January 2027).
  */
 data class AcademicCalendar(
     val termStart: LocalDate,
@@ -81,18 +81,10 @@ data class AcademicCalendar(
             session.date.dayOfWeek != DayOfWeek.SATURDAY || isTeachingDay(session.date)
 
     companion object {
-        /**
-         * Session 2026-27, w.e.f. 28 July 2026 per the Faculty of Technology timetable.
-         *
-         * `termEnd` is the dispersal / prep-leave boundary — 20 November 2026 — rather than the
-         * start of theory exams (4 December). Attendance is counted over teaching days, and once
-         * dispersal begins there are no more classes to attend, so the figure the student is shown
-         * should stop there too. This is only the default for an install that has not yet been
-         * configured; a student who sets their own term dates keeps them.
-         */
+        /** Even semester, academic session 2026–27. Stored term dates take precedence. */
         val DEFAULT_2026_27: AcademicCalendar = AcademicCalendar(
-            termStart = LocalDate.of(2026, 7, 28),
-            termEnd = LocalDate.of(2026, 11, 20),
+            termStart = LocalDate.of(2027, 1, 1),
+            termEnd = LocalDate.of(2027, 4, 30),
         )
     }
 }

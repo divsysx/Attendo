@@ -352,6 +352,7 @@ class SeedViewModelTest {
 
     @Test
     fun `apply creates only chosen courses in active semester and ignores double tap`() = runBlocking {
+        settings.setTermDates(LocalDate.of(2026, 7, 28), LocalDate.of(2026, 11, 20))
         val semesterId = database.semesterDao().insert(
             Semester(
                 year = 2026,

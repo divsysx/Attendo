@@ -1,3 +1,4 @@
+import { TimeGrid } from '../model/timeGrid';
 import {
   addDays,
   compareIsoDate,
@@ -55,6 +56,9 @@ export const CommunityRules = {
       return 'unknown report kind';
     }
 
+    if (startHour !== null && !TimeGrid.isValidStartHour(startHour)) {
+      return `the hour must be between ${TimeGrid.FIRST_START_HOUR} and ${TimeGrid.LAST_START_HOUR}`;
+    }
     const roomField = payload.newRoom ?? null;
     if (roomField !== null && roomField.length > CommunityRules.ROOM_MAX_CHARS) {
       return `new room must be at most ${CommunityRules.ROOM_MAX_CHARS} characters`;
@@ -67,8 +71,8 @@ export const CommunityRules = {
     }
 
     const hourField = payload.newStartHour ?? null;
-    if (hourField !== null && (hourField < 9 || hourField > 17)) {
-      return 'new start hour must be between 9 and 17';
+    if (hourField !== null && !TimeGrid.isValidStartHour(hourField)) {
+      return `new start hour must be between ${TimeGrid.FIRST_START_HOUR} and ${TimeGrid.LAST_START_HOUR}`;
     }
     if (kind === CommunityReportKind.CLASS_TIME_CHANGED && hourField === null) {
       return 'a new start hour is required for a time change';
@@ -144,8 +148,8 @@ export const CommunityRules = {
     if (targetStartHour === null) {
       return 'pick the hour the claim is about';
     }
-    if (targetStartHour < 9 || targetStartHour > 17) {
-      return 'the hour must be between 9 and 17';
+    if (!TimeGrid.isValidStartHour(targetStartHour)) {
+      return `the hour must be between ${TimeGrid.FIRST_START_HOUR} and ${TimeGrid.LAST_START_HOUR}`;
     }
     const targetTime: LocalDateTimeParts = { date: today, hour: targetStartHour, minute: 0, second: 0 };
     if (compareLocalDateTime(now, targetTime) >= 0) {

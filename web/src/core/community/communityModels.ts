@@ -1,3 +1,4 @@
+import { TimeGrid } from '../model/timeGrid';
 import { parseIsoDate, type IsoDate } from '../model/date';
 
 export const CommunityReportKind = {
@@ -162,7 +163,7 @@ export function reportPayloadFromJson(
 
   return {
     newRoom: rawRoom !== null && rawRoom.trim().length > 0 ? rawRoom : null,
-    newStartHour: parsedHour !== null && parsedHour >= 9 && parsedHour <= 17 ? parsedHour : null,
+    newStartHour: parsedHour !== null && TimeGrid.isValidStartHour(parsedHour) ? parsedHour : null,
     newDate: rawDate !== null ? parseIsoDate(rawDate) : null,
     subject: str('subject'),
     section: str('section'),

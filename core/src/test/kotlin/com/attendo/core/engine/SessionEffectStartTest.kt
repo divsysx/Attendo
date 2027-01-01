@@ -337,7 +337,7 @@ class SessionEffectStartTest {
     @Test
     fun `the revision date is the edition's, and the term start is untouched`() {
         assertEquals(LocalDate.of(2026, 9, 17), TimetableMigration.EFFECTIVE_FROM)
-        assertEquals(LocalDate.of(2026, 7, 28), AcademicCalendar.DEFAULT_2026_27.termStart)
+        assertEquals(LocalDate.of(2026, 7, 28), termStart)
         assertTrue(TimetableMigration.EFFECTIVE_FROM.isAfter(termStart))
     }
 }

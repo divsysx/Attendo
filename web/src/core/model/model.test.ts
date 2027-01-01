@@ -34,15 +34,18 @@ describe('IsoDate helpers', () => {
 });
 
 describe('TimeGrid', () => {
-  it('enforces 9..17 start hours and endHour <= 18', () => {
-    expect(TimeGrid.FIRST_START_HOUR).toBe(9);
+  it('enforces 8..17 start hours and endHour <= 18', () => {
+    expect(TimeGrid.FIRST_START_HOUR).toBe(8);
     expect(TimeGrid.LAST_START_HOUR).toBe(17);
     expect(TimeGrid.LAST_END_HOUR).toBe(18);
     expect(TimeGrid.fits(9, 1)).toBe(true);
     expect(TimeGrid.fits(9, 9)).toBe(true);
     expect(TimeGrid.fits(17, 1)).toBe(true);
     expect(TimeGrid.fits(17, 2)).toBe(false);
-    expect(TimeGrid.fits(8, 1)).toBe(false);
+    expect(TimeGrid.fits(7, 1)).toBe(false);
+    expect(TimeGrid.validStartHours(10)).toEqual([8]);
+    expect(TimeGrid.fits(8, 11)).toBe(false);
+    expect(TimeGrid.startHours.map(TimeGrid.slotLabel)[0]).toBe('8–9 AM');
     expect(TimeGrid.fits(18, 1)).toBe(false);
     expect(TimeGrid.fits(10, 0)).toBe(false);
   });

@@ -223,10 +223,10 @@ class RolloverViewModelTest {
     }
 
     @Test
-    fun `fresh install with zero courses and sessions receiving seq 2 skips RolloverGate and adopts termHint verbatim`() = runBlocking {
-        val seq2 = signedBundle(
-            sequence = 2,
-            revision = "2027-even-r1",
+    fun `fresh install with zero courses and sessions receiving seq 3 skips RolloverGate and adopts termHint verbatim`() = runBlocking {
+        val seq3 = signedBundle(
+            sequence = 3,
+            revision = "2027-even-r2",
             termYear = 2027,
             termType = "EVEN",
             termStart = "2027-01-12",
@@ -236,7 +236,7 @@ class RolloverViewModelTest {
         val repo = TimetableRepository(
             context = context,
             publicKeySpki = publicKeySpki,
-            fetchRemote = { _, _ -> ConditionalTextResponse.Modified(seq2, "\"etag-2\"") },
+            fetchRemote = { _, _ -> ConditionalTextResponse.Modified(seq3, "\"etag-3\"") },
         )
         val migrator = TimetableMigrator(context, attendance, repo, settings, semesters)
         val vm = RolloverViewModel(
@@ -249,15 +249,17 @@ class RolloverViewModelTest {
             attendance = attendance,
         )
 
-        // First bundled seq 1 loads and establishes empty 2026 ODD.
-        drainUntil { runBlocking { semesters.currentSemester() != null } }
+        // The packaged edition is usable before any network refresh.
+        drainUntil { migrator.appliedSequence == 2 }
+        assertEquals(LocalDate.of(2027, 1, 1), semesters.currentSemester()?.startDate)
+        assertEquals(LocalDate.of(2027, 4, 30), settings.current.calendar.termEnd)
         assertEquals(RolloverUiState.Idle, vm.state.value)
 
-        // Now OTA seq 2 (2027 EVEN) arrives on a fresh user with 0 courses and 0 sessions.
+        // Now OTA seq 3 (2027 EVEN) arrives on a fresh user with 0 courses and 0 sessions.
         repo.refreshIfDue(force = true)
         drainUntil {
             runBlocking { semesters.currentSemester()?.type == SemesterType.EVEN } &&
-                migrator.appliedSequence == 2
+                migrator.appliedSequence == 3
         }
 
         assertEquals(RolloverUiState.Idle, vm.state.value)
@@ -270,7 +272,7 @@ class RolloverViewModelTest {
         assertEquals(LocalDate.of(2027, 5, 8), active?.endDate)
         assertEquals(LocalDate.of(2027, 1, 12), settings.current.calendar.termStart)
         assertEquals(LocalDate.of(2027, 5, 8), settings.current.calendar.termEnd)
-        assertEquals(2, migrator.appliedSequence)
+        assertEquals(3, migrator.appliedSequence)
     }
 
     @Test
@@ -322,17 +324,7 @@ class RolloverViewModelTest {
     @Test
     fun `existing user tapping Remind me later retains pendingRollover and can reopen RolloverGate`() = runBlocking {
         seedTrackedOddSemester()
-        val seq2 = signedBundle(
-            sequence = 2,
-            revision = "2027-even-r1",
-            termYear = 2027,
-            termType = "EVEN",
-            termStart = "2027-01-12",
-            termEnd = "2027-05-08",
-            effectiveFrom = "2027-01-12",
-        )
-        writeActiveBundle(seq2)
-
+        // No OTA cache. The packaged even timetable must trigger the gate.
         val repo = TimetableRepository(
             context = context,
             publicKeySpki = publicKeySpki,
@@ -368,8 +360,8 @@ class RolloverViewModelTest {
             semesters = semesters,
         )
         val settingsState = settingsVm.state.first { it.loaded && it.pendingRollover != null }
-        assertEquals(LocalDate.of(2027, 1, 12), settingsState.pendingRollover?.bundled?.startDate)
-        assertEquals(LocalDate.of(2027, 5, 8), settingsState.pendingRollover?.bundled?.endDate)
+        assertEquals(LocalDate.of(2027, 1, 1), settingsState.pendingRollover?.bundled?.startDate)
+        assertEquals(LocalDate.of(2027, 4, 30), settingsState.pendingRollover?.bundled?.endDate)
 
         // Reopen from Settings -> gate reappears immediately.
         vm.openPendingRollover()
@@ -427,20 +419,20 @@ class RolloverViewModelTest {
     }
 
     @Test
-    fun `clear all data followed by live seq 2 adopts 2027 EVEN termHint dates verbatim in Room and SettingsStore`() = runBlocking {
+    fun `clear all data followed by live seq 3 adopts 2027 EVEN termHint dates verbatim in Room and SettingsStore`() = runBlocking {
         // Simulate prior state: Room already has 2027 EVEN (e.g. from reset race) while SettingsStore
-        // fell back to 2026 ODD default dates, AND test AppReset.clearEverything() + live seq 2 fetch.
+        // fell back to 2027 EVEN default dates, AND test AppReset.clearEverything() + live seq 3 fetch.
         seedTrackedOddSemester()
-        val seq2 = signedBundle(
-            sequence = 2,
-            revision = "2027-even-r1",
+        val seq3 = signedBundle(
+            sequence = 3,
+            revision = "2027-even-r2",
             termYear = 2027,
             termType = "EVEN",
             termStart = "2026-12-23",
             termEnd = "2027-04-30",
             effectiveFrom = "2026-12-23",
         )
-        writeActiveBundle(seq2)
+        writeActiveBundle(seq3)
 
         val oldRepo = TimetableRepository(
             context = context,
@@ -478,13 +470,13 @@ class RolloverViewModelTest {
         )
         appReset.clearEverything()
 
-        // After restart: SettingsStore has no explicit dates (defaults to 2026 ODD).
+        // After restart: SettingsStore has no explicit dates (defaults to 2027 EVEN).
         assertFalse(settings.hasExplicitTermDates)
 
         val freshRepo = TimetableRepository(
             context = context,
             publicKeySpki = publicKeySpki,
-            fetchRemote = { _, _ -> ConditionalTextResponse.Modified(seq2, "\"etag-seq2\"") },
+            fetchRemote = { _, _ -> ConditionalTextResponse.Modified(seq3, "\"etag-seq3\"") },
         )
         val freshMigrator = TimetableMigrator(context, attendance, freshRepo, settings, semesters, rollover = rollover)
         val freshStore = androidx.lifecycle.ViewModelStore()
@@ -506,14 +498,14 @@ class RolloverViewModelTest {
         )
         val freshVm = freshProvider[RolloverViewModel::class.java]
 
-        // Cold start loads bundled seq 1 (2026 ODD) first before live OTA seq 2 arrives.
+        // Cold start loads bundled seq 2 (2027 EVEN) first before live OTA seq 3 arrives.
         drainUntil {
             freshRepo.timetable.value.isLoaded &&
                 runBlocking { semesters.currentSemester() != null }
         }
         assertEquals(RolloverUiState.Idle, freshVm.state.value)
 
-        // Live seq 2 arrives via OTA refresh (and via onTimetableUpdated -> migrator.run()).
+        // Live seq 3 arrives via OTA refresh (and via onTimetableUpdated -> migrator.run()).
         val refreshed = freshRepo.refreshIfDue(force = true)
         assertTrue(refreshed is com.attendo.data.TimetableRefreshResult.Updated)
         freshMigrator.run()

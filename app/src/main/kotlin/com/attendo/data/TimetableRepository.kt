@@ -2,6 +2,7 @@ package com.attendo.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.SystemClock
 import com.attendo.core.data.Glossary
 import com.attendo.core.data.ImportProblem
 import com.attendo.core.data.TermHint
@@ -102,10 +103,9 @@ data class Timetable(
  *
  * 1. Validated atomic `files/timetable/active.json` (accepted if ECDSA-verified and
  *    `sequence >= bundled.sequence`).
- * 2. Bundled CSV assets (`app/src/main/assets/{timetable,subjects,faculty}.csv`, `sequence = 1`).
- * 3. Background/manual HTTPS OTA fetch (`latest.json`) with `ETag` / `If-None-Match` and
- *    6-hour rate limiting. Fails closed on bad signature, invalid schema, HTTP error, or
- *    `sequence <= current.sequence`.
+ * 2. Bundled CSV assets (`app/src/main/assets/{timetable,subjects,faculty}.csv`, `sequence = 2`).
+ * 3. Revalidate `latest.json` with `If-None-Match` on each launch or manual check.
+ *    Only a verified newer sequence can replace the working timetable.
  */
 class TimetableRepository(
     context: Context,
@@ -115,8 +115,7 @@ class TimetableRepository(
     private val fetchRemote: suspend (url: String, etag: String?) -> ConditionalTextResponse = { u, tag ->
         httpClient.getConditionalText(u, tag)
     },
-    private val clockMs: () -> Long = System::currentTimeMillis,
-    private val minRefreshIntervalMs: Long = DEFAULT_REFRESH_INTERVAL_MS,
+    private val clockMs: () -> Long = SystemClock::elapsedRealtime,
     private val onTimetableUpdated: suspend () -> Unit = {},
 ) {
 
@@ -129,6 +128,7 @@ class TimetableRepository(
 
     private val loadMutex = Mutex()
     private val refreshMutex = Mutex()
+    private var lastRefreshMs: Long? = null
     private val bundledFallback: Timetable by lazy { loadBundledAssets() }
 
     private val _timetable = MutableStateFlow(Timetable.EMPTY)
@@ -170,7 +170,8 @@ class TimetableRepository(
                 withContext(Dispatchers.IO) {
                     runCatching { activeFile.delete() }
                 }
-                prefs.edit().remove(KEY_ETAG).remove(KEY_LAST_CHECKED_AT_MS)
+                lastRefreshMs = null
+                prefs.edit().remove(KEY_ETAG).remove(KEY_BUNDLED_ETAG)
                     .remove(KEY_SATURDAY_SEQUENCE).remove(KEY_SATURDAY_TRANSITIONS).commit()
                 _timetable.value = Timetable.EMPTY
             }
@@ -189,34 +190,36 @@ class TimetableRepository(
         }
     }
 
-    /**
-     * Checks the remote signed bundle URL if rate-limit allows (or immediately when [force] is
-     * true), verifies ECDSA signature + schema + monotonic sequence, writes atomically to
-     * `files/timetable/active.json`, and updates [timetable] reactively.
-     */
+    /** Serialize checks and suppress rapid foreground events only within this process. */
     suspend fun refreshIfDue(force: Boolean = false): TimetableRefreshResult = refreshMutex.withLock {
-        val current = ensureLoaded()
-        val now = clockMs()
-        val lastChecked = prefs.getLong(KEY_LAST_CHECKED_AT_MS, 0L)
-        if (!force && lastChecked > 0L && (now - lastChecked) < minRefreshIntervalMs) {
+        val last = lastRefreshMs
+        if (!force && last != null && clockMs() - last in 0 until REFRESH_GUARD_MS) {
             return@withLock TimetableRefreshResult.Skipped
         }
+        try {
+            refresh(ensureLoaded())
+        } finally {
+            lastRefreshMs = clockMs()
+        }
+    }
 
-        val etag = if (current.source == TimetableSource.OTA_CACHE && activeFile.isFile) {
-            prefs.getString(KEY_ETAG, null)?.ifBlank { null }
+    private suspend fun refresh(current: Timetable): TimetableRefreshResult {
+        // The packaged CSVs remain usable without active.json. Never reuse a missing OTA
+        // file's validator for them, even when the two editions have the same sequence.
+        val bundled = current.source == TimetableSource.BUNDLED
+        val etagKey = if (bundled) KEY_BUNDLED_ETAG else KEY_ETAG
+        val etag = if (bundled || activeFile.isFile) {
+            prefs.getString(etagKey, null)?.ifBlank { null }
         } else {
-            if (prefs.contains(KEY_ETAG)) {
-                prefs.edit().remove(KEY_ETAG).apply()
-            }
+            prefs.edit().remove(etagKey).apply()
             null
         }
-        when (val response = fetchRemote(bundleUrl, etag)) {
+        return when (val response = fetchRemote(bundleUrl, etag)) {
             ConditionalTextResponse.NotModified -> {
-                if (!activeFile.isFile) {
-                    prefs.edit().remove(KEY_ETAG).apply()
-                    return@withLock TimetableRefreshResult.Failed
+                if (etag == null || (!bundled && !activeFile.isFile)) {
+                    prefs.edit().remove(etagKey).apply()
+                    return TimetableRefreshResult.Failed
                 }
-                prefs.edit().putLong(KEY_LAST_CHECKED_AT_MS, now).apply()
                 TimetableRefreshResult.UpToDate
             }
 
@@ -232,26 +235,24 @@ class TimetableRepository(
                     is TimetableBundleResult.Valid -> decoded.bundle
                     is TimetableBundleResult.Invalid -> {
                         // Fail closed: keep working timetable and do not overwrite active.json.
-                        return@withLock TimetableRefreshResult.Failed
+                        return TimetableRefreshResult.Failed
                     }
                 }
 
-                prefs.edit().putLong(KEY_LAST_CHECKED_AT_MS, now).apply()
-
                 if (bundle.sequence <= current.sequence) {
-                    if (response.etag != null) {
-                        prefs.edit().putString(KEY_ETAG, response.etag).apply()
+                    if (bundle.sequence == current.sequence) {
+                        prefs.edit().putString(etagKey, response.etag).apply()
                     }
-                    return@withLock TimetableRefreshResult.UpToDate
+                    return TimetableRefreshResult.UpToDate
                 }
 
                 val written = writeAtomically(response.body)
-                if (!written) return@withLock TimetableRefreshResult.Failed
+                if (!written) return TimetableRefreshResult.Failed
 
                 val updated = bundle.toTimetable(TimetableSource.OTA_CACHE).after(current)
                 prefs.edit().apply {
-                    if (response.etag != null) putString(KEY_ETAG, response.etag)
-                    else remove(KEY_ETAG)
+                    remove(KEY_BUNDLED_ETAG)
+                    putString(KEY_ETAG, response.etag)
                     putInt(KEY_SATURDAY_SEQUENCE, updated.sequence)
                     putStringSet(KEY_SATURDAY_TRANSITIONS, updated.saturdayTransitions.mapTo(mutableSetOf()) {
                         (section, date) -> "$date|$section"
@@ -316,7 +317,7 @@ class TimetableRepository(
                 endDate = defaultSemester.endDate,
             ),
             stemExceptions = BUNDLED_STEM_EXCEPTIONS,
-            migrations = listOf(TimetableMigration.DEFAULT_CUTOVER),
+            migrations = emptyList(),
             source = TimetableSource.BUNDLED,
         )
     }
@@ -359,17 +360,17 @@ class TimetableRepository(
 
         const val DIRECTORY_NAME: String = "timetable"
         const val ACTIVE_FILE_NAME: String = "active.json"
-        const val BUNDLED_SEQUENCE: Int = 1
-        const val BUNDLED_REVISION: String = "2026-odd-r1"
-        val BUNDLED_STEM_EXCEPTIONS: Set<String> = setOf("ECA-A", "ECA-B")
+        const val BUNDLED_SEQUENCE: Int = 2
+        const val BUNDLED_REVISION: String = "2027-even-r1"
+        val BUNDLED_STEM_EXCEPTIONS: Set<String> = setOf("M-II", "VM-I", "EF-II", "EVS-I", "EM-II", "AEW-II")
 
-        private const val DEFAULT_REFRESH_INTERVAL_MS: Long = 6L * 60L * 60L * 1000L
+        private const val REFRESH_GUARD_MS = 5_000L
         private const val TIMETABLE_ASSET = "timetable.csv"
         private const val SUBJECTS_ASSET = "subjects.csv"
         private const val FACULTY_ASSET = "faculty.csv"
         private const val KEY_ETAG = "bundle_etag"
         private const val KEY_SATURDAY_SEQUENCE = "saturday_sequence"
         private const val KEY_SATURDAY_TRANSITIONS = "saturday_transitions"
-        private const val KEY_LAST_CHECKED_AT_MS = "bundle_last_checked_at_ms"
+        private const val KEY_BUNDLED_ETAG = "bundled_etag_$BUNDLED_SEQUENCE"
     }
 }

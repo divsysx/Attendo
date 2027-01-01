@@ -1,75 +1,48 @@
-# Subject acronyms — Faculty of Technology, University of Delhi (2026-27)
-# code,name
-# Taken from the acronym keys printed on the timetable pages. The grid only ever
-# prints the code, so this is what turns "ADEC" into something readable on screen.
-#
-# DE and DE-1 are different courses and are not merged. ECA-A and ECA-B are separate
-# courses from ECA; the printed timetable gives no expansion for them, so they are
-# listed under their own codes rather than guessed at.
-#
-# A code ending -A or -B that is not listed here folds onto its base (DIP-A -> DIP):
-# the printed grid splits a practical between two groups of the same course. Listing
-# ECA-A and ECA-B is what stops them folding, because they are not that.
 code,name
-ACS,Analog Communication Systems
-ADA,Analysis and Design of Algorithms
-ADEC,Analog and Digital Electronic Circuits
-AEW-I,Advanced Electrical Workshop-I
-AIML,Artificial Intelligence and Machine Learning
-AVFD,Analog VLSI Filter Design
-AVLSI,Advanced Digital VLSI Circuits and Physical Design
-CN,Computer Networks
-CPS,Cyber Physical Systems
-CS,Control System
-CTRLS,Control Systems Engineering
-CW,Computer Workshop
-DADV,Data Analytics and Data Visualization
-DASIC,Digital ASIC Design: RTL to GDS-II
-DBMS,Database and Management Systems
-DE,Digital Empowerment
-DE-1,Digital Electronics-I
-DIP,Digital Image Processing
-DMW,Data Mining and Warehousing
-DSD,Digital System Design
-DSP,Digital Signal Processing
-ECA,Energy Conservation and Audit
-ECA-A,ECA-A
-ECA-B,ECA-B
-ECFC,Electro-Chemistry of Fuel Cells
 ECW,Electronics Workshop
-ED,Electrical Drives
-EDC,Electronic Devices and Circuits
-EDGE,Edge Computing
-EF-1,English Fluency - I
-EH,Ethical Hacking and Advanced Cybersecurity
-EM-I,Electrical Machines I
-EMFT,Electromagnetic Field Theory
-ENA,Electrical Network Analysis
-EVS-2,Environmental Science: Theory into Practice-II
-EW,Electrical Workshop
-FCP,Fundamentals of Computer Programming
-FIT INDIA,Fit India
-FL,Financial Literacy
-FMB,Financial Management for Beginners
-FOA,Fundamentals of Algorithms
-FSS,Fundamentals of Signal and Systems
-HBT,हिंदी भाषा एवं तकनीक
-IEEE,Introduction to Electrical and Electronics
-IEHV,Introduction to Electric and Hybrid Vehicles
-M-1,Mathematics 1
-MEV,Modeling and Simulation of EHV
-MIC,Microwave Integrated Circuits
-MLDL,ML and DL for 3D Data
-NAS,Network Analysis and Synthesis
-NBD,Net Zero Building Design
-NN,Neural Networks
+OOP,Object-Oriented Programming
+M-II,Mathematics-II
+VM-I,Vedic Mathematics-I
+CVFD,Constitutional Values and Fundamental Duties
 PHY,Physics
-PSA,Power System Analysis
-PSCS,Probability and Statistics for Computer Science
-RL,Reinforcement Learning
+DS,Data Structures
+EF-II,English Fluency-II
+CM,Communication in Management
+EVS-I,Environmental Science: Theory into Practice-I
+IEEE,Introduction To Electrical And Electronics Engineering
+CW,Computer Workshop
+CE,Cryptography Essentials
+CSA,Computer System Architecture
+OS,Operating Systems
+FDA,Fundamentals Of Data Analytics
+SE,Software Engineering
+SKRT,Sanskrit Language and Technology
+SFL,Sports for Life
+ST,ST
+FOS,Fundamentals Of Operating System
+EMT,Electromagnetic Theory
+LIC,Linear Integrated Circuits
+SS,Signals and Systems
+MED,Microelectronics Design
+EVM,Electric Vehicle Motor
+PTD,Power Transmission and Distribution
+EM-II,Electrical Machines-II
+EEM,Electrical and Electronic Measurements
+PSPICE,PSpice Modelling for Electrical Circuits
+AIE,Artificial Intelligence in Electronics
+SPM,Software Project Management
+CC,Cloud Computing
+EPSD,Energy Policies for Sustainable Development
+CSB,Cybersecurity with Blockchain
+NLP,NLP: Techniques and Applications
+CS,Cybersecurity
+ESA,Embedded Systems and Applications
+CMAVLSI,Current Mode Analog VLSI Circuits
 SCE,Scientific Computing for Electronics
-SFL,Sports for Life / Fit India
-SME,Software Maintenance and Evolution
-SQAM,Software Quality Assurance and Metrics
-TOC,Theory of Computation
-VLSI,VLSI Technology and Design
+CMOS,Hands-On CMOS VLSI Design
+DCS,Digital Communication Systems
+NBD,Net Zero Building Design
+SWGP,Switchgear and Protection
+PE,Power Electronics
+EST,Embedded System Technologies
+AEW-II,Advanced Electrical Workshop-II

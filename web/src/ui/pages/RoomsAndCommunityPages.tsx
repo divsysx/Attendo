@@ -38,7 +38,7 @@ const DAY_CODES: ReadonlyArray<{ code: string; dow: DayOfWeek; label: string }> 
   { code: 'SAT', dow: 'SATURDAY', label: 'Sat' },
 ];
 
-const HOURS = [9, 10, 11, 12, 13, 14, 15, 16, 17] as const;
+const HOURS = TimeGrid.startHours;
 
 function roomStatusLabel(status: RoomStatus): string {
   if (status.isFree) {
@@ -297,11 +297,11 @@ export function RoomsPage() {
 
   const todayDow = dayOfWeekOf(today);
   const defaultDow = todayDow === 'SUNDAY' ? 'MONDAY' : todayDow;
-  const nowHour = Math.min(17, Math.max(9, nowDate.getHours()));
+  const nowHour = Math.min(TimeGrid.LAST_START_HOUR, Math.max(TimeGrid.FIRST_START_HOUR, nowDate.getHours()));
 
   const selectedDay = parseDayParam(searchParams.get('day'), todayDow);
   const rawHour = Number(searchParams.get('hour'));
-  const selectedHour = Number.isInteger(rawHour) && rawHour >= 9 && rawHour <= 17 ? rawHour : nowHour;
+  const selectedHour = TimeGrid.isValidStartHour(rawHour) ? rawHour : nowHour;
 
   const [searchQuery, setSearchQuery] = useState('');
   const [legendOpen, setLegendOpen] = useState(false);
@@ -351,7 +351,7 @@ export function RoomsPage() {
   const freeStatuses = useMemo(() => statuses.filter((s) => s.isFree), [statuses]);
   const busyStatuses = useMemo(() => statuses.filter((s) => !s.isFree), [statuses]);
 
-  // Per-room occupied hours for the 9-hour capsule strip
+  // Per-room occupied hours for the 10-hour capsule strip
   const occupiedByRoom = useMemo(() => {
     const map = new Map<string, Set<number>>();
     if (!effectiveTimetable) return map;
@@ -456,8 +456,8 @@ export function RoomsPage() {
           {/* Like the badge, the strip describes the selected weekday's regular timetable. */}
           <div
             role="img"
-            aria-label={`9 AM to 6 PM availability for ${st.room}`}
-            className="mt-1.5 grid h-3.5 w-full grid-cols-9 items-center gap-1 px-px"
+            aria-label={`8 AM to 6 PM availability for ${st.room}`}
+            className="mt-1.5 grid h-3.5 w-full grid-cols-10 items-center gap-1 px-px"
           >
             {HOURS.map((h) => {
               const booked = occ.has(h);
@@ -538,6 +538,7 @@ export function RoomsPage() {
             <span className="inline-block h-2.5 w-[18px] rounded-[4px] border-[1.5px] border-[var(--accent-primary)]" />
             Selected hour
           </span>
+          <span>Each block shows one hour, from 8 AM to 6 PM.</span>
         </div>
       )}
 
@@ -576,7 +577,7 @@ export function RoomsPage() {
           ))}
         </div>
 
-        <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-9" role="group" aria-label="Hour filter">
+        <div className="grid grid-cols-5 gap-1.5 lg:grid-cols-10" role="group" aria-label="Hour filter">
           {HOURS.map((h) => (
             <button
               key={h}

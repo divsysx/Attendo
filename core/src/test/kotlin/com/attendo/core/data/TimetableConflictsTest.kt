@@ -5,10 +5,9 @@ import com.attendo.core.engine.TimetableConflicts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 
 /**
- * The complete room/faculty sweep of the timetable that ships.
+ * The complete room/faculty sweep of the September 2026 timetable.
  *
  * The migration audit left this as the one required pre-import step it could not do:
  * "A complete clash sweep of NEW has not been run... Any clash found must be reported, not
@@ -29,13 +28,7 @@ import java.io.File
  */
 class TimetableConflictsTest {
 
-    private fun asset(name: String): String {
-        val file = File("../app/src/main/assets/$name")
-        assertTrue("missing bundled asset ${file.absolutePath}", file.isFile)
-        return file.readText()
-    }
-
-    private val imported = TimetableCsv.parse(asset("timetable.csv"))
+    private val imported = oddTimetable
     private val conflicts = TimetableConflicts.inUse(imported.bookings)
 
     private val clubbed get() = conflicts.filter { it.kind == ConflictKind.CLUBBED }

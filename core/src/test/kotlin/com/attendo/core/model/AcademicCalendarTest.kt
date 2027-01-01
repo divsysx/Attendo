@@ -17,31 +17,13 @@ import java.time.LocalDate
 class AcademicCalendarTest {
 
     @Test
-    fun `the default term runs from 28 July to 20 November 2026`() {
-        // 20 November is the dispersal / prep-leave boundary, not the 4 December start of theory
-        // exams. Attendance is counted over teaching days; once dispersal begins there are no
-        // more classes to attend, so the figure stops here.
-        val default = AcademicCalendar.DEFAULT_2026_27
-
-        assertEquals(LocalDate.of(2026, 7, 28), default.termStart)
-        assertEquals(LocalDate.of(2026, 11, 20), default.termEnd)
-    }
-
-    @Test
-    fun `the default ends on a teaching day, not the day after`() {
-        val default = AcademicCalendar.DEFAULT_2026_27
-
-        // The boundary day itself is within the term — a class on the 20th still counts.
-        assertTrue(default.isWithinTerm(LocalDate.of(2026, 11, 20)))
-        assertFalse(default.isWithinTerm(LocalDate.of(2026, 11, 21)))
-    }
-
-    @Test
-    fun `theory exams in December fall outside the default term`() {
-        val default = AcademicCalendar.DEFAULT_2026_27
-
-        // 4 December is when theory exams begin, but it is not a teaching day in the default:
-        // the counting window must end with dispersal, not with exams.
-        assertFalse(default.isWithinTerm(LocalDate.of(2026, 12, 4)))
+    fun `the default teaching term includes January 1 through April 30 only`() {
+        val calendar = AcademicCalendar.DEFAULT_2026_27
+        assertEquals(LocalDate.of(2027, 1, 1), calendar.termStart)
+        assertEquals(LocalDate.of(2027, 4, 30), calendar.termEnd)
+        assertFalse(calendar.isWithinTerm(LocalDate.of(2026, 12, 31)))
+        assertTrue(calendar.isTeachingDay(LocalDate.of(2027, 1, 1)))
+        assertTrue(calendar.isTeachingDay(LocalDate.of(2027, 4, 30)))
+        assertFalse(calendar.isWithinTerm(LocalDate.of(2027, 5, 1)))
     }
 }

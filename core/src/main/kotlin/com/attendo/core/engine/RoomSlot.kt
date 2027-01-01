@@ -10,7 +10,7 @@ import java.time.LocalDateTime
  *
  * The right-now view wants the slot the clock is in. [RoomAvailability.slotAt] returns null
  * outside teaching hours and on a Sunday, and the old answer to that was [RoomAvailability.nextSlot],
- * which rolls forward to the next teaching day's 9 AM — opening the tab on a Sunday showed
+ * which rolls forward to the next teaching day's 8 AM — opening the tab on a Sunday showed
  * Monday instead of the day it actually is. That is the bug this exists to fix.
  *
  * When there is no live slot, this stays on **today's** day-of-week at a valid grid hour rather
@@ -141,7 +141,7 @@ fun roomNowClaim(
 
     // Otherwise the grid resumes on the next date that is both a teaching day and one the
     // timetable uses — walking dates, not weekdays, is what keeps a holiday Monday from
-    // being named "Nothing until Monday, 9–10 AM". Bounded by the term's end: a date past
+    // being named "Nothing until Monday, 8–9 AM". Bounded by the term's end: a date past
     // it is not "next", it is another semester.
     val nextDate = generateSequence(today.plusDays(1)) { it.plusDays(1) }
         .takeWhile { calendar.isWithinTerm(it) }

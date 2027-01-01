@@ -1,12 +1,16 @@
+const FIRST_START_HOUR = 8;
+const LAST_END_HOUR = 18;
+const MAX_UNITS_PER_SESSION = LAST_END_HOUR - FIRST_START_HOUR;
+
 export const TimeGrid = {
-  FIRST_START_HOUR: 9,
-  LAST_START_HOUR: 17,
-  LAST_END_HOUR: 18,
-  MAX_UNITS_PER_SESSION: 9,
-  startHours: [9, 10, 11, 12, 13, 14, 15, 16, 17] as readonly number[],
+  FIRST_START_HOUR,
+  LAST_START_HOUR: LAST_END_HOUR - 1,
+  LAST_END_HOUR,
+  MAX_UNITS_PER_SESSION,
+  startHours: Array.from({ length: MAX_UNITS_PER_SESSION }, (_, i) => FIRST_START_HOUR + i) as readonly number[],
 
   isValidStartHour(hour: number): boolean {
-    return Number.isInteger(hour) && hour >= 9 && hour <= 17;
+    return Number.isInteger(hour) && hour >= FIRST_START_HOUR && hour < LAST_END_HOUR;
   },
 
   fits(startHour: number, units: number): boolean {

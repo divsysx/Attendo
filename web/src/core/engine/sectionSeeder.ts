@@ -58,7 +58,7 @@ const PART_SUFFIX: Readonly<Record<Part, string>> = {
   TUTORIAL: ' Tutorial',
 };
 
-const TAG_RE = /-[ABT]$/i;
+const TAG_RE = /-[ABCT]$/i;
 const TUTORIAL_TAG_RE = /-T$/i;
 
 function compareStr(a: string, b: string): number {

@@ -21,7 +21,7 @@
 --     still files a present report, exactly as before.
 --
 -- Time-of-day: the happy path needs a slot later than now(), so the target is
--- picked adaptively (now's hour + 1, clamped onto the 9..17 grid). When the
+-- picked adaptively (now's hour + 1, clamped onto the 8..17 grid). When the
 -- suite runs after the last slot has started (17:00 UTC on), the same claim
 -- is asserted to be refused invalid_target instead — every run exercises the
 -- server's decision, whichever side of the slot boundary it falls on.
@@ -102,14 +102,14 @@ begin
 end;
 $$;
 
--- A slot strictly later than now, on the 9..17 campus (Asia/Kolkata) grid — or null
+-- A slot strictly later than now, on the 8..17 campus (Asia/Kolkata) grid — or null
 -- when the teaching day has no such slot left (evening runs).
 create or replace function pg_temp.later_slot() returns int
 language plpgsql as $$
 declare
   campus_today date := (now() at time zone 'Asia/Kolkata')::date;
   h int := extract(hour from (now() at time zone 'Asia/Kolkata'))::int;
-  target int := least(greatest(h + 1, 9), 17);
+  target int := least(greatest(h + 1, 8), 17);
 begin
   if now() < make_timestamptz(extract(year from campus_today)::int,
                               extract(month from campus_today)::int,
@@ -258,10 +258,10 @@ SELECT is(
 
 -- 8. The target hour must be on the teaching grid.
 SELECT is(
-  pg_temp.claim_as('room_occupied_despite_free', '203', 'future', (now() at time zone 'Asia/Kolkata')::date, 8,
+  pg_temp.claim_as('room_occupied_despite_free', '203', 'future', (now() at time zone 'Asia/Kolkata')::date, 7,
                    gen_random_uuid())->>'code',
   'invalid_start_hour',
-  'a claim about 8 AM is refused — the grid starts at 9');
+  'a claim about 7 AM is refused — the grid starts at 8');
 
 SELECT is(
   pg_temp.claim_as('room_occupied_despite_free', '203', 'future', (now() at time zone 'Asia/Kolkata')::date, 18,
@@ -336,7 +336,7 @@ begin
   ) values (
     gen_random_uuid(), uid, 'room_occupied_despite_free', 'expired-claim-room',
     now() - interval '6 minutes', now() - interval '5 minutes',
-    'future', current_date - 1, 9, 10
+    'future', current_date - 1, 8, 9
   ) returning id into obs_id;
   return jsonb_build_object(
     'visible', exists(select 1 from community.active_observations where id = obs_id));

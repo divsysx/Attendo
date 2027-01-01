@@ -147,7 +147,7 @@ test('M7 verify rejects bundle with migration sequence exceeding payload sequenc
   }
 });
 
-test('M7 build with sequence > 1 refuses silent 2026 ODD defaults unless explicit term and migrations flags are supplied', () => {
+test('M7 build with sequence > 1 refuses silent defaults unless explicit term and migrations flags are supplied', () => {
   const { dir, keyPath } = makeTempFixture();
   try {
     const outPath = path.join(dir, 'seq2.json');
@@ -277,6 +277,38 @@ test('M7 build strips UTF-8 BOM from CSV headers, parses quoted commas in glossa
         ),
       /quote|csv/i,
     );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('CSV build and signed verification preserve the 8 AM column through 6 PM', () => {
+  const { dir, keyPath, privateKey, spki } = makeTempFixture();
+  try {
+    const out = path.join(dir, 'bundle.json');
+    const csv = path.join(dir, 'timetable.csv');
+    const build = () => execFileSync(process.execPath,
+      [SCRIPT, 'build', '--allow-default-term', '--assets', dir, '--key', keyPath, '--out', out], { stdio: 'pipe' });
+    const verify = () => execFileSync(process.execPath,
+      [SCRIPT, 'verify', out, '--pubkey', spki], { stdio: 'pipe' });
+    fs.writeFileSync(path.join(dir, 'subjects.csv'), 'DS,Data Structures\n');
+    fs.writeFileSync(path.join(dir, 'faculty.csv'), 'US,Unmesh Shukla\n');
+    fs.writeFileSync(csv, ['8', '08:00', '8 AM', '8'].map((h, i) =>
+      `Mon,${h},${[1, 2, 3, 10][i]},30${i},DS,1st Yr CSE-A,US,L,`).join('\n'));
+    build();
+    verify();
+    const { payload } = JSON.parse(fs.readFileSync(out, 'utf8'));
+    assert.deepEqual(payload.termHint, { year: 2027, type: 'EVEN', startDate: '2027-01-01', endDate: '2027-04-30' });
+    assert.equal(payload.sequence, 2);
+    assert.deepEqual(payload.migrations, []);
+    assert.deepEqual(payload.bookings.map(b => [b.startHour, b.units]), [[8, 1], [8, 2], [8, 3], [8, 10]]);
+    for (const [startHour, units] of [[7, 1], [8, 0], [8, 11], [17, 2]]) {
+      fs.writeFileSync(csv, `Mon,${startHour},${units},303,DS,1st Yr CSE-A,US,L,`);
+      assert.throws(build, /startHour|TimeGrid/);
+      Object.assign(payload.bookings[0], { startHour, units });
+      fs.writeFileSync(out, JSON.stringify(signBundle(payload, privateKey)));
+      assert.throws(verify, /TimeGrid/);
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

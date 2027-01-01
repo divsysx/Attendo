@@ -293,14 +293,15 @@ class TimetableBundleTest {
         assertTrue("baseline latest.json failed verification: $result", result is TimetableBundleResult.Valid)
         val bundle = (result as TimetableBundleResult.Valid).bundle
 
-        assertEquals(1, bundle.sequence)
-        assertEquals("2026-odd-r1", bundle.revision)
-        assertEquals(2026, bundle.termHint?.year)
-        assertEquals(SemesterType.ODD, bundle.termHint?.type)
+        assertEquals(2, bundle.sequence)
+        assertTrue(bundle.migrations.isEmpty())
+        assertEquals("2027-even-r1", bundle.revision)
+        assertEquals(2027, bundle.termHint?.year)
+        assertEquals(SemesterType.EVEN, bundle.termHint?.type)
         assertEquals(com.attendo.core.model.AcademicCalendar.DEFAULT_2026_27.termStart, bundle.termHint?.startDate)
         assertEquals(com.attendo.core.model.AcademicCalendar.DEFAULT_2026_27.termEnd, bundle.termHint?.endDate)
         assertEquals(TimetableMigration.saturdayStarts(bundle.bookings, bundle.migrations).keys, bundle.recurringSaturdaySections)
-        assertEquals(setOf("ECA-A", "ECA-B"), bundle.stemExceptions)
+        assertEquals(setOf("M-II", "VM-I", "EF-II", "EVS-I", "EM-II", "AEW-II"), bundle.stemExceptions)
 
         val csvBookings = TimetableCsv.mergeAdjacent(
             TimetableCsv.parse(java.io.File("../app/src/main/assets/timetable.csv").readText()).bookings,

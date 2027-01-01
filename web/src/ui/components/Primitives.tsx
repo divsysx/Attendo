@@ -839,7 +839,7 @@ export function KeyboardShortcutsModal({
     ['P', 'Mark selected session Present'],
     ['A', 'Mark selected session Absent'],
     ['C', 'Open Cancel reason dialog'],
-    ['1 – 9', 'Toggle individual hour pills in a multi-hour session'],
+    ['1 – 9, 0', 'Toggle individual hour pills in a multi-hour session'],
     ['← / →', 'Previous / Next day or triage item'],
     ['J / K', 'Move selection down / up'],
     ['T', 'Jump to Today'],

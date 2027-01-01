@@ -38,6 +38,7 @@ import com.attendo.data.update.UpdateManager
 import com.attendo.data.update.UpdateVerifier
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.io.File
@@ -64,6 +65,7 @@ class AppContainer(context: Context) {
 
     /** Outlives every screen, so a checkpoint or restore is not cancelled by the activity going away. */
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var warmUpJob: Job? = null
 
     internal val appScope: CoroutineScope get() = ioScope
 
@@ -427,7 +429,7 @@ class AppContainer(context: Context) {
      * as it always did, and by the time one is on screen the values are built and shared.
      */
     fun warmUp() {
-        ioScope.launch {
+        warmUpJob = ioScope.launch {
             runCatching {
                 settings.current
                 database.openHelper.readableDatabase
@@ -438,8 +440,6 @@ class AppContainer(context: Context) {
             // applied. Failure is swallowed like the read above — a migration that could not
             // run leaves its marker unwritten, so the next launch tries again.
             runCatching { timetableMigration.run() }
-            // Quiet rate-limited OTA check in the background; fails closed on any error.
-            runCatching { timetable.refreshIfDue(force = false) }
         }
         // Registers the connectivity listener only when there is an endpoint to talk to;
         // a build without credentials skips even the no-op callback. Attendance Sync is
@@ -448,6 +448,14 @@ class AppContainer(context: Context) {
         // never revisits Settings never gets a backup.
         if (communityClient != null) communitySync.start()
         attendanceSync?.start()
+    }
+
+    /** Finish applying the local edition before checking for a newer one on app open. */
+    fun refreshTimetable() {
+        ioScope.launch {
+            warmUpJob?.join()
+            runCatching { timetable.refreshIfDue(force = false) }
+        }
     }
 
     /**

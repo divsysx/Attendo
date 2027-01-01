@@ -233,7 +233,7 @@ class Stage3AppHardeningTest {
         val validBundle = signEnvelope(
             """
             {
-              "sequence": 2,
+              "sequence": 3,
               "revision": "2026-odd-r2",
               "publishedAt": "2026-10-01T00:00:00Z",
               "termHint": {
@@ -285,13 +285,13 @@ class Stage3AppHardeningTest {
             },
         )
 
-        assertEquals(1, repo.timetable().sequence)
+        assertEquals(2, repo.timetable().sequence)
         assertFalse("Corrupt active.json should be cleaned up", activeFile.exists())
 
         val refresh = repo.refreshIfDue(force = true)
         assertTrue("Expected Updated instead of 304 lock-out, got $refresh", refresh is TimetableRefreshResult.Updated)
         assertEquals(listOf<String?>(null), receivedEtags)
-        assertEquals(2, repo.timetable.value.sequence)
+        assertEquals(3, repo.timetable.value.sequence)
         assertTrue(activeFile.isFile)
     }
 
@@ -306,6 +306,7 @@ class Stage3AppHardeningTest {
                 endDate = LocalDate.of(2026, 11, 20),
             ).toEntity(),
         )
+        settings.setTermDates(LocalDate.of(2026, 7, 28), LocalDate.of(2026, 11, 20))
         settings.setSection("2nd Yr CSE-A", null)
         val courseId = database.courseDao().insert(
             Course(
@@ -378,7 +379,8 @@ class Stage3AppHardeningTest {
         )
         val seedJob = CoroutineScope(Dispatchers.IO).launch { seedVm.state.collect {} }
         try {
-            pumpUntil { seedVm.state.value.loaded && seedVm.state.value.proposals.isNotEmpty() }
+            pumpUntil { seedVm.state.value.loaded }
+            assertTrue(seedVm.state.value.proposals.isEmpty())
             assertFalse(
                 "Deferred 2027 EVEN bundle must NOT leak EVEN101 into 2026 ODD SeedScreen",
                 seedVm.state.value.proposals.any { it.course.code == "EVEN101" },

@@ -24,7 +24,7 @@ import java.time.DayOfWeek
  */
 data class RoomBooking(
     val dayOfWeek: DayOfWeek,
-    /** Slot start on a 24-hour clock, 9..17. */
+    /** Slot start on a 24-hour clock, 8..17. */
     val startHour: Int,
     /** Length in whole hours; 1 or 2 in practice. */
     val units: Int,

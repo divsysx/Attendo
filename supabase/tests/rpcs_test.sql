@@ -11,7 +11,7 @@
 -- scenario functions that need several statements wrap them in one function.
 
 BEGIN;
-SELECT plan(45);
+SELECT plan(48);
 
 -- Helpers -------------------------------------------------------------------
 
@@ -442,9 +442,26 @@ SELECT is(
   'class kind without date+hour context is rejected'
 );
 
+SELECT is(
+  pg_temp.submit_as('class_time_changed', null, community.campus_today(), 10,
+                    '{"new_start_hour":8}', null, gen_random_uuid())->>'ok',
+  'true', 'a report can move a class to 8 AM'
+);
+SELECT is(
+  pg_temp.submit_as('class_cancelled', null, community.campus_today(), 8,
+                    '{}', null, gen_random_uuid())->>'ok',
+  'true', 'a report can reference the first hour'
+);
+SELECT is(
+  pg_temp.as_user(format(
+    'community.create_poll(null, null, null, %L::date, 8::smallint, %L, %L::jsonb, %L::uuid, 0::bigint)',
+    community.campus_today(), 'Class at eight?', '["Yes","No"]', gen_random_uuid()))->>'ok',
+  'true', 'a poll can reference the first hour'
+);
+
 -- Out-of-range start hour and date -------------------------------------------
 SELECT is(
-  (pg_temp.submit_as('class_cancelled', null, (now() at time zone 'Asia/Kolkata')::date, 8::int,
+  (pg_temp.submit_as('class_cancelled', null, (now() at time zone 'Asia/Kolkata')::date, 7::int,
                      '{}'::jsonb, null, gen_random_uuid()) -> 'code'),
   '"invalid_start_hour"'::jsonb,
   'start_hour below the teaching grid is rejected with invalid_start_hour'

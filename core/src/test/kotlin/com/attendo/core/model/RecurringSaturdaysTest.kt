@@ -8,11 +8,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
-/** The pinned September edition's Saturday rows, read from the actual CSV. */
+/** The bundled even semester's Saturday rows, read from the actual CSV. */
 class RecurringSaturdaysTest {
     @Test
     fun `manual Saturdays before a recurring cutover remain working unless a holiday`() {
-        val early = java.time.LocalDate.parse("2026-10-03")
+        val early = java.time.LocalDate.parse("2027-01-02")
         val holiday = early.plusWeeks(1)
         val cal = AcademicCalendar.DEFAULT_2026_27.copy(
             workingSaturdays = setOf(early, holiday), holidays = setOf(holiday),
@@ -35,7 +35,7 @@ class RecurringSaturdaysTest {
     private val recurringSections = TimetableMigration.saturdayStarts(timetable.bookings, emptyList()).keys
     private fun applies(section: String?) = RecurringSaturdays.appliesTo(section, recurringSections)
 
-    // ---- the nine ------------------------------------------------------------
+    // ---- the six ------------------------------------------------------------
 
     @Test
     fun `every first year section is taught on Saturday`() {
@@ -50,17 +50,10 @@ class RecurringSaturdaysTest {
     }
 
     @Test
-    fun `the three fourth year sections the timetable teaches on Saturday are included`() {
-        assertTrue(applies("4th Yr EE"))
-        assertTrue(applies("4th Yr ECE-A"))
-        assertTrue(applies("4th Yr ECE-B"))
-    }
-
-    @Test
-    fun `exactly nine of the bundled sections are taught on Saturday`() {
+    fun `exactly six of the bundled sections are taught on Saturday`() {
         val recurring = sections.filter(::applies)
 
-        assertEquals(recurring.toString(), 9, recurring.size)
+        assertEquals(recurring.toString(), 6, recurring.size)
     }
 
     @Test
@@ -73,14 +66,6 @@ class RecurringSaturdaysTest {
         undecided.forEach { section ->
             assertFalse(section, applies(section))
         }
-    }
-
-    @Test
-    fun `the fourth year sections outside the three are not taught on Saturday`() {
-        // The near miss the rule has to get right: 4th Yr CSE-A sits next to 4th Yr ECE-A
-        // in the same year, and only one of them is in the set.
-        assertFalse(applies("4th Yr CSE-A"))
-        assertFalse(applies("4th Yr CSE-B"))
     }
 
     @Test
@@ -111,13 +96,13 @@ class RecurringSaturdaysTest {
         // The stored section comes from a seeded CSV row, but it is a string the student
         // can set, and " 1st Yr EE-A" must not fall out of the rule.
         assertTrue(applies(" 1st Yr EE-A "))
-        assertTrue(applies("4th Yr EE "))
+        assertFalse(applies("4th Yr EE "))
     }
 
     @Test
-    fun `the bundled upper years have exactly three Saturday sections`() {
+    fun `the bundled upper years have no Saturday sections`() {
         assertEquals(
-            setOf("4th Yr EE", "4th Yr ECE-A", "4th Yr ECE-B"),
+            emptySet<String>(),
             recurringSections.filterNot { it.startsWith("1st Yr ") }.toSet(),
         )
     }

@@ -43,23 +43,15 @@ const CORE_BUNDLE_KT = path.join(
   'TimetableBundle.kt',
 );
 
+// Release baseline. Later editions still require explicit term and migration flags.
+const DEFAULT_SEQUENCE = 2;
 const DEFAULT_TERM_HINT = {
-  year: 2026,
-  type: 'ODD',
-  startDate: '2026-07-28',
-  endDate: '2026-11-20',
+  year: 2027,
+  type: 'EVEN',
+  startDate: '2027-01-01',
+  endDate: '2027-04-30',
 };
-
-const DEFAULT_STEM_EXCEPTIONS = ['ECA-A', 'ECA-B'];
-
-const DEFAULT_MIGRATIONS = [
-  {
-    sequence: 1,
-    effectiveFrom: '2026-09-17',
-    renames: { SFL: 'FIT INDIA' },
-    introduced: ['DADV', 'DE', 'ECA-A', 'ECA-B', 'EF-1', 'FL', 'FMB', 'MLDL'],
-  },
-];
+const DEFAULT_STEM_EXCEPTIONS = ['M-II', 'VM-I', 'EF-II', 'EVS-I', 'EM-II', 'AEW-II'];
 
 // ---- Canonical JSON (UTF-16 code-unit key sort, matches Kotlin CanonicalJson) ----
 
@@ -121,6 +113,14 @@ const DAY_MAP = {
 
 const DAY_ORDER = { MON: 1, TUE: 2, WED: 3, THU: 4, FRI: 5, SAT: 6, SUN: 7 };
 
+const FIRST_START_HOUR = 8;
+const LAST_END_HOUR = 18;
+
+function fitsTimeGrid(startHour, units) {
+  return Number.isInteger(startHour) && startHour >= FIRST_START_HOUR && startHour < LAST_END_HOUR &&
+    Number.isInteger(units) && units >= 1 && startHour + units <= LAST_END_HOUR;
+}
+
 function parseHour(raw) {
   const text = raw.trim().toLowerCase().replace(/\s+/g, '');
   if (!text) return null;
@@ -133,9 +133,9 @@ function parseHour(raw) {
   if (pm && hour >= 1 && hour <= 11) hour24 = hour + 12;
   else if (am && hour === 12) hour24 = 0;
   else if (am || pm) hour24 = hour;
-  else if (hour >= 1 && hour <= 8) hour24 = hour + 12;
+  else if (hour >= 1 && hour <= 5) hour24 = hour + 12;
   else hour24 = hour;
-  return hour24 >= 9 && hour24 <= 17 ? hour24 : null;
+  return fitsTimeGrid(hour24, 1) ? hour24 : null;
 }
 
 function parseKind(raw) {
@@ -167,8 +167,8 @@ function parseTimetableCsv(rawText) {
     const unitsStr = fields[2] === '' ? '1' : fields[2];
     if (!/^\d+$/.test(unitsStr)) throw new Error(`timetable.csv line ${lineNo}: invalid units '${fields[2]}'`);
     const units = Number.parseInt(unitsStr, 10);
-    if (units < 1 || startHour + units > 18) {
-      throw new Error(`timetable.csv line ${lineNo}: ${startHour} + ${units}h exceeds TimeGrid (9..18)`);
+    if (!fitsTimeGrid(startHour, units)) {
+      throw new Error(`timetable.csv line ${lineNo}: ${startHour} + ${units}h exceeds TimeGrid (8..18)`);
     }
     const room = fields[3].trim() || null;
     const subject = fields[4].trim();
@@ -399,14 +399,7 @@ function validatePayload(payload) {
     if (!b || typeof b !== 'object') throw new Error(`bookings[${i}] must be an object`);
     const day = typeof b.day === 'string' ? DAY_MAP[b.day.trim().toLowerCase()] : null;
     if (!day) throw new Error(`bookings[${i}].day invalid: ${b.day}`);
-    if (
-      !Number.isInteger(b.startHour) ||
-      !Number.isInteger(b.units) ||
-      b.startHour < 9 ||
-      b.startHour > 17 ||
-      b.units < 1 ||
-      b.startHour + b.units > 18
-    ) {
+    if (!fitsTimeGrid(b.startHour, b.units)) {
       throw new Error(`bookings[${i}] violates TimeGrid: ${b.startHour} + ${b.units}h`);
     }
     if (typeof b.subject !== 'string' || !b.subject.trim() || typeof b.section !== 'string' || !b.section.trim()) {
@@ -464,11 +457,11 @@ function cmdBuild(args) {
   if (!fs.existsSync(keyPath)) {
     throw new Error(`Private key not found at ${keyPath}. Run 'keygen' first.`);
   }
-  const sequence = Number.parseInt(args.sequence ?? '1', 10);
+  const sequence = Number.parseInt(args.sequence ?? String(DEFAULT_SEQUENCE), 10);
   if (!Number.isInteger(sequence) || sequence < 1) {
     throw new Error(`Invalid --sequence: ${args.sequence}`);
   }
-  const revision = (args.revision ?? '2026-odd-r1').trim();
+  const revision = (args.revision ?? '2027-even-r1').trim();
   if (!revision) throw new Error('--revision must not be blank');
 
   if (sequence > 1 && !args['allow-default-term']) {
@@ -514,7 +507,7 @@ function cmdBuild(args) {
   const migrations = normalizeMigrations(
     args.migrations
       ? JSON.parse(fs.readFileSync(path.resolve(args.migrations), 'utf8'))
-      : DEFAULT_MIGRATIONS,
+      : [],
   );
 
   const publishedAt = args['published-at'] ?? new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');

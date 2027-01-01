@@ -9,117 +9,15 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 import java.time.DayOfWeek
 import java.time.LocalDate
 
-/**
- * Checks the timetable that actually ships, not a fixture.
- *
- * The bundled CSV was retyped from a 22-page printed grid, so the interesting failures
- * are transcription slips rather than logic bugs. Two of these tests do the work the eye
- * cannot: the import must come back with *zero* problems, and every subject and faculty
- * code used must resolve in the acronym keys — which is what catches a mistyped code,
- * since a typo will not be in the key.
- *
- * The third kind of slip is a cell that was read and then dropped, which no count of
- * problems will show. The room-less classes were omitted for a whole release for that
- * reason, so they are pinned here cell by cell.
- *
- * Three things about this revision of the grid are load-bearing enough to be pinned on
- * their own, because each is a decision rather than a transcription:
- *
- * - **8-9 AM.** Twelve cells of the printed grid sit in a column the college does not teach
- *   in, and they have no representation here — the grid starts at 9. See
- *   `the eight to nine column of the printed grid is dropped, not shifted`.
- * - **Saturday.** The row is no longer empty: nine sections are taught on it every week.
- * - **Clubbed classes.** Most hours of this grid are one class printed on several cohorts'
- *   pages. That is normal, and telling it apart from a genuine double booking is
- *   [com.attendo.core.engine.TimetableConflicts]'s job, pinned in `TimetableConflictsTest`.
- *
- * Re-run after every semester re-import; a failure here names the bad line.
- */
+/** Historical September 2026 cases for batch selection, shared classes and sports hours. */
 class BundledTimetableTest {
 
-    private fun asset(name: String): String {
-        // Tests run with the module directory as the working directory.
-        val file = File("../app/src/main/assets/$name")
-        assertTrue("missing bundled asset ${file.absolutePath}", file.isFile)
-        return file.readText()
-    }
-
-    private val imported = TimetableCsv.parse(asset("timetable.csv"))
-    private val subjects = Glossary.parse(asset("subjects.csv"))
-    private val faculty = Glossary.parse(asset("faculty.csv"))
-
-    @Test
-    fun `the bundled timetable imports without a single problem`() {
-        assertEquals(
-            imported.problems.joinToString("\n"),
-            emptyList<ImportProblem>(),
-            imported.problems,
-        )
-        // One row per printed cell per section — the same class is a row on each cohort's
-        // page that carries it, so this is not a count of distinct classes.
-        assertEquals(630, imported.bookings.size)
-        assertTrue(imported.summary, imported.bookings.size > 300)
-    }
-
-    @Test
-    fun `the bundled file already writes a two hour block as one row`() {
-        // The app runs mergeAdjacent over the import anyway, for a hand-retyped file that
-        // splits a block across two hourly columns. On this file it must find nothing to
-        // do — every multi-hour class is already a single row with its own unit count —
-        // so re-importing next semester's file cannot quietly change what the room
-        // screens report. Order is not part of the claim; mergeAdjacent re-sorts.
-        val merged = TimetableCsv.mergeAdjacent(imported.bookings)
-
-        assertEquals(imported.bookings.size, merged.size)
-        assertEquals(imported.bookings.toSet(), merged.toSet())
-    }
-
-    /** Every hour the shipped file gives [subject] on [section]'s page, in weekly order. */
-    private fun hoursOf(subject: String, section: String): List<Pair<DayOfWeek, Int>> =
-        imported.bookings
-            .filter { it.subject == subject && it.section == section }
-            .map { it.dayOfWeek to it.startHour }
-            .sortedWith(compareBy({ it.first.value }, { it.second }))
-
-    @Test
-    fun `the eight to nine column of the printed grid is dropped, not shifted`() {
-        // Twelve cells of the printed grid sit in an 8-9 AM column, and the college does not
-        // teach in that hour: three first-year pages carry `FMB A (P) [KJL] (313)` there on
-        // Friday, the 3rd Yr ECE-B page carries `ACS ECE-B [VS] (314)` across three days,
-        // and the three fourth-year pages carry `MIC [SJY] (214)`. A class placed there is a
-        // class nobody attends, and reading the column as 8 PM — which is what the 9-to-6
-        // grid would otherwise make of a bare "8" — is not a repair either.
-        //
-        // So there is nothing to transcribe and the app has no way to invent it. What must
-        // not happen is a shift: an 8-9 cell becoming the 9-10 hour it sits beside, putting
-        // a class on a student's morning that they do not have.
-        assertNull("a bare 8 is the 8 PM column of a 9-to-6 grid", TimetableCsv.parseHour("8"))
-        assertNull("nor is 8 AM a slot the grid has", TimetableCsv.parseHour("8 AM"))
-        assertEquals(TimeGrid.FIRST_START_HOUR, imported.bookings.minOf { it.startHour })
-        assertTrue(
-            "nothing occupies the hour before the first teaching hour",
-            imported.bookings.none { it.occupiesHour(TimeGrid.FIRST_START_HOUR - 1) },
-        )
-
-        // The hours each of those three classes is left with, which is what the 9-to-6 part
-        // of the grid gives them and no more. The FMB practical is the interesting one: the
-        // grid draws its block across the 8-9 and 9-10 columns both, so the extraction finds
-        // a cell in each and the hour kept is the one the college teaches in.
-        assertEquals(
-            listOf(DayOfWeek.TUESDAY to 16, DayOfWeek.FRIDAY to 9, DayOfWeek.FRIDAY to 10),
-            hoursOf("FMB", "1st Yr ECE-A"),
-        )
-        assertEquals(listOf(DayOfWeek.TUESDAY to 11, DayOfWeek.THURSDAY to 14), hoursOf("ACS", "3rd Yr ECE-B"))
-        assertEquals(listOf(DayOfWeek.THURSDAY to 9, DayOfWeek.THURSDAY to 13), hoursOf("MIC", "4th Yr EE"))
-        assertEquals(listOf(DayOfWeek.THURSDAY to 9, DayOfWeek.THURSDAY to 13), hoursOf("MIC", "4th Yr ECE-A"))
-        assertEquals(listOf(DayOfWeek.MONDAY to 16, DayOfWeek.THURSDAY to 13), hoursOf("MIC", "4th Yr ECE-B"))
-        // Nothing in the file was written at eight, in any subject.
-        assertEquals(emptyList<Pair<DayOfWeek, Int>>(), imported.bookings.filter { it.startHour < 9 }.map { it.dayOfWeek to it.startHour })
-    }
+    private val imported = oddTimetable
+    private val subjects = oddTimetable.subjects
+    private val faculty = oddTimetable.faculty
 
     @Test
     fun `every room in the building is accounted for`() {
@@ -672,7 +570,7 @@ class BundledTimetableTest {
             }
             assertEquals(
                 "free + booked should cover ${week.room}'s week",
-                days * 9,
+                days * TimeGrid.startHours.size,
                 week.totalFreeHours + bookedHours,
             )
         }

@@ -75,7 +75,7 @@ data class RoomsUiState(
     val nonTeachingReason: String = "",
     /** The calendar date the current query is about — drives the empty state's copy. */
     val queryDate: java.time.LocalDate? = null,
-    /** Occupied teaching hours (9..17) per room on the queried weekday, for the 9-hour radar strip. */
+    /** Occupied teaching hours (8..17) per room on the queried weekday, for the 10-hour radar strip. */
     val dayBusyHoursByRoom: Map<String, Set<Int>> = emptyMap(),
 ) {
     val matchCount: Int get() = free.size + busy.size
@@ -267,7 +267,7 @@ class RoomsViewModel(
 }
 
 /**
- * Pure helper mapping every room's occupied teaching hours (`9..17`, covering `9 AM – 6 PM`)
+ * Pure helper mapping every room's occupied teaching hours (`8..17`, covering `8 AM – 6 PM`)
  * on [dayOfWeek] from the official timetable bookings. Sports/no-room cells are ignored.
  */
 internal fun roomDayBusyHours(

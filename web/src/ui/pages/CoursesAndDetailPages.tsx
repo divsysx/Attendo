@@ -1127,10 +1127,14 @@ export function CourseDetailPage() {
                   <select
                     id="slot-hour"
                     value={slotHour}
-                    onChange={(e) => setSlotHour(Number(e.target.value))}
+                    onChange={(e) => {
+                      const hour = Number(e.target.value);
+                      setSlotHour(hour);
+                      setSlotUnits(units => Math.min(units, TimeGrid.LAST_END_HOUR - hour));
+                    }}
                     className="mt-1 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--ink-primary)]"
                   >
-                    {Array.from({ length: 9 }, (_, i) => 9 + i).map((h) => (
+                    {TimeGrid.startHours.map((h) => (
                       <option key={h} value={h}>
                         {TimeGrid.hourLabel(h)}
                       </option>
@@ -1150,8 +1154,7 @@ export function CourseDetailPage() {
                     onChange={(e) => setSlotUnits(Number(e.target.value))}
                     className="mt-1 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--ink-primary)]"
                   >
-                    {[1, 2, 3]
-                      .filter((u) => slotHour + u <= 18)
+                    {Array.from({ length: TimeGrid.LAST_END_HOUR - slotHour }, (_, i) => i + 1)
                       .map((u) => (
                         <option key={u} value={u}>
                           {u}h

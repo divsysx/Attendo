@@ -1,5 +1,6 @@
 package com.attendo.core.community
 
+import com.attendo.core.model.TimeGrid
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -59,6 +60,10 @@ object CommunityRules {
             return "unknown report kind"
         }
 
+        if (startHour != null && startHour !in TimeGrid.HOURS) {
+            return "the hour must be between ${TimeGrid.FIRST_START_HOUR} and ${TimeGrid.LAST_START_HOUR}"
+        }
+
         // Payload vocabulary: the server rejects any key outside these five.
         val roomField = payload.newRoom
         if (roomField != null && roomField.length > ROOM_MAX_CHARS) {
@@ -68,8 +73,8 @@ object CommunityRules {
             return "a new room is required for a room change"
         }
         val hourField = payload.newStartHour
-        if (hourField != null && hourField !in 9..17) {
-            return "new start hour must be between 9 and 17"
+        if (hourField != null && hourField !in TimeGrid.HOURS) {
+            return "new start hour must be between ${TimeGrid.FIRST_START_HOUR} and ${TimeGrid.LAST_START_HOUR}"
         }
         if (kind == CommunityReportKind.CLASS_TIME_CHANGED && hourField == null) {
             return "a new start hour is required for a time change"
@@ -138,7 +143,7 @@ object CommunityRules {
      * acceptable.
      *
      * The twin of the claim block in `submit_report` (migration 0007): a claim is about a
-     * room, at a later slot of *today*, on the 9–17 grid, that has not started yet. Once
+     * room, at a later slot of *today*, on the 8–17 grid, that has not started yet. Once
      * the target hour arrives, "will be occupied at 2" is no longer a claim about the
      * future — the student should file a present report instead, and this says so before
      * the round-trip. The server's clock is the authority; this is the preview.
@@ -159,8 +164,8 @@ object CommunityRules {
         if (targetStartHour == null) {
             return "pick the hour the claim is about"
         }
-        if (targetStartHour !in 9..17) {
-            return "the hour must be between 9 and 17"
+        if (targetStartHour !in TimeGrid.HOURS) {
+            return "the hour must be between ${TimeGrid.FIRST_START_HOUR} and ${TimeGrid.LAST_START_HOUR}"
         }
         if (!now.isBefore(today.atTime(targetStartHour, 0))) {
             return "that hour has already started. Report what you see instead"

@@ -29,7 +29,7 @@ data class TimetableMigrationNotice(
  * `v1.2 → v1.3` upgrades and new-semester rollovers strictly safe.
  *
  * Rules:
- * 1. **Baseline upgrade (`applied_sequence == 0 && sequence == 1`)**: stamp `applied_sequence = 1`,
+ * 1. **Same-term baseline upgrade**: stamp the bundled sequence,
  *    touch zero DB rows, emit no banner.
  * 2. **New Semester OTA (`termHint` differs in `(year, type)` from current semester)**: touch zero
  *    rows and do not advance `applied_sequence`; `RolloverGate` handles explicit user rollover.
@@ -99,15 +99,6 @@ class TimetableMigrator(
 
         val lastApplied = appliedSequence
 
-        // v1.2 -> v1.3 baseline upgrade: never touch existing records or show a banner.
-        if (lastApplied == 0 && timetable.sequence == TimetableRepository.BUNDLED_SEQUENCE) {
-            prefs.edit()
-                .putInt(KEY_SEQUENCE, timetable.sequence)
-                .putString(KEY_REVISION, timetable.revision)
-                .apply()
-            return@withLock null
-        }
-
         if (timetable.sequence <= lastApplied) return@withLock null
 
         // New-semester OTA guard: never auto-wipe or run mid-semester slot migration against
@@ -128,6 +119,15 @@ class TimetableMigrator(
             if (bundleTerm != null) {
                 runCatching { rollover?.establishSilently(bundleTerm) }
             }
+            prefs.edit()
+                .putInt(KEY_SEQUENCE, timetable.sequence)
+                .putString(KEY_REVISION, timetable.revision)
+                .apply()
+            return@withLock null
+        }
+
+        // v1.2 -> v1.3 baseline upgrade: never touch existing records or show a banner.
+        if (lastApplied == 0 && timetable.sequence == TimetableRepository.BUNDLED_SEQUENCE) {
             prefs.edit()
                 .putInt(KEY_SEQUENCE, timetable.sequence)
                 .putString(KEY_REVISION, timetable.revision)

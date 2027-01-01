@@ -56,12 +56,12 @@ class TimetableRepositoryTest {
             {
               "sequence": $sequence,
               "revision": "$revision",
-              "publishedAt": "2026-10-01T00:00:00Z",
+              "publishedAt": "2027-04-01T00:00:00Z",
               "termHint": {
-                "year": 2026,
-                "type": "ODD",
-                "startDate": "2026-07-28",
-                "endDate": "2026-11-20"
+                "year": 2027,
+                "type": "EVEN",
+                "startDate": "2027-01-01",
+                "endDate": "2027-04-30"
               },
               "stemExceptions": ["ECA-A", "ECA-B"],
               ${if (saturdayFrom != null) """"saturdayEffectiveFrom":{"2nd Yr CSE-A":"$saturdayFrom"},""" else ""}
@@ -69,7 +69,7 @@ class TimetableRepositoryTest {
               "migrations": [
                 {
                   "sequence": $sequence,
-                  "effectiveFrom": "2026-10-05",
+                  "effectiveFrom": "2027-04-05",
                   "renames": {},
                   "introduced": []
                 }
@@ -124,7 +124,9 @@ class TimetableRepositoryTest {
         )
 
         val tt = repo.timetable()
-        assertEquals(1, tt.sequence)
+        assertEquals(2, tt.sequence)
+        assertEquals(2027, tt.termHint?.year)
+        assertTrue(tt.migrations.isEmpty())
         assertEquals(TimetableSource.BUNDLED, tt.source)
         assertTrue(tt.bookings.isNotEmpty())
     }
@@ -132,7 +134,7 @@ class TimetableRepositoryTest {
     @Test
     fun `loads valid active json over bundled asset when sequence is greater or equal`() = runBlocking {
         val dir = File(context.filesDir, TimetableRepository.DIRECTORY_NAME).apply { mkdirs() }
-        File(dir, TimetableRepository.ACTIVE_FILE_NAME).writeText(signedBundle(sequence = 2, revision = "2026-odd-r2", room = "315"))
+        File(dir, TimetableRepository.ACTIVE_FILE_NAME).writeText(signedBundle(sequence = 2, revision = "2027-even-r2", room = "315"))
 
         val repo = TimetableRepository(
             context = context,
@@ -142,7 +144,7 @@ class TimetableRepositoryTest {
 
         val tt = repo.timetable()
         assertEquals(2, tt.sequence)
-        assertEquals("2026-odd-r2", tt.revision)
+        assertEquals("2027-even-r2", tt.revision)
         assertEquals(TimetableSource.OTA_CACHE, tt.source)
         assertEquals("315", tt.bookings.single().room)
     }
@@ -150,7 +152,7 @@ class TimetableRepositoryTest {
     @Test
     fun `fails closed and falls back to bundled when active json has bad signature`() = runBlocking {
         val dir = File(context.filesDir, TimetableRepository.DIRECTORY_NAME).apply { mkdirs() }
-        val tampered = signedBundle(sequence = 2, revision = "2026-odd-r2").replace("204", "999")
+        val tampered = signedBundle(sequence = 2, revision = "2027-even-r2").replace("204", "999")
         File(dir, TimetableRepository.ACTIVE_FILE_NAME).writeText(tampered)
 
         val repo = TimetableRepository(
@@ -160,44 +162,46 @@ class TimetableRepositoryTest {
         )
 
         val tt = repo.timetable()
-        assertEquals(1, tt.sequence)
+        assertEquals(2, tt.sequence)
+        assertEquals(2027, tt.termHint?.year)
+        assertTrue(tt.migrations.isEmpty())
         assertEquals(TimetableSource.BUNDLED, tt.source)
     }
 
     @Test
     fun `signed Saturday date overrides inferred transition and survives reload`() = runBlocking {
-        val update = signedBundle(2, "moved", day = "SAT", saturdayFrom = "2026-10-15")
+        val update = signedBundle(3, "moved", day = "SAT", saturdayFrom = "2027-04-15")
         fun open() = TimetableRepository(context, publicKeySpki = publicKeySpki,
             fetchRemote = { _, _ -> ConditionalTextResponse.Modified(update, null) })
         val repo = open()
         assertTrue(repo.refreshIfDue(force = true) is TimetableRefreshResult.Updated)
         for (edition in listOf(repo.timetable(), open().timetable())) {
             val calendar = AppSettings(section = "2nd Yr CSE-A").effectiveCalendar(edition)
-            assertFalse(calendar.isTeachingDay(java.time.LocalDate.parse("2026-10-10")))
-            assertTrue(calendar.isTeachingDay(java.time.LocalDate.parse("2026-10-17")))
+            assertFalse(calendar.isTeachingDay(java.time.LocalDate.parse("2027-04-10")))
+            assertTrue(calendar.isTeachingDay(java.time.LocalDate.parse("2027-04-17")))
         }
     }
 
     @Test
     fun `a weekday course moved to Saturday starts on the OTA date even after a restart`() = runBlocking {
-        val update = signedBundle(sequence = 2, revision = "moved", day = "SAT")
+        val update = signedBundle(sequence = 3, revision = "moved", day = "SAT")
         fun open() = TimetableRepository(context, publicKeySpki = publicKeySpki,
             fetchRemote = { _, _ -> ConditionalTextResponse.Modified(update, null) })
         val repo = open()
         assertTrue(repo.refreshIfDue(force = true) is TimetableRefreshResult.Updated)
         for (edition in listOf(repo.timetable(), open().timetable())) {
             val calendar = AppSettings(section = "2nd Yr CSE-A").effectiveCalendar(edition)
-            assertFalse(calendar.isTeachingDay(java.time.LocalDate.parse("2026-10-03")))
-            assertTrue(calendar.isTeachingDay(java.time.LocalDate.parse("2026-10-10")))
+            assertFalse(calendar.isTeachingDay(java.time.LocalDate.parse("2027-04-03")))
+            assertTrue(calendar.isTeachingDay(java.time.LocalDate.parse("2027-04-10")))
         }
     }
 
     @Test
-    fun `refreshIfDue updates StateFlow atomically, respects rate limit, and rejects downgrades`() = runBlocking {
+    fun `refresh updates StateFlow once and force bypasses the brief duplicate guard`() = runBlocking {
         var nowMs = 1_000_000L
         var callbackCount = 0
         var nextResponse: ConditionalTextResponse = ConditionalTextResponse.Modified(
-            body = signedBundle(sequence = 2, revision = "2026-odd-r2", room = "401"),
+            body = signedBundle(sequence = 3, revision = "2027-even-r2", room = "401"),
             etag = "\"etag-2\"",
         )
 
@@ -209,30 +213,91 @@ class TimetableRepositoryTest {
             onTimetableUpdated = { callbackCount++ },
         )
 
-        // Initial load is bundled seq 1.
-        assertEquals(1, repo.timetable().sequence)
+        // Initial load is bundled seq 2.
+        assertEquals(2, repo.timetable().sequence)
 
-        // First refresh fetches seq 2 and updates StateFlow reactively.
+        // First refresh fetches seq 3 and updates StateFlow reactively.
         val r1 = repo.refreshIfDue(force = false)
         assertTrue("expected Updated, got $r1", r1 is TimetableRefreshResult.Updated)
-        assertEquals(2, repo.timetable.value.sequence)
+        assertEquals(3, repo.timetable.value.sequence)
         assertEquals("401", repo.timetable.value.bookings.single().room)
         assertEquals(1, callbackCount)
 
-        // Within rate-limit window, non-forced refresh is skipped.
-        nowMs += 60_000L
+        nowMs += 1_000L
         val r2 = repo.refreshIfDue(force = false)
         assertTrue(r2 is TimetableRefreshResult.Skipped)
 
-        // Forced refresh with equal sequence returns UpToDate and keeps seq 2.
+        // Forced refresh with equal sequence returns UpToDate and keeps seq 3.
         nextResponse = ConditionalTextResponse.Modified(
-            body = signedBundle(sequence = 2, revision = "2026-odd-r2-dup", room = "999"),
+            body = signedBundle(sequence = 3, revision = "2027-even-r2-dup", room = "999"),
             etag = "\"etag-2-dup\"",
         )
         val r3 = repo.refreshIfDue(force = true)
         assertTrue(r3 is TimetableRefreshResult.UpToDate)
         assertEquals("401", repo.timetable.value.bookings.single().room)
         assertEquals(1, callbackCount)
+    }
+
+    @Test
+    fun `a new launch immediately revalidates the verified cache even after a 304`() = runBlocking {
+        var now = 0L
+        val tags = mutableListOf<String?>()
+        val signed = signedBundle(sequence = 3, revision = "2027-even-r2", room = "401")
+        fun launch() = TimetableRepository(
+            context = context, publicKeySpki = publicKeySpki, clockMs = { now },
+            fetchRemote = { _, tag ->
+                tags += tag
+                if (tag == null) ConditionalTextResponse.Modified(signed, "etag-3")
+                else ConditionalTextResponse.NotModified
+            },
+        )
+
+        val first = launch()
+        assertTrue(first.refreshIfDue() is TimetableRefreshResult.Updated)
+        assertEquals(TimetableRefreshResult.Skipped, first.refreshIfDue())
+        now += 5_000
+        assertEquals(TimetableRefreshResult.UpToDate, first.refreshIfDue())
+        val reopened = launch()
+        assertEquals(TimetableRefreshResult.UpToDate, reopened.refreshIfDue())
+        assertEquals("401", reopened.timetable().bookings.single().room)
+        assertEquals(listOf(null, "etag-3", "etag-3"), tags)
+    }
+
+    @Test
+    fun `a verified response matching the packaged sequence supplies an ETag on the next launch`() = runBlocking {
+        val tags = mutableListOf<String?>()
+        val signed = signedBundle(sequence = 2, revision = "2027-even-r1")
+        fun launch() = TimetableRepository(
+            context = context, publicKeySpki = publicKeySpki, clockMs = { 500L },
+            fetchRemote = { _, tag ->
+                tags += tag
+                if (tag == null) ConditionalTextResponse.Modified(signed, "etag-2")
+                else ConditionalTextResponse.NotModified
+            },
+        )
+        assertEquals(TimetableRefreshResult.UpToDate, launch().refreshIfDue())
+        val next = launch()
+        assertEquals(TimetableRefreshResult.UpToDate, next.refreshIfDue())
+        assertEquals(listOf(null, "etag-2"), tags)
+        assertEquals(TimetableSource.BUNDLED, next.timetable().source)
+    }
+
+    @Test
+    fun `offline launches retain verified bookings and suppress rapid retries until clear all`() = runBlocking {
+        val dir = File(context.filesDir, TimetableRepository.DIRECTORY_NAME).apply { mkdirs() }
+        File(dir, TimetableRepository.ACTIVE_FILE_NAME).writeText(signedBundle(3, "2027-even-r2", "401"))
+        var attempts = 0
+        val repo = TimetableRepository(
+            context = context, publicKeySpki = publicKeySpki, clockMs = { 10L },
+            fetchRemote = { _, _ -> attempts++; ConditionalTextResponse.Failed },
+        )
+        assertEquals(TimetableRefreshResult.Failed, repo.refreshIfDue())
+        assertEquals(TimetableRefreshResult.Skipped, repo.refreshIfDue())
+        assertEquals("401", repo.timetable().bookings.single().room)
+        repo.resetForClearAll()
+        assertEquals(TimetableRefreshResult.Failed, repo.refreshIfDue())
+        assertEquals(2, attempts)
+        assertEquals(TimetableSource.BUNDLED, repo.timetable().source)
     }
 
     @Test

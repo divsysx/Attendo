@@ -45,15 +45,15 @@ class AntiTruncationGuardTest {
         assertTrue("Expected subjects.csv to be non-empty", names.isNotEmpty())
         assertTrue(
             "Expected Environmental Science long name in subjects.csv",
-            names.contains("Environmental Science: Theory into Practice-II"),
+            names.contains("Environmental Science: Theory into Practice-I"),
         )
         assertTrue(
-            "Expected Probability and Statistics long name in subjects.csv",
-            names.contains("Probability and Statistics for Computer Science"),
+            "Expected introductory engineering name in subjects.csv",
+            names.contains("Introduction To Electrical And Electronics Engineering"),
         )
         assertTrue(
-            "Expected Electronic Devices and Circuits in subjects.csv",
-            names.contains("Electronic Devices and Circuits"),
+            "Expected Constitutional Values and Fundamental Duties in subjects.csv",
+            names.contains("Constitutional Values and Fundamental Duties"),
         )
         val maxLen = names.maxOf { it.length }
         assertTrue("Expected longest real subject name >= 45 chars, got $maxLen", maxLen >= 45)

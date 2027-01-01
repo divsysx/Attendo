@@ -331,10 +331,10 @@ class Stage2AuthCommunityHardeningTest {
         settings.replaceAll(AppSettings(), notifyWrite = false)
         val timetables = TimetableRepository(context)
         timetables.ensureLoaded()
-        val clock = { LocalDate.of(2026, 11, 21).atTime(10, 0) }
+        val clock = { LocalDate.of(2027, 5, 1).atTime(10, 0) }
         val list = RoomsViewModel(timetables, settings, clock = clock)
         val detail = RoomDetailViewModel("204", timetables, settings, clock = clock)
-        val expected = "Semester ended on 20 Nov 2026."
+        val expected = "Semester ended on 30 Apr 2027."
         assertEquals(expected, awaitState(list.state) { it.loaded }.nonTeachingReason)
         assertEquals(expected, awaitState(detail.state) { it.loaded }.nonTeachingReason)
     }
@@ -348,7 +348,7 @@ class Stage2AuthCommunityHardeningTest {
         ))
         val semesters = SemesterRepository(db)
         val settings = SettingsStore(context)
-        settings.replaceAll(AppSettings(), notifyWrite = false)
+        settings.setTermDates(LocalDate.of(2026, 7, 28), LocalDate.of(2026, 11, 20))
         val timetables = TimetableRepository(context)
         timetables.ensureLoaded()
         val list = RoomsViewModel(timetables, settings, semesters = semesters) { end.atTime(10, 0) }

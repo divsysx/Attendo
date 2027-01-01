@@ -106,9 +106,9 @@ describe('CanonicalJson', () => {
   });
 });
 
-describe('BackupCodec golden fixture suite (all 18 files)', () => {
-  it('index.json contains all 18 golden fixtures', () => {
-    expect(goldenIndex.fixtures).toHaveLength(18);
+describe('BackupCodec golden fixture suite (all 19 files)', () => {
+  it('index.json contains all 19 golden fixtures', () => {
+    expect(goldenIndex.fixtures).toHaveLength(19);
   });
 
   for (const entry of goldenIndex.fixtures) {

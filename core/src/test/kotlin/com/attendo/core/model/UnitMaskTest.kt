@@ -129,7 +129,7 @@ class UnitMaskTest {
     fun `the longest real session fits comfortably`() {
         val wholeDay = UnitMask.allPresent(TimeGrid.MAX_UNITS_PER_SESSION)
 
-        assertEquals(9, wholeDay.countAttended(TimeGrid.MAX_UNITS_PER_SESSION))
+        assertEquals(10, wholeDay.countAttended(TimeGrid.MAX_UNITS_PER_SESSION))
         assertTrue(TimeGrid.MAX_UNITS_PER_SESSION <= UnitMask.MAX_UNITS)
     }
 }

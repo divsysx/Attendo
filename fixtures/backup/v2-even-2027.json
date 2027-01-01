@@ -1,0 +1,202 @@
+{
+  "formatVersion": 2,
+  "app": {
+    "name": "Attendo",
+    "versionName": "1.3",
+    "versionCode": 4
+  },
+  "exportedAt": "2027-02-20T09:30:00Z",
+  "checksum": {
+    "algorithm": "SHA-256",
+    "value": "bc7230cca4e5696020ddb2764d792accf4128f1fc2a5442a0f4fd22c65a4f670"
+  },
+  "payload": {
+    "preferences": {
+      "overallTargetBasisPoints": 7500,
+      "courseTargetBasisPoints": 7500,
+      "section": "2nd Yr ECE-A",
+      "batch": "A1",
+      "displayName": "Divyansh",
+      "attendanceBasis": "PERSONAL",
+      "joinedOn": "2027-01-11"
+    },
+    "calendar": {
+      "termStart": "2027-01-01",
+      "termEnd": "2027-04-30",
+      "holidays": [
+        "2027-03-12"
+      ],
+      "workingSaturdays": [
+        "2027-02-20"
+      ]
+    },
+    "semesters": [
+      {
+        "ref": "m1",
+        "year": 2027,
+        "type": "EVEN",
+        "startDate": "2027-01-01",
+        "endDate": "2027-04-30",
+        "archived": false
+      },
+      {
+        "ref": "m2",
+        "year": 2026,
+        "type": "EVEN",
+        "startDate": "2026-01-05",
+        "endDate": "2026-05-22",
+        "archived": true
+      }
+    ],
+    "courses": [
+      {
+        "ref": "c1",
+        "name": "Signals and Systems",
+        "code": "EC-301",
+        "targetBasisPoints": 8000,
+        "colorArgb": -12627531,
+        "archived": false,
+        "semesterRef": "m1"
+      },
+      {
+        "ref": "c2",
+        "name": "Digital Electronics",
+        "code": "EC-204",
+        "targetBasisPoints": 7500,
+        "colorArgb": 0,
+        "archived": true,
+        "semesterRef": "m2"
+      }
+    ],
+    "patterns": [
+      {
+        "ref": "p1",
+        "courseRef": "c1",
+        "dayOfWeek": "MONDAY",
+        "startHour": 8,
+        "units": 2,
+        "kind": "LECTURE",
+        "effectiveFrom": "2027-01-05",
+        "room": "204"
+      },
+      {
+        "ref": "p2",
+        "courseRef": "c1",
+        "dayOfWeek": "THURSDAY",
+        "startHour": 14,
+        "units": 2,
+        "kind": "PRACTICAL",
+        "effectiveFrom": "2027-01-05",
+        "room": "Lab 3",
+        "effectiveTo": "2027-03-10"
+      },
+      {
+        "ref": "p3",
+        "courseRef": "c2",
+        "dayOfWeek": "TUESDAY",
+        "startHour": 10,
+        "units": 1,
+        "kind": "TUTORIAL",
+        "effectiveFrom": "2026-01-06"
+      }
+    ],
+    "sessions": [
+      {
+        "ref": "s1",
+        "courseRef": "c1",
+        "date": "2027-01-05",
+        "startHour": 8,
+        "unitsPlanned": 2,
+        "attendedUnits": [
+          0,
+          1
+        ],
+        "status": "HELD",
+        "kind": "LECTURE",
+        "patternRef": "p1",
+        "room": "204",
+        "approvedAt": "2027-01-05T10:15:00Z"
+      },
+      {
+        "ref": "s2",
+        "courseRef": "c1",
+        "date": "2027-01-12",
+        "startHour": 8,
+        "unitsPlanned": 2,
+        "attendedUnits": [],
+        "status": "HELD",
+        "kind": "LECTURE",
+        "patternRef": "p1",
+        "note": "marked absent by mistake",
+        "approvedAt": "2027-01-12T10:20:00Z",
+        "lastEditedAt": "2027-01-12T11:00:00Z"
+      },
+      {
+        "ref": "s3",
+        "courseRef": "c1",
+        "date": "2027-01-14",
+        "startHour": 14,
+        "unitsPlanned": 2,
+        "attendedUnits": [],
+        "status": "CANCELLED",
+        "kind": "PRACTICAL",
+        "patternRef": "p2",
+        "room": "Lab 3",
+        "cancellationReason": "FACULTY_CANCELLED"
+      },
+      {
+        "ref": "s4",
+        "courseRef": "c1",
+        "date": "2027-01-18",
+        "startHour": 14,
+        "unitsPlanned": 2,
+        "attendedUnits": [],
+        "status": "CANCELLED",
+        "kind": "PRACTICAL",
+        "patternRef": "p2",
+        "cancellationReason": "RESCHEDULED",
+        "movedToRef": "s5"
+      },
+      {
+        "ref": "s5",
+        "courseRef": "c1",
+        "date": "2027-01-20",
+        "startHour": 15,
+        "unitsPlanned": 2,
+        "attendedUnits": [
+          0
+        ],
+        "status": "HELD",
+        "kind": "PRACTICAL",
+        "room": "Lab 3",
+        "note": "moved from Thursday",
+        "movedFromRef": "s4"
+      },
+      {
+        "ref": "s6",
+        "courseRef": "c2",
+        "date": "2026-02-10",
+        "startHour": 10,
+        "unitsPlanned": 1,
+        "attendedUnits": [
+          0
+        ],
+        "status": "HELD",
+        "kind": "TUTORIAL",
+        "patternRef": "p3"
+      },
+      {
+        "ref": "s7",
+        "courseRef": "c1",
+        "date": "2027-04-26",
+        "startHour": 8,
+        "unitsPlanned": 2,
+        "attendedUnits": [],
+        "status": "SCHEDULED",
+        "kind": "LECTURE",
+        "patternRef": "p1",
+        "room": "204"
+      }
+    ]
+  }
+}

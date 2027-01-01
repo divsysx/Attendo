@@ -24,6 +24,16 @@ describe('TimetableStore (ETag, H5/H6/H7, downgrade, fresh-install)', () => {
     await db.delete();
   });
 
+  it('replaces a cached odd term with the bundled even term before evaluating rollover', async () => {
+    const rawJson = readFileSync(resolve(process.cwd(), '../fixtures/timetables/2026-odd-r1.json'), 'utf8');
+    await db.timetableCache.put({ id: 'latest', rawJson, etag: 'odd', sequence: 1, fetchedAtMs: Date.now() });
+    const store = createTimetableStore({ db, remoteUrl: '/remote',
+      fetcher: async () => new Response(LATEST_BUNDLE_RAW) });
+    expect((await store.load())?.termHint).toMatchObject({
+      year: 2027, type: 'EVEN', startDate: '2027-01-01', endDate: '2027-04-30',
+    });
+  });
+
   it('uses the verified latest.json term hint when a notice creates the first settings row', async () => {
     const store = createTimetableStore({ db, remoteUrl: 'https://example.org/latest.json',
       fetcher: async () => new Response(LATEST_BUNDLE_RAW) });
@@ -38,9 +48,9 @@ describe('TimetableStore (ETag, H5/H6/H7, downgrade, fresh-install)', () => {
     const verified = await TimetableBundleCodec.decodeAndVerify(LATEST_BUNDLE_RAW);
     if (!verified.valid) throw new Error(verified.reason);
     const section = '2nd Yr ECE-A';
-    const edit = { sequence: 2, effectiveFrom: '2026-10-05', introduced: new Set<string>(), renames: {} };
-    const next = { ...verified.bundle, sequence: 2, migrations: [edit], bookings: [
-      new RoomBooking({ section, dayOfWeek: 'SATURDAY', startHour: 9, units: 2, subject: 'SNKT', room: null }),
+    const edit = { sequence: 3, effectiveFrom: '2027-04-05', introduced: new Set<string>(), renames: {} };
+    const next = { ...verified.bundle, sequence: 3, migrations: [edit], bookings: [
+      new RoomBooking({ section, dayOfWeek: 'SATURDAY', startHour: 8, units: 2, subject: 'SNKT', room: null }),
     ] };
     const open = () => createTimetableStore({ db, remoteUrl: 'https://example.org/latest.json',
       fetcher: async () => new Response(LATEST_BUNDLE_RAW) });
@@ -51,56 +61,78 @@ describe('TimetableStore (ETag, H5/H6/H7, downgrade, fresh-install)', () => {
       expect((await store.refreshIfDue(true)).kind).toBe('updated');
       for (const bundle of [store.getCurrent(), await open().load()]) {
         const cal = TimetableMigration.calendarForSection(AcademicCalendar.DEFAULT_2026_27, section, bundle);
-        expect(cal.isTeachingDay('2026-10-03')).toBe(false);
-        expect(cal.isTeachingDay('2026-10-10')).toBe(true);
+        expect(cal.isTeachingDay('2027-04-03')).toBe(false);
+        expect(cal.isTeachingDay('2027-04-10')).toBe(true);
       }
     } finally {
       decode.mockRestore();
     }
   });
 
-  it('loads fallback bundle, verifies ECDSA P-256, caches with ETag, and respects 6h rate limit + force', async () => {
-    let now = 1_700_000_000_000;
-    const fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
-      if (url === '/timetables/latest.json') {
-        return new Response(LATEST_BUNDLE_RAW, { status: 200 });
-      }
-      const ifNoneMatch = (init?.headers as Record<string, string> | undefined)?.['If-None-Match'];
-      if (ifNoneMatch === '"etag-v1"') {
-        return new Response(null, { status: 304 });
-      }
-      return new Response(LATEST_BUNDLE_RAW, {
-        status: 200,
-        headers: { ETag: '"etag-v1"' },
-      });
+  it('revalidates on each page load and coalesces only rapid checks within one page', async () => {
+    let now = 0;
+    const requests: RequestInit[] = [];
+    const open = () => createTimetableStore({
+      db, remoteUrl: '/remote', nowMs: () => now,
+      fetcher: async (url, init = {}) => {
+        if (url !== '/remote') return new Response(LATEST_BUNDLE_RAW);
+        requests.push(init);
+        if (new Headers(init.headers).get('If-None-Match') === '"v2"') {
+          return new Response(null, { status: 304 });
+        }
+        return new Response(LATEST_BUNDLE_RAW, { headers: { ETag: '"v2"' } });
+      },
     });
+    const first = open();
+    expect((await first.load())?.sequence).toBe(2);
+    expect((await first.refreshIfDue()).kind).toBe('up_to_date');
+    const reopened = open();
+    const verified = await reopened.load();
+    expect((await reopened.refreshIfDue()).kind).toBe('not_modified');
+    expect(reopened.getCurrent()).toBe(verified);
+    now += 1_000;
+    expect((await reopened.refreshIfDue()).kind).toBe('rate_limited');
+    expect(requests).toHaveLength(2);
+    expect((await reopened.refreshIfDue(true)).kind).toBe('not_modified');
+    now += 5_000;
+    await Promise.all([reopened.refreshIfDue(), reopened.refreshIfDue()]);
+    expect(requests).toHaveLength(4);
+    for (const request of requests) expect(request.cache).toBe('no-cache');
+  });
 
-    const store = createTimetableStore({
-      db,
-      remoteUrl: 'https://cdn.example.com/timetables/latest.json',
-      fetcher: fetchMock as unknown as typeof fetch,
-      nowMs: () => now,
+  it('uses one verified download for the shared fallback and remote URL on first visit', async () => {
+    const requests: RequestInit[] = [];
+    const open = () => createTimetableStore({
+      db, remoteUrl: '/timetables/latest.json',
+      fetcher: async (_, init = {}) => {
+        requests.push(init);
+        return new Response(LATEST_BUNDLE_RAW, { headers: { ETag: '"v2"' } });
+      },
     });
+    const first = open();
+    expect((await first.load())?.sequence).toBe(2);
+    await first.refreshIfDue(false);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.cache).toBe('no-cache');
+    const next = open();
+    await next.load();
+    await next.refreshIfDue(false);
+    expect(requests).toHaveLength(2);
+    expect(new Headers(requests[1]?.headers).get('If-None-Match')).toBe('"v2"');
+  });
 
-    // First load uses bundled fallback
-    const initial = await store.load();
-    expect(initial).not.toBeNull();
-    expect(initial!.sequence).toBeGreaterThanOrEqual(1);
-
-    // Refresh fetches remote & returns UpToDate because sequence <= current.sequence
-    const r1 = await store.refreshIfDue(false);
-    expect(r1.kind).toBe('up_to_date');
-
-    // Within 6h, non-forced refresh is rate-limited (no network call)
-    const callsBefore = fetchMock.mock.calls.length;
-    now += 3 * 3600_000;
-    const r2 = await store.refreshIfDue(false);
-    expect(r2.kind).toBe('rate_limited');
-    expect(fetchMock.mock.calls.length).toBe(callsBefore);
-
-    // Forced refresh sends If-None-Match and handles 304
-    const r3 = await store.refreshIfDue(true);
-    expect(r3.kind).toBe('not_modified');
+  it('retains the verified timetable offline and guards rapid retries after failure', async () => {
+    await db.timetableCache.put({
+      id: 'latest', rawJson: LATEST_BUNDLE_RAW, etag: '"v2"', sequence: 2, fetchedAtMs: Date.now(),
+    });
+    const fetcher = vi.fn().mockRejectedValue(new Error('offline'));
+    const store = createTimetableStore({ db, remoteUrl: '/remote', fetcher });
+    const verified = await store.load();
+    expect((await store.refreshIfDue()).kind).toBe('failed');
+    expect((await store.refreshIfDue()).kind).toBe('rate_limited');
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(store.getCurrent()).toBe(verified);
+    expect((await db.timetableCache.get('latest'))?.rawJson).toBe(LATEST_BUNDLE_RAW);
   });
 
   it('H5: clears stale ETag if cache is corrupt and falls back cleanly', async () => {
@@ -161,10 +193,10 @@ describe('TimetableStore (ETag, H5/H6/H7, downgrade, fresh-install)', () => {
     });
     const wrongSem = new Semester({
       id: 2,
-      year: hint.year - 1,
-      type: hint.type,
-      startDate: '2025-01-01',
-      endDate: '2025-05-01',
+      year: 2026,
+      type: 'ODD',
+      startDate: '2026-07-28',
+      endDate: '2026-11-20',
       archived: true,
     });
     expect(store.effectiveForSemester(matchingSem)).not.toBeNull();

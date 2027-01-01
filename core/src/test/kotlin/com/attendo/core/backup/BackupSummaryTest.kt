@@ -221,7 +221,7 @@ class BackupSummaryTest {
         assertNull(preview.firstSession)
         assertNull(preview.lastSession)
         // The term is still known even with nothing in it.
-        assertEquals(fixture.calendar.termStart, preview.termStart)
+        assertEquals(LocalDate.of(2027, 1, 1), preview.termStart)
     }
 
     @Test

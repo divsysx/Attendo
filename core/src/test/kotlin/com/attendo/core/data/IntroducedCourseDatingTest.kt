@@ -13,7 +13,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 import java.time.DayOfWeek
 import java.time.LocalDate
 
@@ -40,12 +39,6 @@ import java.time.LocalDate
  */
 class IntroducedCourseDatingTest {
 
-    private fun asset(name: String): String {
-        val file = File("../app/src/main/assets/$name")
-        assertTrue("missing bundled asset ${file.absolutePath}", file.isFile)
-        return file.readText()
-    }
-
     /** The July edition's term start. Written out, not read from the rule under test. */
     private val termStart = LocalDate.of(2026, 7, 28)
 
@@ -54,8 +47,8 @@ class IntroducedCourseDatingTest {
 
     private val calendar = AcademicCalendar(termStart, LocalDate.of(2026, 11, 20))
 
-    private val imported = TimetableCsv.parse(asset("timetable.csv"))
-    private val subjects = Glossary.parse(asset("subjects.csv"))
+    private val imported = oddTimetable
+    private val subjects = oddTimetable.subjects
 
     /** The rule the app hands the seeder, spelled exactly as `SeedViewModel` spells it. */
     private fun seed(section: String, batch: String? = null) = SectionSeeder.plan(

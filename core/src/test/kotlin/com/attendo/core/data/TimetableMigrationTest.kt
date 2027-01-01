@@ -8,7 +8,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 import java.time.DayOfWeek
 import java.time.LocalDate
 
@@ -32,17 +31,11 @@ import java.time.LocalDate
  */
 class TimetableMigrationTest {
 
-    private fun asset(name: String): String {
-        val file = File("../app/src/main/assets/$name")
-        assertTrue("missing bundled asset ${file.absolutePath}", file.isFile)
-        return file.readText()
-    }
-
     /** The July edition's term start, which is not the date this revision took effect. */
     private val termStart = LocalDate.of(2026, 7, 28)
 
-    private val imported = TimetableCsv.parse(asset("timetable.csv"))
-    private val subjects = Glossary.parse(asset("subjects.csv"))
+    private val imported = oddTimetable
+    private val subjects = oddTimetable.subjects
 
     /** What the new page offers 2nd Yr ECE-A in batch A1 — the incoming half of every plan. */
     private val page =
@@ -107,8 +100,8 @@ class TimetableMigrationTest {
         // from the 17th of September. Everything recorded before it stays as it was recorded,
         // so the two dates must not drift into one another.
         assertEquals(LocalDate.of(2026, 9, 17), TimetableMigration.EFFECTIVE_FROM)
-        assertEquals(LocalDate.of(2026, 7, 28), AcademicCalendar.DEFAULT_2026_27.termStart)
-        assertTrue(TimetableMigration.EFFECTIVE_FROM.isAfter(AcademicCalendar.DEFAULT_2026_27.termStart))
+        assertEquals(LocalDate.of(2026, 7, 28), oddTimetable.termHint!!.startDate)
+        assertTrue(TimetableMigration.EFFECTIVE_FROM.isAfter(oddTimetable.termHint!!.startDate))
     }
 
     @Test

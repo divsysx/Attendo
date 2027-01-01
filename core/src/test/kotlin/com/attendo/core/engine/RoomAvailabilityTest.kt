@@ -79,7 +79,7 @@ class RoomAvailabilityTest {
     fun `rooms with no bookings can still be listed explicitly`() {
         val statuses = RoomAvailability.statusesAt(
             timetable,
-            SlotQuery(DayOfWeek.MONDAY, 9),
+            SlotQuery(DayOfWeek.MONDAY, 8),
             allRooms = listOf("204", "211", "999"),
         )
 
@@ -130,7 +130,7 @@ class RoomAvailabilityTest {
         val free = RoomAvailability.freeRoomsAt(timetable, SlotQuery(DayOfWeek.MONDAY, 9))
 
         assertEquals(listOf("312"), free.map { it.room })
-        assertEquals("Free all day", free.single().summary)
+        assertEquals("Free for the rest of the day", free.single().summary)
     }
 
     @Test
@@ -227,12 +227,12 @@ class RoomAvailabilityTest {
     fun `a room's free time is merged into contiguous runs`() {
         val week = RoomAvailability.weekFor(timetable, "204")
 
-        // Busy 9-11 and 2-3, so free 11-2 and 3-6.
+        // Busy 9-11 and 2-3, so free 8-9, 11-2 and 3-6.
         assertEquals(
-            listOf("11 AM–2 PM", "3–6 PM"),
+            listOf("8–9 AM", "11 AM–2 PM", "3–6 PM"),
             week.freeOn(DayOfWeek.MONDAY).map { it.label },
         )
-        assertEquals(listOf(11 to 14, 15 to 18), week.freeOn(DayOfWeek.MONDAY).map { it.startHour to it.endHour })
+        assertEquals(listOf(8 to 9, 11 to 14, 15 to 18), week.freeOn(DayOfWeek.MONDAY).map { it.startHour to it.endHour })
     }
 
     @Test
@@ -240,17 +240,17 @@ class RoomAvailabilityTest {
         val week = RoomAvailability.weekFor(timetable, "312")
 
         val tuesday = week.freeOn(DayOfWeek.TUESDAY).single()
-        assertEquals(9, tuesday.startHour)
+        assertEquals(8, tuesday.startHour)
         assertEquals(18, tuesday.endHour)
-        assertEquals(9, tuesday.hours)
-        assertEquals("9 AM–6 PM", tuesday.label)
+        assertEquals(10, tuesday.hours)
+        assertEquals("8 AM–6 PM", tuesday.label)
     }
 
     @Test
-    fun `a day booked from the first hour starts its free run after the class`() {
+    fun `a nine oclock class leaves the first hour free`() {
         val week = RoomAvailability.weekFor(timetable, "211")
 
-        assertEquals(listOf("11 AM–6 PM"), week.freeOn(DayOfWeek.MONDAY).map { it.label })
+        assertEquals(listOf("8–9 AM", "11 AM–6 PM"), week.freeOn(DayOfWeek.MONDAY).map { it.label })
     }
 
     @Test
@@ -262,7 +262,7 @@ class RoomAvailabilityTest {
         )
 
         assertTrue(DayOfWeek.SATURDAY in withSaturday.freeByDay)
-        assertEquals(listOf("10 AM–6 PM"), withSaturday.freeOn(DayOfWeek.SATURDAY).map { it.label })
+        assertEquals(listOf("8–9 AM", "10 AM–6 PM"), withSaturday.freeOn(DayOfWeek.SATURDAY).map { it.label })
         assertFalse(DayOfWeek.SATURDAY in weekdaysOnly.freeByDay)
         assertEquals(5, weekdaysOnly.freeByDay.size)
     }
@@ -273,8 +273,8 @@ class RoomAvailabilityTest {
 
         assertEquals(listOf(9, 14), week.bookingsOn(DayOfWeek.MONDAY).map { it.startHour })
         assertFalse(week.isNeverBooked)
-        // Mon 6 free (11-2, 3-6) + Tue 9 + Wed 9 + Thu 8 + Fri 9 + Sat 9 = 50 hours.
-        assertEquals(50, week.totalFreeHours)
+        // Six ten-hour days less four booked hours.
+        assertEquals(56, week.totalFreeHours)
     }
 
     @Test
@@ -287,11 +287,11 @@ class RoomAvailabilityTest {
     @Test
     fun `free runs for a single room and day can be asked for directly`() {
         assertEquals(
-            listOf(FreeRun(11, 14), FreeRun(15, 18)),
+            listOf(FreeRun(8, 9), FreeRun(11, 14), FreeRun(15, 18)),
             RoomAvailability.freeRuns(timetable, "204", DayOfWeek.MONDAY),
         )
-        assertTrue(RoomAvailability.freeRuns(timetable, "204", DayOfWeek.MONDAY).first().contains(12))
-        assertFalse(RoomAvailability.freeRuns(timetable, "204", DayOfWeek.MONDAY).first().contains(14))
+        assertTrue(RoomAvailability.freeRuns(timetable, "204", DayOfWeek.MONDAY)[1].contains(12))
+        assertFalse(RoomAvailability.freeRuns(timetable, "204", DayOfWeek.MONDAY)[1].contains(14))
     }
 
     // ---- reading the clock --------------------------------------------------
@@ -299,12 +299,12 @@ class RoomAvailabilityTest {
     @Test
     fun `the current slot is the hour the clock is in`() {
         assertEquals(
-            SlotQuery(DayOfWeek.MONDAY, 9),
-            RoomAvailability.slotAt(LocalDateTime.of(2026, 8, 3, 9, 0)),
+            SlotQuery(DayOfWeek.MONDAY, 8),
+            RoomAvailability.slotAt(LocalDateTime.of(2026, 8, 3, 8, 0)),
         )
         assertEquals(
-            SlotQuery(DayOfWeek.MONDAY, 9),
-            RoomAvailability.slotAt(LocalDateTime.of(2026, 8, 3, 9, 59)),
+            SlotQuery(DayOfWeek.MONDAY, 8),
+            RoomAvailability.slotAt(LocalDateTime.of(2026, 8, 3, 8, 59)),
         )
         assertEquals(
             SlotQuery(DayOfWeek.MONDAY, 17),
@@ -314,7 +314,7 @@ class RoomAvailabilityTest {
 
     @Test
     fun `outside teaching hours there is no current slot`() {
-        assertNull(RoomAvailability.slotAt(LocalDateTime.of(2026, 8, 3, 8, 59)))
+        assertNull(RoomAvailability.slotAt(LocalDateTime.of(2026, 8, 3, 7, 59)))
         assertNull(RoomAvailability.slotAt(LocalDateTime.of(2026, 8, 3, 18, 0)))
         assertNull(RoomAvailability.slotAt(LocalDateTime.of(2026, 8, 3, 23, 30)))
         // Sunday the 9th.
@@ -326,12 +326,12 @@ class RoomAvailabilityTest {
     fun `the next slot rolls forward past the end of the day`() {
         // Monday evening -> Tuesday morning.
         assertEquals(
-            SlotQuery(DayOfWeek.TUESDAY, 9),
+            SlotQuery(DayOfWeek.TUESDAY, 8),
             RoomAvailability.nextSlot(LocalDateTime.of(2026, 8, 3, 19, 0)),
         )
         // Early Monday -> the same morning.
         assertEquals(
-            SlotQuery(DayOfWeek.MONDAY, 9),
+            SlotQuery(DayOfWeek.MONDAY, 8),
             RoomAvailability.nextSlot(LocalDateTime.of(2026, 8, 3, 6, 30)),
         )
         // Mid-morning Monday -> right now.
@@ -341,7 +341,7 @@ class RoomAvailabilityTest {
         )
         // Sunday -> Monday.
         assertEquals(
-            SlotQuery(DayOfWeek.MONDAY, 9),
+            SlotQuery(DayOfWeek.MONDAY, 8),
             RoomAvailability.nextSlot(LocalDateTime.of(2026, 8, 9, 11, 0)),
         )
     }
@@ -354,12 +354,12 @@ class RoomAvailabilityTest {
 
         // Friday evening with no Saturday classes -> Monday.
         assertEquals(
-            SlotQuery(DayOfWeek.MONDAY, 9),
+            SlotQuery(DayOfWeek.MONDAY, 8),
             RoomAvailability.nextSlot(LocalDateTime.of(2026, 8, 7, 19, 0), weekdaysOnly),
         )
         // ...but Saturday is offered when the timetable uses it.
         assertEquals(
-            SlotQuery(DayOfWeek.SATURDAY, 9),
+            SlotQuery(DayOfWeek.SATURDAY, 8),
             RoomAvailability.nextSlot(
                 LocalDateTime.of(2026, 8, 7, 19, 0),
                 RoomAvailability.weekdaysFor(timetable),

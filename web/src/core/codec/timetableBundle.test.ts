@@ -3,7 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { AcademicCalendar, RecurringSaturdays } from '../model';
-import { TimetableMigration } from '../engine';
+import { SectionSeeder, TimetableCsv, TimetableMigration } from '../engine';
 import { CanonicalJson, TimetableBundleCodec } from './index';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -118,7 +118,8 @@ describe('TimetableBundleCodec', () => {
     const sig = await signPayloadP1363(payload, privateKey);
     const result = await TimetableBundleCodec.decodeAndVerify(wrapEnvelope(payload, toBase64(sig)), spkiBase64);
     if (!result.valid) throw new Error(result.reason);
-    const base = AcademicCalendar.DEFAULT_2026_27.copy({
+    const base = new AcademicCalendar({
+      termStart: '2026-07-28', termEnd: '2026-11-20',
       workingSaturdays: ['2026-10-03', '2026-09-26'], holidays: ['2026-09-26'],
     });
     for (const saturdayTransitions of [undefined, new Map([[section, '2026-10-05']])]) {
@@ -137,15 +138,23 @@ describe('TimetableBundleCodec', () => {
     if (!result.valid) return;
 
     const { bundle } = result;
-    expect(bundle.sequence).toBe(1);
-    expect(bundle.revision).toBe('2026-odd-r1');
-    expect(bundle.termHint?.year).toBe(2026);
-    expect(bundle.termHint?.type).toBe('ODD');
+    expect(bundle.sequence).toBe(2);
+    expect(bundle.migrations).toEqual([]);
+    expect(bundle.revision).toBe('2027-even-r1');
+    expect(bundle.termHint?.year).toBe(2027);
+    expect(bundle.termHint?.type).toBe('EVEN');
     expect(bundle.termHint?.startDate).toBe(AcademicCalendar.DEFAULT_2026_27.termStart);
     expect(bundle.termHint?.endDate).toBe(AcademicCalendar.DEFAULT_2026_27.termEnd);
     expect(bundle.recurringSaturdaySections).toEqual(RecurringSaturdays.sectionsOf(bundle.bookings));
-    expect(bundle.stemExceptions).toEqual(new Set(['ECA-A', 'ECA-B']));
-    expect(bundle.bookings.length).toBeGreaterThan(0);
+    expect(bundle.stemExceptions).toEqual(new Set(['M-II', 'VM-I', 'EF-II', 'EVS-I', 'EM-II', 'AEW-II']));
+    const csv = readFileSync(resolve(here, '../../../../app/src/main/assets/timetable.csv'), 'utf8');
+    const imported = TimetableCsv.parse(csv);
+    expect(imported.problems).toEqual([]);
+    expect(TimetableCsv.mergeAdjacent(imported.bookings)).toEqual(bundle.bookings);
+    expect(bundle.bookings.filter(b => b.startHour === 8)).toHaveLength(25);
+    const stems = new Set(bundle.bookings.map(b => SectionSeeder.baseCode(b.subject, bundle.subjects, bundle.stemExceptions)));
+    expect(stems.size).toBe(47);
+    for (const code of stems) expect(bundle.subjects.exactNameOf(code)).not.toBeNull();
   });
 
   it('accepts both raw 64-byte IEEE P1363 and ASN.1 DER signatures', async () => {

@@ -31,6 +31,20 @@
       }
     },
     {
+      "file": "v2-even-2027.json",
+      "expect": "accept",
+      "originalFormatVersion": 2,
+      "summary": {
+        "courses": 2,
+        "patterns": 3,
+        "sessions": 7,
+        "semesters": 2,
+        "coursesWithSemester": 2,
+        "unitsHeld": 7,
+        "unitsAttended": 4
+      }
+    },
+    {
       "file": "v2-edge-dangling-pattern-ref.json",
       "expect": "accept",
       "originalFormatVersion": 2,

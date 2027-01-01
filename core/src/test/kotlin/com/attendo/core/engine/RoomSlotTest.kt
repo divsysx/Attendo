@@ -58,7 +58,7 @@ class RoomSlotTest {
 
         assertEquals(DayOfWeek.SATURDAY, slot.dayOfWeek)
         // No live slot (19:00 is outside the grid), so the hour falls back to the first slot.
-        assertEquals(SlotQuery(DayOfWeek.SATURDAY, 9), slot)
+        assertEquals(SlotQuery(DayOfWeek.SATURDAY, 8), slot)
 
         // And the live-slot branch is bypassed even inside hours when Saturday is not in `days`:
         // a Saturday at 10 AM still returns Saturday, not Monday.
@@ -166,7 +166,7 @@ class RoomSlotTest {
         // the holiday — the grid's Wednesday bookings must never render as if classes ran.
         val holiday = LocalDate.of(2026, 8, 5).atTime(10, 0)
 
-        for (hour in 9..17) {
+        for (hour in 8..17) {
             val picked = SlotQuery(DayOfWeek.WEDNESDAY, hour)
             assertEquals(LocalDate.of(2026, 8, 5), queriedDate(holiday, picked, isRightNow = false))
             assertTrue(
@@ -308,17 +308,17 @@ class RoomSlotTest {
         val friday = LocalDateTime.of(2026, 8, 7, 10, 0)
 
         assertEquals(
-            NowClaim.Later(SlotQuery(DayOfWeek.MONDAY, 9)),
+            NowClaim.Later(SlotQuery(DayOfWeek.MONDAY, 8)),
             roomNowClaim(friday, holidayCalendar, weekdays.dropLast(1)),
         )
     }
 
     @Test
     fun `before the first slot on a teaching day, the claim is today's first slot`() {
-        val earlyMonday = LocalDateTime.of(2026, 8, 3, 8, 0)
+        val earlyMonday = LocalDateTime.of(2026, 8, 3, 7, 59)
 
         assertEquals(
-            NowClaim.Later(SlotQuery(DayOfWeek.MONDAY, 9)),
+            NowClaim.Later(SlotQuery(DayOfWeek.MONDAY, 8)),
             roomNowClaim(earlyMonday, holidayCalendar, weekdays),
         )
     }
@@ -328,7 +328,7 @@ class RoomSlotTest {
         val mondayNight = LocalDateTime.of(2026, 8, 3, 19, 0)
 
         assertEquals(
-            NowClaim.Later(SlotQuery(DayOfWeek.TUESDAY, 9)),
+            NowClaim.Later(SlotQuery(DayOfWeek.TUESDAY, 8)),
             roomNowClaim(mondayNight, holidayCalendar, weekdays),
         )
     }
@@ -340,7 +340,7 @@ class RoomSlotTest {
         val tuesdayNight = LocalDateTime.of(2026, 8, 4, 19, 0)
 
         assertEquals(
-            NowClaim.Later(SlotQuery(DayOfWeek.THURSDAY, 9)),
+            NowClaim.Later(SlotQuery(DayOfWeek.THURSDAY, 8)),
             roomNowClaim(tuesdayNight, holidayCalendar, weekdays),
         )
     }
@@ -372,7 +372,7 @@ class RoomSlotTest {
         val penultimateEvening = LocalDateTime.of(2026, 11, 19, 19, 0) // a Thursday
 
         assertEquals(
-            NowClaim.Later(SlotQuery(DayOfWeek.FRIDAY, 9)),
+            NowClaim.Later(SlotQuery(DayOfWeek.FRIDAY, 8)),
             roomNowClaim(penultimateEvening, holidayCalendar, weekdays),
         )
     }

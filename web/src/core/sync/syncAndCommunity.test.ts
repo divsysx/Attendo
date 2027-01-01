@@ -223,6 +223,20 @@ describe('CommunityRules & OutboxPolicy', () => {
     );
   });
 
+  it('accepts the first slot in reports and future claims and rejects off-grid references', () => {
+    const errorAt = (hour: number) => CommunityRules.reportValidationError(
+      CommunityReportKind.CLASS_CANCELLED, null, '2027-01-04', hour, {}, null,
+    );
+    expect(errorAt(8)).toBeNull();
+    expect(errorAt(7)).toContain('between 8 and 17');
+    expect(errorAt(18)).toContain('between 8 and 17');
+    expect(CommunityRules.futureClaimValidationError(
+      CommunityReportKind.ROOM_OCCUPIED_DESPITE_FREE, 'R1', '2027-01-04',
+      { date: '2027-01-04', hour: 7, minute: 59, second: 59 }, 8,
+    )).toBeNull();
+    expect(reportPayloadFromJson({ new_start_hour: 8 }).newStartHour).toBe(8);
+  });
+
   it('validates reports, polls, future claims, payloads, and visibility', () => {
     const emptyPayload: ReportPayload = {};
     expect(

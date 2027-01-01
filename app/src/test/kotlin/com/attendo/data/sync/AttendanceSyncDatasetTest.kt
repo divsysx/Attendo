@@ -174,6 +174,21 @@ class AttendanceSyncDatasetTest {
         assertEquals("and so did the classes", 0, db.sessionDao().all().size)
     }
 
+    @Test
+    fun `a full teaching day survives a cloud pull including the tenth attendance bit`() = runBlocking {
+        store.applyCourses(listOf(courseRow(id = COURSE_ID)))
+        store.applyPatterns(listOf(patternRow(id = PATTERN_ID, courseId = COURSE_ID).copy(startHour = 8, units = 10)))
+        store.applySessions(listOf(sessionRow(id = SESSION_ID, courseId = COURSE_ID, patternId = PATTERN_ID,
+            date = "2027-01-04", startHour = 8, unitsPlanned = 10, status = SessionStatus.HELD, maskBits = 1023)))
+        val pattern = db.patternDao().all().single()
+        val session = db.sessionDao().all().single()
+        assertEquals(8, pattern.startHour)
+        assertEquals(10, pattern.units)
+        assertEquals(8, session.startHour)
+        assertEquals(10, session.unitsPlanned)
+        assertEquals(1023, session.unitsMaskBits)
+    }
+
     // ---- historical rows -----------------------------------------------------
 
     @Test

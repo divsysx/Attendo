@@ -364,7 +364,7 @@ class CourseEditorViewModel(
         val loaded = repo.ensureLoaded()
         val semester = semesters?.currentSemester()
         val effective = repo.effectiveForSemester(loaded, semester)
-        return effective.migrations.ifEmpty { listOf(TimetableMigration.DEFAULT_CUTOVER) }
+        return effective.migrations
     }
 
     private fun SlotDraft.toPattern(

@@ -217,8 +217,8 @@ describe('Attendo Web Stage 3 UI', () => {
   it('uses the academic calendar on a fresh install without a timetable', async () => {
     const { services } = createTestServices({ bundle: null });
     render(<MemoryRouter initialEntries={['/settings']}><AttendoApp services={services} /></MemoryRouter>);
-    expect(await screen.findByLabelText('Term start')).toHaveValue('2026-07-28');
-    expect(screen.getByLabelText('Term end')).toHaveValue('2026-11-20');
+    expect(await screen.findByLabelText('Term start')).toHaveValue('2027-01-01');
+    expect(screen.getByLabelText('Term end')).toHaveValue('2027-04-30');
   });
 
   it('adopts the timetable hint on a fresh install and keeps the other date when one is edited', async () => {
@@ -233,7 +233,7 @@ describe('Attendo Web Stage 3 UI', () => {
     await waitFor(async () => expect(await db.settings.get('singleton')).toMatchObject({
       termStart: '2026-08-10', termEnd: '2026-11-27',
     }));
-    expect(start).toHaveValue('2026-08-10');
+    await waitFor(() => expect(start).toHaveValue('2026-08-10'));
   });
 
   it('preserves edited dates when creating the first semester from a timetable', async () => {
@@ -408,7 +408,7 @@ describe('Attendo Web Stage 3 UI', () => {
       ...bundle,
       bookings: [...bundle.bookings,
         new RoomBooking({ ...bundle.bookings[0]!, room: 'Later', startHour: 13 }),
-        new RoomBooking({ ...bundle.bookings[0]!, room: 'Full', units: 9 }),
+        new RoomBooking({ ...bundle.bookings[0]!, room: 'Full', startHour: 8, units: 10 }),
       ],
     } });
     render(
@@ -423,7 +423,7 @@ describe('Attendo Web Stage 3 UI', () => {
     ] as const) {
       const row = screen.getByText(room).closest('button')!;
       expect(row).toHaveTextContent(label);
-      expect(row.querySelectorAll('.room-hour')).toHaveLength(9);
+      expect(row.querySelectorAll('.room-hour')).toHaveLength(10);
     }
   });
 

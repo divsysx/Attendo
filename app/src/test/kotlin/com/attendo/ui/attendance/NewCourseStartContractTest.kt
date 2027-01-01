@@ -1,10 +1,13 @@
 package com.attendo.ui.attendance
 
+import com.attendo.core.data.TimetableMigration
+import com.attendo.core.model.AcademicCalendar
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.time.LocalDate
 
 /**
  * Where a *new* pattern gets its `effectiveFrom`, held as source.
@@ -115,10 +118,9 @@ class NewCourseStartContractTest {
     }
 
     @Test
-    fun `the term start itself is untouched at 28 July`() {
-        // The brief's other fixed point. The fix is the date given to a *new* pattern; the term
-        // still begins where it began, and nothing recorded before the revision moves.
-        val calendar = source("../core/src/main/kotlin/com/attendo/core/model/AcademicCalendar.kt")
-        assertTrue(calendar.contains("termStart = LocalDate.of(2026, 7, 28)"))
+    fun `an even semester course starts on the first teaching date without a cutover`() {
+        val calendar = AcademicCalendar.DEFAULT_2026_27
+        val start = TimetableMigration.effectiveFromFor("SFL", calendar.termStart, emptyList())
+        assertEquals(LocalDate.of(2027, 1, 1), start)
     }
 }

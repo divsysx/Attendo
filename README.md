@@ -58,6 +58,10 @@ Both clients derive a recurring session's UUIDv5 from the pattern's cloud UUID a
 
 ### Signed over-the-air timetable updates
 
+The **Even Semester 2026–27** timetable covers 1 January through 30 April 2027. It includes all 17 sections for **1st–3rd Year**. The 4th Year timetable will arrive via an over-the-air update. Only first-year sections have regular Saturday classes in this edition.
+
+On Android, upgrade from v1.2 to v1.3 to use the 8 AM slots. If you have attendance from the Odd semester, Attendo prompts you to export your records before switching terms. You can defer the switch.
+
 Attendo checks [`latest.json`](timetables/latest.json) automatically for OTA revisions. Each client verifies the ECDSA P-256 signature with SHA-256 against a pinned public key, validates the bundle and accepts only a newer sequence.
 
 A room change applies from the revision’s effective date. Earlier marks stay intact, and the update requires no APK reinstall. Android ships [CSV fallbacks](app/src/main/assets/), and the Web build includes the signed bundle. Both retain a local timetable for offline use.
@@ -66,7 +70,7 @@ Attendo reads Saturday classes from your section’s active timetable. When a re
 
 ### Live campus room radar
 
-Browse Monday through Saturday, 9 AM to 6 PM. Select an hour to find scheduled vacancies or open a room to see its free and busy periods for the week.
+Browse Monday through Saturday, 8 AM–6 PM. Select an hour to find scheduled vacancies or open a room to see its free and busy periods for the week.
 
 The timetable gives scheduled occupancy. Students can report a room in use, a cancellation or a move, then confirm or dispute each other's reports. Live reports and polls require a connection.
 

@@ -31,6 +31,11 @@ class RolloverDecisionTest {
 
     private val bundled: Semester = Semester.of(AcademicCalendar.DEFAULT_2026_27)
 
+    private val odd = Semester(
+        year = 2026, type = SemesterType.ODD,
+        startDate = LocalDate.of(2026, 7, 28), endDate = LocalDate.of(2026, 11, 20),
+    )
+
     // ---- the three situations -------------------------------------------------
 
     @Test
@@ -84,24 +89,15 @@ class RolloverDecisionTest {
             endDate = LocalDate.of(2027, 5, 15),
         )
 
-        assertEquals(RolloverDecision.None, detectRollover(current = even, bundled = bundled, hasTrackedData = true))
-        assertEquals(RolloverDecision.None, detectRollover(current = even, bundled = bundled, hasTrackedData = false))
+        assertEquals(RolloverDecision.None, detectRollover(current = even, bundled = odd, hasTrackedData = true))
+        assertEquals(RolloverDecision.None, detectRollover(current = even, bundled = odd, hasTrackedData = false))
     }
 
     @Test
     fun `an even bundled semester against an earlier odd stored one requires a rollover`() {
-        // Forward progression: the build carries 2027 EVEN while the device holds 2026 ODD with data.
-        val evenBundled = Semester(
-            year = 2027,
-            type = SemesterType.EVEN,
-            startDate = LocalDate.of(2027, 1, 5),
-            endDate = LocalDate.of(2027, 5, 15),
-        )
-
-        val decision = detectRollover(current = bundled, bundled = evenBundled)
-
+        val decision = detectRollover(current = odd, bundled = bundled)
         assertTrue(decision is RolloverDecision.RolloverRequired)
-        bundled.assertIsRolloverTo(evenBundled, decision as RolloverDecision.RolloverRequired)
+        odd.assertIsRolloverTo(bundled, decision as RolloverDecision.RolloverRequired)
     }
 
     // ---- identity, not dates --------------------------------------------------
@@ -148,13 +144,13 @@ class RolloverDecisionTest {
     // ---- the bundled semester the app actually ships with --------------------
 
     @Test
-    fun `the bundled default calendar describes the odd semester of 2026`() {
+    fun `the bundled default calendar describes the even semester of 2027`() {
         // The detection source is a compile-time constant; pin what it is so a change to the
         // bundled calendar is a visible, reviewed act rather than a silent drift.
-        assertEquals(SemesterType.ODD, bundled.type)
-        assertEquals(2026, bundled.year)
-        assertEquals(LocalDate.of(2026, 7, 28), bundled.startDate)
-        assertEquals(LocalDate.of(2026, 11, 20), bundled.endDate)
+        assertEquals(SemesterType.EVEN, bundled.type)
+        assertEquals(2027, bundled.year)
+        assertEquals(LocalDate.of(2027, 1, 1), bundled.startDate)
+        assertEquals(LocalDate.of(2027, 4, 30), bundled.endDate)
     }
 
     @Test
@@ -191,16 +187,9 @@ class RolloverDecisionTest {
 
     @Test
     fun `fresh install with zero tracked data silently adopts a different term instead of requiring rollover`() {
-        val evenBundled = Semester(
-            year = 2027,
-            type = SemesterType.EVEN,
-            startDate = LocalDate.of(2027, 1, 5),
-            endDate = LocalDate.of(2027, 5, 15),
-        )
-
         val decision = detectRollover(
-            current = bundled,
-            bundled = evenBundled,
+            current = odd,
+            bundled = bundled,
             hasTrackedData = false,
         )
 
@@ -210,8 +199,8 @@ class RolloverDecisionTest {
     @Test
     fun `fresh install with zero tracked data silently adopts updated term dates for the same term`() {
         val updatedSameTerm = bundled.copy(
-            startDate = LocalDate.of(2026, 8, 3),
-            endDate = LocalDate.of(2026, 11, 27),
+            startDate = LocalDate.of(2027, 1, 4),
+            endDate = LocalDate.of(2027, 4, 23),
         )
 
         val decision = detectRollover(

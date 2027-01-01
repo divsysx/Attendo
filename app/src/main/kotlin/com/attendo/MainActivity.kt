@@ -127,6 +127,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         val container = (application as AttendoApplication).container
+        container.refreshTimetable()
         container.updates.onAppForegrounded()
         container.accountManager?.onAppForegrounded()
         val attendanceSync = container.attendanceSync

@@ -57,8 +57,8 @@ data class ImportResult(
  * Parsing is deliberately forgiving, because the input is retyped by hand:
  * - `#` comments and blank lines are skipped, and a header row is recognised.
  * - Days take any of `Mon`, `Monday`, `MON`.
- * - Hours take `9`, `09`, `9:00`, `9 AM`, `14`, `2 PM` — and a bare `1`..`8` means the
- *   afternoon, since the teaching day starts at 9 and the printed grid says "2-3".
+ * - Hours take `9`, `09`, `9:00`, `9 AM`, `14`, `2 PM` — and a bare `1`..`5` means the
+ *   afternoon, since the teaching day starts at 8 and the printed grid says "2-3".
  * - `units` defaults to 1; `kind` defaults to a lecture; blank faculty/batch are null.
  * - A blank `room` is the sports hour and its like: a real class in no room, kept for
  *   course seeding and skipped by every room query. It is a value, not a missing field.
@@ -228,7 +228,7 @@ object TimetableCsv {
     /**
      * Reads a start time as a 24-hour hour, or null.
      *
-     * A bare 1..8 is read as the afternoon: the teaching day runs 9 AM to 6 PM, so the
+     * A bare 1..5 is read as the afternoon: the teaching day runs 8 AM to 6 PM, so the
      * "1-2" and "2-3" columns of the printed grid can only mean 13 and 14.
      */
     internal fun parseHour(raw: String): Int? {
@@ -242,8 +242,8 @@ object TimetableCsv {
             pm && hour in 1..11 -> hour + 12
             am && hour == 12 -> 0
             am || pm -> hour
-            // No meridiem: 1-8 can only be the afternoon on a 9-to-6 grid.
-            hour in 1..8 -> hour + 12
+            // No meridiem: 1-5 can only be the afternoon on an 8-to-6 grid.
+            hour in 1..5 -> hour + 12
             else -> hour
         }
         return hour24.takeIf { TimeGrid.isValidStartHour(it) }

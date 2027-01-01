@@ -1,5 +1,6 @@
 package com.attendo.core.community
 
+import com.attendo.core.model.TimeGrid
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -158,7 +159,7 @@ enum class CommunityPollStatus(val wireName: String) {
 data class ReportPayload(
     /** The room a class moved to. Required for [CommunityReportKind.CLASS_ROOM_CHANGED]. */
     val newRoom: String? = null,
-    /** The hour a class moved to, 9..17. Required for [CommunityReportKind.CLASS_TIME_CHANGED]. */
+    /** The hour a class moved to, 8..17. Required for [CommunityReportKind.CLASS_TIME_CHANGED]. */
     val newStartHour: Int? = null,
     /** The date a class moved to, when the student knows it. */
     val newDate: LocalDate? = null,
@@ -187,7 +188,7 @@ data class ReportPayload(
          */
         fun fromJson(json: JsonObject?): ReportPayload = ReportPayload(
             newRoom = json?.str("new_room")?.takeIf { it.isNotBlank() },
-            newStartHour = json?.int("new_start_hour")?.takeIf { it in 9..17 },
+            newStartHour = json?.int("new_start_hour")?.takeIf(TimeGrid::isValidStartHour),
             newDate = json?.str("new_date")?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
             subject = json?.str("subject"),
             section = json?.str("section"),
@@ -227,7 +228,7 @@ data class CommunityObservation(
     val observationType: CommunityObservationType = CommunityObservationType.PRESENT,
     /** The date a future claim is about — always the day it was filed. */
     val eventDate: LocalDate? = null,
-    /** The claim's target slot start, 9..17; the interval ends one hour later. */
+    /** The claim's target slot start, 8..17; the interval ends one hour later. */
     val targetStartHour: Int? = null,
     /** The claim's target slot end, 10..18 — server-computed, read-only here. */
     val targetEndHour: Int? = null,

@@ -481,7 +481,7 @@ private fun BusyRoomRow(
 }
 
 internal const val ROOM_TIMELINE_EXPLANATION: String =
-    "Each block shows one hour, from 9 AM to 6 PM."
+    "Each block shows one hour, from 8 AM to 6 PM."
 
 /** Tiny 3-swatch visual key shown inside the `ⓘ` explanation panel for [RoomTimelineStrip]. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -549,9 +549,9 @@ private fun LegendKeyItem(
 }
 
 /**
- * 9-hour (`9–18`) Room Radar Timeline Strip.
+ * 10-hour (`8–18`) Room Radar Timeline Strip.
  *
- * Each rounded capsule (`10.dp` tall) represents one teaching hour from 9 AM to 6 PM:
+ * Each rounded capsule (`10.dp` tall) represents one teaching hour from 8 AM to 6 PM:
  * green = free, muted grey = booked (with subtle diagonal hairline for greyscale legibility),
  * and the queried [activeHour] is framed with a crisp `1.5.dp` rounded outline in `primary`.
  */
@@ -574,7 +574,7 @@ internal fun RoomTimelineStrip(
             .fillMaxWidth()
             .height(14.dp)
             .semantics {
-                contentDescription = "Day schedule 9 AM to 6 PM, $freeCount of ${hours(slotHours.size)} free"
+                contentDescription = "Day schedule 8 AM to 6 PM, $freeCount of ${hours(slotHours.size)} free"
             },
     ) {
         val count = slotHours.size

@@ -7,21 +7,22 @@ import org.junit.Test
 
 /**
  * The college's slot grid, checked against the printed timetable header:
- * 9-10 AM | 10-11 AM | 11 AM-12 PM | 12-1 PM | 1-2 PM | 2-3 PM | 3-4 PM | 4-5 PM | 5-6 PM
+ * 8-9 AM | 9-10 AM | 10-11 AM | 11 AM-12 PM | 12-1 PM | 1-2 PM | 2-3 PM | 3-4 PM | 4-5 PM | 5-6 PM
  */
 class TimeGridTest {
 
     @Test
-    fun `there are nine slots, nine to six`() {
-        assertEquals(9, TimeGrid.startHours.size)
-        assertEquals(listOf(9, 10, 11, 12, 13, 14, 15, 16, 17), TimeGrid.startHours)
-        assertEquals(9, TimeGrid.MAX_UNITS_PER_SESSION)
+    fun `there are ten slots, eight to six`() {
+        assertEquals(10, TimeGrid.startHours.size)
+        assertEquals(listOf(8, 9, 10, 11, 12, 13, 14, 15, 16, 17), TimeGrid.startHours)
+        assertEquals(10, TimeGrid.MAX_UNITS_PER_SESSION)
     }
 
     @Test
     fun `slot labels match the printed header exactly`() {
         assertEquals(
             listOf(
+                "8–9 AM",
                 "9–10 AM",
                 "10–11 AM",
                 "11 AM–12 PM",
@@ -63,10 +64,11 @@ class TimeGridTest {
     }
 
     @Test
-    fun `only the nine printed hours are valid starts`() {
+    fun `only the ten printed hours are valid starts`() {
         assertTrue(TimeGrid.isValidStartHour(9))
         assertTrue(TimeGrid.isValidStartHour(17))
-        assertFalse(TimeGrid.isValidStartHour(8))
+        assertTrue(TimeGrid.isValidStartHour(8))
+        assertFalse(TimeGrid.isValidStartHour(7))
         assertFalse(TimeGrid.isValidStartHour(18))
         assertFalse(TimeGrid.isValidStartHour(0))
     }
@@ -76,15 +78,17 @@ class TimeGridTest {
         assertTrue(TimeGrid.fits(17, 1))
         assertFalse(TimeGrid.fits(17, 2))
         assertTrue(TimeGrid.fits(16, 2))
-        assertTrue(TimeGrid.fits(9, TimeGrid.MAX_UNITS_PER_SESSION))
-        assertFalse(TimeGrid.fits(9, TimeGrid.MAX_UNITS_PER_SESSION + 1))
+        assertTrue(TimeGrid.fits(8, TimeGrid.MAX_UNITS_PER_SESSION))
+        assertFalse(TimeGrid.fits(8, TimeGrid.MAX_UNITS_PER_SESSION + 1))
     }
 
     @Test
     fun `a session must have at least one unit and start inside the day`() {
         assertFalse(TimeGrid.fits(9, 0))
         assertFalse(TimeGrid.fits(9, -1))
-        assertFalse(TimeGrid.fits(8, 1))
+        assertFalse(TimeGrid.fits(7, 1))
+        assertFalse(TimeGrid.fits(8, Int.MAX_VALUE))
+        assertEquals(listOf(8), TimeGrid.validStartHours(10))
     }
 
     @Test(expected = IllegalArgumentException::class)

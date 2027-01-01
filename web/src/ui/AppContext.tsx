@@ -717,7 +717,7 @@ export function AppProvider({
       booting = false;
       await reload();
 
-      // Background rate-limited OTA refresh (6h) if due
+      // Revalidate the timetable once per page load.
       const refreshed = await services.timetableStore.refreshIfDue(false);
       if (refreshed.kind === 'updated') {
         loaded = refreshed.bundle;

@@ -485,8 +485,8 @@ class SessionGeneratorTest {
     fun `the bundled default calendar matches the supplied timetable`() {
         val default = AcademicCalendar.DEFAULT_2026_27
 
-        assertEquals(LocalDate.of(2026, 7, 28), default.termStart)
-        assertTrue(default.isTeachingDay(LocalDate.of(2026, 7, 28)))
+        assertEquals(LocalDate.of(2027, 1, 1), default.termStart)
+        assertTrue(default.isTeachingDay(LocalDate.of(2027, 1, 1)))
         assertNull(default.holidays.firstOrNull())
     }
 

@@ -23,7 +23,7 @@ data class SessionPattern(
     val id: Long = 0L,
     val courseId: Long,
     val dayOfWeek: DayOfWeek,
-    /** Slot start on a 24-hour clock, 9..17. */
+    /** Slot start on a 24-hour clock, 8..17. */
     val startHour: Int,
     /** Length in one-hour attendance units. A 2-hour block is 2. */
     val units: Int,

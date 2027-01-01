@@ -45,7 +45,7 @@ value class UnitMask(val bits: Int) {
 
     companion object {
         /**
-         * A session cannot outlast the teaching day, so 9 units is the real
+         * A session cannot outlast the teaching day, so 10 units is the real
          * ceiling; 12 leaves headroom without risking the 32-bit shift edge.
          */
         const val MAX_UNITS: Int = 12
